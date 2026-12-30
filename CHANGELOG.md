@@ -4,6 +4,30 @@ Release notes published on GitHub are built from the matching `## vX.Y.Z`
 section below, combined with `.github/release-notes-template.md` (Downloads,
 Highlights and license footer).
 
+## v1.0.0 (2026-12-30)
+
+First public **1.0.0** release of LoomTrak Studio on the modernized native GPU
+interface (`eframe`/`egui`).
+
+- **Native real-resolution GPU UI (`src/ui_gpu/`):** freely resizable desktop
+  interface with **14 built-in colour themes** (defaulting to **Studio Slate**),
+  customizable panel layout, crisp scaling, and modern rotary-knob dialogs.
+- **Export Studio & audio packs (`src/ui_gpu/screens/export.rs`,
+  `src/audio_pack.rs`):** one-click DAW and game-engine presets (Master WAV,
+  Seamless Loop, Channel/Group Stems, Sample Pack, XM/MOD, MIDI, Godot, Unity,
+  Unreal, Bevy, Web), tail-wrap warmup, intro + loop splitting, pre-flight
+  file preview, loop-seam QA scorecard, live **What This Export Does** summary
+  card with edge-case notes, seeded round-robin Sound Lab / instrument
+  variation packs, plus CLI `loop-export` and `variations` commands.
+- **Visualizer Lab (`src/ui_gpu/screens/visualizer.rs`):** **3D Terrain**,
+  **Radial 3D**, **Cyber City**, and **Classic** real-time visualizations with
+  stereo vectorscope, correlation meter, and per-channel mute tiles.
+- **AI Assist & MCP server (88 tools):** built-in assistant panel plus stdio
+  MCP server (live GUI & headless) with composition, harmony, sound-design,
+  analysis, routing, MIDI, `export_loop`, and `generate_sfx_pack` tools.
+- **Documentation & screenshots:** refreshed 1280×720 modern UI screenshots
+  across all screens/dialogs, 14-theme montage, and updated docs/README.
+
 ## v1.1.3 (2026-12-28)
 
 Major AI/MCP, LOOM3/Sound Lab, sample-editing, GRID and instrument-workflow
