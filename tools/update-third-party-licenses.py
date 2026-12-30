@@ -33,7 +33,6 @@ DIRECT_NOTES = {
     "cpal": "Cross-platform audio output (ALSA on Linux, CoreAudio on macOS, Windows audio APIs)",
     "eframe": "Cross-platform native GPU windowing host (`glow`/OpenGL backend via `winit`), drag-and-drop and close confirmation",
     "egui": "Immediate-mode GPU UI texture presentation and input/event handling for the `eframe` host",
-    "font8x8": "8×8 bitmap glyphs for the VGA-style UI (crate MIT; glyph data derives from public-domain VGA fonts)",
     "libc": "Small OS/libc calls (restores default SIGPIPE behavior in the CLI)",
     "midir": "Cross-platform MIDI keyboard input (ALSA sequencer on Linux, CoreMIDI on macOS, WinMM on Windows)",
     "sidera": "Clean-room, cycle-accurate MOS 6581/8580 SID emulator for ChipTune/SID voices",
@@ -83,7 +82,7 @@ def linux_active_packages() -> set[tuple[str, str]]:
 
 
 def find_license_files(pkg_dir: Path) -> list[tuple[str, str]]:
-    """Return (filename, text) for top-level license/notice files."""
+    """Return (filename, text) for top-level and bundled-font license/notice files."""
     found: list[tuple[str, str]] = []
     if not pkg_dir.is_dir():
         return found
@@ -92,12 +91,19 @@ def find_license_files(pkg_dir: Path) -> list[tuple[str, str]]:
             continue
         if not LICENSE_FILE_RE.match(entry.name):
             continue
-        raw = entry.read_bytes()
-        text = raw.decode("utf-8", errors="replace")
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-        if not text.endswith("\n"):
-            text += "\n"
-        found.append((entry.name, text))
+        found.append((entry.name, read_license_text(entry)))
+    # Some crates (notably epaint_default_fonts) ship font license/notice
+    # files under a `fonts/` subdirectory rather than at the package root.
+    fonts_dir = pkg_dir / "fonts"
+    if fonts_dir.is_dir():
+        for entry in sorted(fonts_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_file() or entry.suffix.lower() != ".txt":
+                continue
+            text = read_license_text(entry)
+            low = text.lower()
+            if not any(word in low for word in ("license", "licence", "copyright")):
+                continue
+            found.append((entry.name, text))
     return found
 
 
@@ -144,6 +150,12 @@ def license_label(text: str, filenames: list[str]) -> str:
         return "GNU Lesser General Public License 2.1"
     if "gnu general public license" in norm and "version 3" in norm:
         return "GNU General Public License 3.0"
+    if "ubuntu font licence" in norm or "ubuntu font license" in norm:
+        return "Ubuntu Font License 1.0"
+    if "sil open font license" in norm:
+        return "SIL Open Font License 1.1"
+    if "bitstream vera" in norm and "reserved font names" in norm:
+        return "Hack font license (MIT and Bitstream Vera)"
     if "this project is dual-licensed under the unlicense and mit licenses" in norm:
         return "Unlicense or MIT dual-license notice"
     if "the rust project is dual-licensed under apache 2.0 and mit" in norm:
@@ -427,14 +439,18 @@ development references involved in the project, with their licenses and scope.
   `eframe`/`winit`, `cpal` and `midir` (Windows, macOS, Android, WebAssembly, Redox/UEFI).
 - All third-party packages use **permissive licenses** (MIT, Apache-2.0, BSD,
   BSL-1.0, CC0-1.0, ISC, Unlicense, Zlib, Unicode-3.0, or permissive combinations of those).
+  The bundled default UI fonts in `epaint_default_fonts` are additionally covered
+  by the SIL Open Font License 1.1 and Ubuntu Font License 1.0, whose texts are
+  reproduced in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
   No package is licensed exclusively under GPL, LGPL, AGPL or SSPL.
 - Where a package offers a choice of licenses (for example `MIT OR
   Apache-2.0`), the permissive options apply; LoomTrak Studio does not rely on any
   copyleft alternative (e.g. `r-efi` is used under MIT or Apache-2.0, not
   LGPL-2.1-or-later).
-- The complete verbatim top-level license and notice files bundled by those
-  crates are reproduced in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md),
-  with identical texts grouped and every covered crate named.
+- The complete verbatim license and notice files bundled by those crates
+  (including the `fonts/` notices in `epaint_default_fonts`) are reproduced in
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), with identical texts
+  grouped and every covered crate named.
 
 ## Direct dependencies
 
@@ -449,9 +465,10 @@ Notes:
 - **`eframe` / `egui`** are dual-licensed MIT OR Apache-2.0; both license texts
   are reproduced in the notices file. They dynamically load X11/Wayland and
   OpenGL (`glow`) libraries on Linux; those system libraries are not bundled.
+  The `default_fonts` feature embeds `epaint_default_fonts` (Hack, Ubuntu-Light,
+  NotoEmoji and emoji-icon-font); its MIT, SIL OFL 1.1 and Ubuntu Font License
+  1.0 notices are reproduced in the notices file.
 - **`ab_glyph`** is Apache-2.0 licensed.
-- **`font8x8`** is MIT-licensed; its README notes that the glyph data derives
-  from public-domain IBM VGA fonts.
 - **`libc`** is dual-licensed MIT OR Apache-2.0.
 - **`midir`** is MIT-licensed. It connects to MIDI input ports through the
   OS MIDI API (ALSA sequencer on Linux, CoreMIDI on macOS, WinMM on Windows);
@@ -526,6 +543,8 @@ options, never a copyleft alternative such as LGPL-2.1-or-later for `r-efi`.
   ([tobiasjung.name/profont](https://tobiasjung.name/profont/),
   [powerline/fonts](https://github.com/powerline/fonts/tree/master/ProFont)).
   Used for crisp HiDPI (`2×`/`3×`) UI text compositing in the `eframe` GPU host.
+  The verbatim `ProFont-LICENSE` text is reproduced in
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md#bundled-third-party-asset-notices).
 
 ## System libraries and platform runtimes
 
@@ -633,6 +652,19 @@ not linked into LoomTrak Studio and are not redistributed in this repository:
         while fence in group["text"]:
             fence += "`"
         notices.append(f"\n{fence}text\n{group['text']}{fence}\n")
+
+    profont_text = read_license_text(ROOT / "assets" / "fonts" / "ProFont-LICENSE")
+    fence = "```"
+    while fence in profont_text:
+        fence += "`"
+    notices.append(
+        "\n---\n\n## Bundled third-party asset notices\n\n"
+        "LoomTrak Studio embeds `assets/fonts/ProFont-Bold.ttf` (ProFont Bold, "
+        "Powerline build, Version 2.30). The verbatim license file "
+        "`assets/fonts/ProFont-LICENSE` is reproduced below; provenance and "
+        "copyright are also recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md).\n\n"
+        f"{fence}text\n{profont_text}{fence}\n"
+    )
 
     notices.append(
         "\n---\n\n## Packages without a bundled or upstream license file\n\n"

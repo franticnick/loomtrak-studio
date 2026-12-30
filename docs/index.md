@@ -365,7 +365,7 @@ Pulse and Nordic Mist:
 ## Open source
 
 LoomTrak Studio is released under the **MIT License**. The runtime uses a small,
-permissive dependency set (`eframe`, `egui`, `ab_glyph`, `cpal`, `midir`, `font8x8`, `libc`) and the MIT-licensed `ProFont Bold` font. See
+permissive dependency set (`eframe`, `egui`, `ab_glyph`, `claxon`, `cpal`, `midir`, `sidera`, `sori-mp3-dec`, `libc`) and the MIT-licensed `ProFont Bold` font. See
 [Project & License](PROJECT_AND_LICENSE.md) for terms, notices and credits.
 
 **Found a bug or have an idea?** Open an issue on

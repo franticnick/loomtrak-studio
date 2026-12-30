@@ -119,7 +119,7 @@ mode.
 - **Stuck note or runaway preview:** press **`Shift+F8`** (Panic / All Notes Off) to immediately silence every voice and preview.
 - **HiDPI / crisp pixel scaling:** pass **`--integer-scale`** or press **`Ctrl+Shift+L`** anytime to toggle whole-integer framebuffer scaling with themed borders vs. aspect-fit stretching.
 - **Reduced motion:** pass **`--reduced-motion`** to disable the scrolling title marquee and smooth decorative motion.
-- **Non-US keyboards & Unicode text:** text inputs use OS layout-aware character events (`egui::Event::Text`), and glyph rendering falls back to `font8x8` Latin Extended-A, Greek, Hiragana and symbol glyphs when missing from the bundled `ProFont Bold` font.
+- **Non-US keyboards & Unicode text:** text inputs use OS layout-aware character events (`egui::Event::Text`), and glyph rendering falls back to the default `egui` fonts when a character is missing from the bundled `ProFont Bold` font.
 - **New workflow shortcuts:** **`Ctrl+Shift+U`** clones/makes the current pattern unique, **`Ctrl+Enter`** jumps to the instrument under the cursor, and in GRID **`Ctrl+Delete`** removes the selected column while **`Ctrl+Shift+Left/Right`** reorders it.
 
 ---
@@ -1012,13 +1012,16 @@ Issues, bug reports and pull requests are welcome on
   the software.
 - **Third-party software:** direct dependencies are `ab_glyph` (Apache-2.0),
   `claxon` (Apache-2.0), `cpal` (Apache-2.0), `eframe` (MIT OR Apache-2.0),
-  `egui` (MIT OR Apache-2.0), `font8x8` (MIT), `libc` (MIT OR Apache-2.0),
-  `midir` (MIT), `sori-mp3-dec` (MIT OR Apache-2.0) and `sidera` (MIT,
-  clean-room MOS 6581/8580 SID core), plus the bundled **`ProFont Bold`**
-  monospace font (`assets/fonts/ProFont-Bold.ttf`, Copyright (c) 2014 Carl
-  Osterwald, Stephen C. Gilardi, Andrew Welch, MIT). All dependencies use permissive licenses; see
-  [`THIRD_PARTY.md`](THIRD_PARTY.md) for the full inventory, system-library
-  notes and behavioral references, and
+  `egui` (MIT OR Apache-2.0), `libc` (MIT OR Apache-2.0), `midir` (MIT),
+  `sori-mp3-dec` (MIT OR Apache-2.0) and `sidera` (MIT, clean-room MOS
+  6581/8580 SID core), plus the bundled **`ProFont Bold`** monospace font
+  (`assets/fonts/ProFont-Bold.ttf`, Copyright (c) 2014 Carl Osterwald,
+  Stephen C. Gilardi, Andrew Welch, MIT). All dependencies use permissive
+  licenses; `eframe`'s `default_fonts` feature also embeds the
+  `epaint_default_fonts` UI fonts (Hack, Ubuntu-Light, NotoEmoji,
+  emoji-icon-font), covered by the MIT, SIL OFL 1.1 and Ubuntu Font License
+  1.0 notices reproduced in the notices file. See [`THIRD_PARTY.md`](THIRD_PARTY.md)
+  for the full inventory, system-library notes and behavioral references, and
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for verbatim license and
   notice texts. Re-run `python3 tools/update-third-party-licenses.py` after
   dependency changes. No GPL/LGPL/AGPL code is required or copied by this

@@ -64,7 +64,6 @@ in `Cargo.toml`:
 | [`cpal`](https://crates.io/crates/cpal) | 0.18.2 | Apache-2.0 | Cross-platform audio output (ALSA on Linux, CoreAudio on macOS, Windows audio APIs) |
 | [`eframe`](https://crates.io/crates/eframe) | 0.29.1 | MIT OR Apache-2.0 | Native GPU windowing host (`glow`/OpenGL backend via `winit`), drag-and-drop and close confirmation |
 | [`egui`](https://crates.io/crates/egui) | 0.29.1 | MIT OR Apache-2.0 | Immediate-mode GPU texture presentation and input/event handling |
-| [`font8x8`](https://crates.io/crates/font8x8) | 0.3.1 | MIT | 8×8 bitmap glyphs for Unicode fallback rendering |
 | [`libc`](https://crates.io/crates/libc) | 0.2.192 | MIT OR Apache-2.0 | Small libc call (restores default SIGPIPE in CLI) |
 | [`midir`](https://crates.io/crates/midir) | 0.11.2 | MIT | Cross-platform MIDI input (ALSA sequencer, CoreMIDI, WinMM) |
 | [`sidera`](https://crates.io/crates/sidera) | 1.1.1 | MIT | Clean-room, cycle-accurate MOS 6581/8580 SID emulator for ChipTune/SID voices |
@@ -82,9 +81,12 @@ in `Cargo.toml`:
 
 All transitive Rust packages in `Cargo.lock` use permissive licenses (MIT,
 Apache-2.0, BSD, ISC, Unlicense, Zlib, Unicode-3.0 or permissive combinations);
-no package is licensed exclusively under GPL, LGPL, AGPL or SSPL. The complete
-auto-generated inventory, license expressions and counted lockfile/package
-statistics are in [THIRD_PARTY.md](https://github.com/franticnick/loomtrak-studio/blob/main/THIRD_PARTY.md).
+the bundled default UI fonts in `epaint_default_fonts` are additionally covered
+by the SIL Open Font License 1.1 and Ubuntu Font License 1.0, whose texts are
+reproduced in `THIRD_PARTY_LICENSES.md`. No package is licensed exclusively
+under GPL, LGPL, AGPL or SSPL. The complete auto-generated inventory, license
+expressions and counted lockfile/package statistics are in
+[THIRD_PARTY.md](https://github.com/franticnick/loomtrak-studio/blob/main/THIRD_PARTY.md).
 
 ### Documentation tooling
 

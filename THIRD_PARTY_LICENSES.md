@@ -53,129 +53,132 @@ LoomTrak Studio itself is MIT-licensed (see [`LICENSE`](LICENSE)). This file rep
 43. [BSD 2-Clause License](#43-bsd-2-clause-license) — zerocopy 0.8.66, zerocopy-derive 0.8.66
 44. [BSD 3-Clause License](#44-bsd-3-clause-license) — moxcms 0.8.2, pxfm 0.2.2
 45. [BSD 3-Clause License](#45-bsd-3-clause-license) — num_enum 0.7.6, num_enum_derive 0.7.6
-46. [ISC License](#46-isc-license) — adler2 2.0.1
-47. [ISC License](#47-isc-license) — libloading 0.8.9
-48. [MIT License](#48-mit-license) — adler2 2.0.1, atomic-waker 1.1.2, concurrent-queue 2.5.0, displaydoc 0.2.7, … (+37)
-49. [MIT License](#49-mit-license) — ahash 0.8.17
-50. [MIT License](#50-mit-license) — alsa 0.11.0
-51. [MIT License](#51-mit-license) — alsa-sys 0.4.0
-52. [MIT License](#52-mit-license) — android-activity 0.6.2, ndk 0.9.0, ndk-context 0.1.1, ndk-sys 0.6.0+11769913, … (+2)
-53. [MIT License](#53-mit-license) — android-build 0.1.4
-54. [MIT License](#54-mit-license) — android_system_properties 0.1.7
-55. [MIT License](#55-mit-license) — arboard 3.7.0
-56. [MIT License](#56-mit-license) — arrayvec 0.7.9
-57. [MIT License](#57-mit-license) — as-raw-xcb-connection 1.0.1
-58. [MIT License](#58-mit-license) — ash 0.38.0+1.3.281
-59. [MIT License](#59-mit-license) — autocfg 1.5.2
-60. [MIT License](#60-mit-license) — bit-set 0.6.0, bit-vec 0.7.0
-61. [MIT License](#61-mit-license) — bitflags 1.3.2, bitflags 2.13.2, glob 0.3.4, log 0.4.35, … (+2)
-62. [MIT License](#62-mit-license) — bumpalo 3.20.4
-63. [MIT License](#63-mit-license) — bytemuck 1.25.2, bytemuck_derive 1.12.1
-64. [MIT License](#64-mit-license) — byteorder-lite 0.1.0, memchr 2.8.4, termcolor 1.4.1
-65. [MIT License](#65-mit-license) — calloop 0.13.0, calloop 0.14.5, smithay-client-toolkit 0.19.2, smithay-client-toolkit 0.20.0
-66. [MIT License](#66-mit-license) — calloop-wayland-source 0.3.0, calloop-wayland-source 0.4.2
-67. [MIT License](#67-mit-license) — cc 1.16.0, cfg-if 1.0.5, find-msvc-tools 0.1.18, jobserver 0.1.36, … (+9)
-68. [MIT License](#68-mit-license) — cfg_aliases 0.1.1, cfg_aliases 0.2.2
+46. [Hack font license (MIT and Bitstream Vera)](#46-hack-font-license-mit-and-bitstream-vera) — epaint_default_fonts 0.29.1
+47. [ISC License](#47-isc-license) — adler2 2.0.1
+48. [ISC License](#48-isc-license) — libloading 0.8.9
+49. [MIT License](#49-mit-license) — adler2 2.0.1, atomic-waker 1.1.2, concurrent-queue 2.5.0, displaydoc 0.2.7, … (+37)
+50. [MIT License](#50-mit-license) — ahash 0.8.17
+51. [MIT License](#51-mit-license) — alsa 0.11.0
+52. [MIT License](#52-mit-license) — alsa-sys 0.4.0
+53. [MIT License](#53-mit-license) — android-activity 0.6.2, ndk 0.9.0, ndk-context 0.1.1, ndk-sys 0.6.0+11769913, … (+2)
+54. [MIT License](#54-mit-license) — android-build 0.1.4
+55. [MIT License](#55-mit-license) — android_system_properties 0.1.7
+56. [MIT License](#56-mit-license) — arboard 3.7.0
+57. [MIT License](#57-mit-license) — arrayvec 0.7.9
+58. [MIT License](#58-mit-license) — as-raw-xcb-connection 1.0.1
+59. [MIT License](#59-mit-license) — ash 0.38.0+1.3.281
+60. [MIT License](#60-mit-license) — autocfg 1.5.2
+61. [MIT License](#61-mit-license) — bit-set 0.6.0, bit-vec 0.7.0
+62. [MIT License](#62-mit-license) — bitflags 1.3.2, bitflags 2.13.2, glob 0.3.4, log 0.4.35, … (+2)
+63. [MIT License](#63-mit-license) — bumpalo 3.20.4
+64. [MIT License](#64-mit-license) — bytemuck 1.25.2, bytemuck_derive 1.12.1
+65. [MIT License](#65-mit-license) — byteorder-lite 0.1.0, memchr 2.8.4, termcolor 1.4.1
+66. [MIT License](#66-mit-license) — calloop 0.13.0, calloop 0.14.5, smithay-client-toolkit 0.19.2, smithay-client-toolkit 0.20.0
+67. [MIT License](#67-mit-license) — calloop-wayland-source 0.3.0, calloop-wayland-source 0.4.2
+68. [MIT License](#68-mit-license) — cc 1.16.0, cfg-if 1.0.5, find-msvc-tools 0.1.18, jobserver 0.1.36, … (+9)
 69. [MIT License](#69-mit-license) — cfg_aliases 0.1.1, cfg_aliases 0.2.2
-70. [MIT License](#70-mit-license) — cgl 0.3.2, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, … (+2)
-71. [MIT License](#71-mit-license) — com 0.6.0, windows 0.52.0, windows 0.62.2, windows-collections 0.3.2, … (+24)
-72. [MIT License](#72-mit-license) — coreaudio-rs 0.14.2
-73. [MIT License](#73-mit-license) — coremidi 0.9.2
-74. [MIT License](#74-mit-license) — coremidi-sys 3.2.1
-75. [MIT License](#75-mit-license) — crc32fast 1.5.6
-76. [MIT License](#76-mit-license) — crossbeam-utils 0.8.23
-77. [MIT License](#77-mit-license) — cursor-icon 1.2.0, wayland-csd-frame 0.3.0
-78. [MIT License](#78-mit-license) — dasp_sample 0.11.0
-79. [MIT License](#79-mit-license) — dlib 0.5.3
-80. [MIT License](#80-mit-license) — dlopen2 0.9.0
-81. [MIT License](#81-mit-license) — document-features 0.2.12
-82. [MIT License](#82-mit-license) — downcast-rs 1.2.1
-83. [MIT License](#83-mit-license) — dpi 0.1.2
-84. [MIT License](#84-mit-license) — equivalent 1.0.3
-85. [MIT License](#85-mit-license) — errno 0.3.15
-86. [MIT License](#86-mit-license) — fdeflate 0.3.7, image 0.25.10
-87. [MIT License](#87-mit-license) — flate2 1.1.11
-88. [MIT License](#88-mit-license) — font8x8 0.3.1
-89. [MIT License](#89-mit-license) — foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1
-90. [MIT License](#90-mit-license) — form_urlencoded 1.2.3
-91. [MIT License](#91-mit-license) — futures-core 0.3.34, futures-task 0.3.34, futures-util 0.3.34
-92. [MIT License](#92-mit-license) — getrandom 0.4.4
-93. [MIT License](#93-mit-license) — glutin-winit 0.5.0
-94. [MIT License](#94-mit-license) — gpu-allocator 0.26.0
-95. [MIT License](#95-mit-license) — hashbrown 0.15.5, hashbrown 0.17.2
-96. [MIT License](#96-mit-license) — hassle-rs 0.11.0
-97. [MIT License](#97-mit-license) — idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
-98. [MIT License](#98-mit-license) — idna_adapter 1.2.2
-99. [MIT License](#99-mit-license) — indexmap 2.15.0
-100. [MIT License](#100-mit-license) — jni 0.22.5, jni-macros 0.22.5
-101. [MIT License](#101-mit-license) — jni-sys 0.3.1, jni-sys 0.4.1, jni-sys-macros 0.4.1
-102. [MIT License](#102-mit-license) — libc 0.2.192
-103. [MIT License](#103-mit-license) — libredox 0.1.25
-104. [MIT License](#104-mit-license) — litrs 1.1.0
-105. [MIT License](#105-mit-license) — lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, process_path 0.1.4, … (+1)
-106. [MIT License](#106-mit-license) — mach2 0.6.0
-107. [MIT License](#107-mit-license) — memmap2 0.9.12
-108. [MIT License](#108-mit-license) — memoffset 0.9.1
-109. [MIT License](#109-mit-license) — metal 0.29.0
-110. [MIT License](#110-mit-license) — midir 0.11.2
-111. [MIT License](#111-mit-license) — miniz_oxide 0.8.9, miniz_oxide 0.9.1
+70. [MIT License](#70-mit-license) — cfg_aliases 0.1.1, cfg_aliases 0.2.2
+71. [MIT License](#71-mit-license) — cgl 0.3.2, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, … (+2)
+72. [MIT License](#72-mit-license) — com 0.6.0, windows 0.52.0, windows 0.62.2, windows-collections 0.3.2, … (+24)
+73. [MIT License](#73-mit-license) — coreaudio-rs 0.14.2
+74. [MIT License](#74-mit-license) — coremidi 0.9.2
+75. [MIT License](#75-mit-license) — coremidi-sys 3.2.1
+76. [MIT License](#76-mit-license) — crc32fast 1.5.6
+77. [MIT License](#77-mit-license) — crossbeam-utils 0.8.23
+78. [MIT License](#78-mit-license) — cursor-icon 1.2.0, wayland-csd-frame 0.3.0
+79. [MIT License](#79-mit-license) — dasp_sample 0.11.0
+80. [MIT License](#80-mit-license) — dlib 0.5.3
+81. [MIT License](#81-mit-license) — dlopen2 0.9.0
+82. [MIT License](#82-mit-license) — document-features 0.2.12
+83. [MIT License](#83-mit-license) — downcast-rs 1.2.1
+84. [MIT License](#84-mit-license) — dpi 0.1.2
+85. [MIT License](#85-mit-license) — epaint_default_fonts 0.29.1
+86. [MIT License](#86-mit-license) — equivalent 1.0.3
+87. [MIT License](#87-mit-license) — errno 0.3.15
+88. [MIT License](#88-mit-license) — fdeflate 0.3.7, image 0.25.10
+89. [MIT License](#89-mit-license) — flate2 1.1.11
+90. [MIT License](#90-mit-license) — foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1
+91. [MIT License](#91-mit-license) — form_urlencoded 1.2.3
+92. [MIT License](#92-mit-license) — futures-core 0.3.34, futures-task 0.3.34, futures-util 0.3.34
+93. [MIT License](#93-mit-license) — getrandom 0.4.4
+94. [MIT License](#94-mit-license) — glutin-winit 0.5.0
+95. [MIT License](#95-mit-license) — gpu-allocator 0.26.0
+96. [MIT License](#96-mit-license) — hashbrown 0.15.5, hashbrown 0.17.2
+97. [MIT License](#97-mit-license) — hassle-rs 0.11.0
+98. [MIT License](#98-mit-license) — idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
+99. [MIT License](#99-mit-license) — idna_adapter 1.2.2
+100. [MIT License](#100-mit-license) — indexmap 2.15.0
+101. [MIT License](#101-mit-license) — jni 0.22.5, jni-macros 0.22.5
+102. [MIT License](#102-mit-license) — jni-sys 0.3.1, jni-sys 0.4.1, jni-sys-macros 0.4.1
+103. [MIT License](#103-mit-license) — libc 0.2.192
+104. [MIT License](#104-mit-license) — libredox 0.1.25
+105. [MIT License](#105-mit-license) — litrs 1.1.0
+106. [MIT License](#106-mit-license) — lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, process_path 0.1.4, … (+1)
+107. [MIT License](#107-mit-license) — mach2 0.6.0
+108. [MIT License](#108-mit-license) — memmap2 0.9.12
+109. [MIT License](#109-mit-license) — memoffset 0.9.1
+110. [MIT License](#110-mit-license) — metal 0.29.0
+111. [MIT License](#111-mit-license) — midir 0.11.2
 112. [MIT License](#112-mit-license) — miniz_oxide 0.8.9, miniz_oxide 0.9.1
-113. [MIT License](#113-mit-license) — nohash-hasher 0.2.0
-114. [MIT License](#114-mit-license) — objc 0.2.7
-115. [MIT License](#115-mit-license) — orbclient 0.3.55
-116. [MIT License](#116-mit-license) — plain 0.2.3
-117. [MIT License](#117-mit-license) — png 0.18.1
-118. [MIT License](#118-mit-license) — presser 0.3.1
-119. [MIT License](#119-mit-license) — quick-xml 0.41.0
-120. [MIT License](#120-mit-license) — raw-window-handle 0.6.2
-121. [MIT License](#121-mit-license) — redox_syscall 0.4.1, redox_syscall 0.5.18, redox_syscall 0.9.5
-122. [MIT License](#122-mit-license) — renderdoc-sys 1.1.0
-123. [MIT License](#123-mit-license) — scopeguard 1.2.0
-124. [MIT License](#124-mit-license) — shlex 2.0.1
-125. [MIT License](#125-mit-license) — sidera 1.1.1
-126. [MIT License](#126-mit-license) — simd-adler32 0.3.10
-127. [MIT License](#127-mit-license) — slab 0.4.12
-128. [MIT License](#128-mit-license) — smallvec 1.16.6
-129. [MIT License](#129-mit-license) — smithay-clipboard 0.7.3
-130. [MIT License](#130-mit-license) — sori-mp3-core 0.1.1, sori-mp3-dec 0.1.2
-131. [MIT License](#131-mit-license) — stable_deref_trait 1.2.1
-132. [MIT License](#132-mit-license) — static_assertions 1.1.0
-133. [MIT License](#133-mit-license) — synstructure 0.14.0
-134. [MIT License](#134-mit-license) — tokio 1.54.2
-135. [MIT License](#135-mit-license) — toml_datetime 1.1.3+spec-1.1.0, toml_edit 0.25.22+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0
-136. [MIT License](#136-mit-license) — tracing 0.1.45, tracing-core 0.1.37
-137. [MIT License](#137-mit-license) — ttf-parser 0.25.1
-138. [MIT License](#138-mit-license) — type-map 0.5.1
-139. [MIT License](#139-mit-license) — unicode-segmentation 1.14.0, unicode-width 0.1.14, unicode-xid 0.2.6
-140. [MIT License](#140-mit-license) — utf8_iter 1.1.0, utf_types 1.0.0
-141. [MIT License](#141-mit-license) — version_check 0.9.5
-142. [MIT License](#142-mit-license) — wayland-backend 0.3.17, wayland-client 0.31.15, wayland-cursor 0.31.14, wayland-protocols 0.32.13, … (+6)
-143. [MIT License](#143-mit-license) — web-time 1.1.0
-144. [MIT License](#144-mit-license) — webbrowser 1.2.8
-145. [MIT License](#145-mit-license) — wgpu 22.1.0, wgpu-core 22.1.0, wgpu-hal 22.0.0, wgpu-types 22.0.0
-146. [MIT License](#146-mit-license) — winapi 0.3.9, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
-147. [MIT License](#147-mit-license) — winapi-util 0.1.11
-148. [MIT License](#148-mit-license) — winnow 1.0.5
-149. [MIT License](#149-mit-license) — x11rb 0.13.2, x11rb-protocol 0.13.2
-150. [MIT License](#150-mit-license) — xcursor 0.3.12
-151. [MIT License](#151-mit-license) — xkbcommon-dl 0.4.2
-152. [MIT License](#152-mit-license) — xkeysym 0.2.1
-153. [MIT License](#153-mit-license) — xml-rs 0.8.29
-154. [MIT License](#154-mit-license) — zerocopy 0.8.66, zerocopy-derive 0.8.66
-155. [objc2 license notice](#155-objc2-license-notice) — block2 0.6.2, dispatch2 0.3.1, objc2 0.6.5, objc2-audio-toolbox 0.3.2, … (+6)
-156. [The Unlicense](#156-the-unlicense) — byteorder-lite 0.1.0, memchr 2.8.4, termcolor 1.4.1, winapi-util 0.1.11
-157. [Unicode License v3](#157-unicode-license-v3) — icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, … (+14)
-158. [Unicode License v3](#158-unicode-license-v3) — unicode-ident 1.0.27
-159. [Unlicense or MIT dual-license notice](#159-unlicense-or-mit-dual-license-notice) — memchr 2.8.4, termcolor 1.4.1, winapi-util 0.1.11
-160. [zlib License](#160-zlib-license) — bytemuck 1.25.2, bytemuck_derive 1.12.1
-161. [zlib License](#161-zlib-license) — cursor-icon 1.2.0
-162. [zlib License](#162-zlib-license) — foldhash 0.1.5
-163. [zlib License](#163-zlib-license) — glow 0.13.1, glow 0.14.2
-164. [zlib License](#164-zlib-license) — miniz_oxide 0.8.9, miniz_oxide 0.9.1
-165. [zlib License](#165-zlib-license) — raw-window-handle 0.6.2
-166. [zlib License](#166-zlib-license) — slotmap 1.1.1
-167. [zlib License](#167-zlib-license) — xkeysym 0.2.1
-168. [zlib License](#168-zlib-license) — zlib-rs 0.6.10
+113. [MIT License](#113-mit-license) — miniz_oxide 0.8.9, miniz_oxide 0.9.1
+114. [MIT License](#114-mit-license) — nohash-hasher 0.2.0
+115. [MIT License](#115-mit-license) — objc 0.2.7
+116. [MIT License](#116-mit-license) — orbclient 0.3.55
+117. [MIT License](#117-mit-license) — plain 0.2.3
+118. [MIT License](#118-mit-license) — png 0.18.1
+119. [MIT License](#119-mit-license) — presser 0.3.1
+120. [MIT License](#120-mit-license) — quick-xml 0.41.0
+121. [MIT License](#121-mit-license) — raw-window-handle 0.6.2
+122. [MIT License](#122-mit-license) — redox_syscall 0.4.1, redox_syscall 0.5.18, redox_syscall 0.9.5
+123. [MIT License](#123-mit-license) — renderdoc-sys 1.1.0
+124. [MIT License](#124-mit-license) — scopeguard 1.2.0
+125. [MIT License](#125-mit-license) — shlex 2.0.1
+126. [MIT License](#126-mit-license) — sidera 1.1.1
+127. [MIT License](#127-mit-license) — simd-adler32 0.3.10
+128. [MIT License](#128-mit-license) — slab 0.4.12
+129. [MIT License](#129-mit-license) — smallvec 1.16.6
+130. [MIT License](#130-mit-license) — smithay-clipboard 0.7.3
+131. [MIT License](#131-mit-license) — sori-mp3-core 0.1.1, sori-mp3-dec 0.1.2
+132. [MIT License](#132-mit-license) — stable_deref_trait 1.2.1
+133. [MIT License](#133-mit-license) — static_assertions 1.1.0
+134. [MIT License](#134-mit-license) — synstructure 0.14.0
+135. [MIT License](#135-mit-license) — tokio 1.54.2
+136. [MIT License](#136-mit-license) — toml_datetime 1.1.3+spec-1.1.0, toml_edit 0.25.22+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0
+137. [MIT License](#137-mit-license) — tracing 0.1.45, tracing-core 0.1.37
+138. [MIT License](#138-mit-license) — ttf-parser 0.25.1
+139. [MIT License](#139-mit-license) — type-map 0.5.1
+140. [MIT License](#140-mit-license) — unicode-segmentation 1.14.0, unicode-width 0.1.14, unicode-xid 0.2.6
+141. [MIT License](#141-mit-license) — utf8_iter 1.1.0, utf_types 1.0.0
+142. [MIT License](#142-mit-license) — version_check 0.9.5
+143. [MIT License](#143-mit-license) — wayland-backend 0.3.17, wayland-client 0.31.15, wayland-cursor 0.31.14, wayland-protocols 0.32.13, … (+6)
+144. [MIT License](#144-mit-license) — web-time 1.1.0
+145. [MIT License](#145-mit-license) — webbrowser 1.2.8
+146. [MIT License](#146-mit-license) — wgpu 22.1.0, wgpu-core 22.1.0, wgpu-hal 22.0.0, wgpu-types 22.0.0
+147. [MIT License](#147-mit-license) — winapi 0.3.9, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+148. [MIT License](#148-mit-license) — winapi-util 0.1.11
+149. [MIT License](#149-mit-license) — winnow 1.0.5
+150. [MIT License](#150-mit-license) — x11rb 0.13.2, x11rb-protocol 0.13.2
+151. [MIT License](#151-mit-license) — xcursor 0.3.12
+152. [MIT License](#152-mit-license) — xkbcommon-dl 0.4.2
+153. [MIT License](#153-mit-license) — xkeysym 0.2.1
+154. [MIT License](#154-mit-license) — xml-rs 0.8.29
+155. [MIT License](#155-mit-license) — zerocopy 0.8.66, zerocopy-derive 0.8.66
+156. [objc2 license notice](#156-objc2-license-notice) — block2 0.6.2, dispatch2 0.3.1, objc2 0.6.5, objc2-audio-toolbox 0.3.2, … (+6)
+157. [SIL Open Font License 1.1](#157-sil-open-font-license-11) — epaint_default_fonts 0.29.1
+158. [The Unlicense](#158-the-unlicense) — byteorder-lite 0.1.0, memchr 2.8.4, termcolor 1.4.1, winapi-util 0.1.11
+159. [Ubuntu Font License 1.0](#159-ubuntu-font-license-10) — epaint_default_fonts 0.29.1
+160. [Unicode License v3](#160-unicode-license-v3) — icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, … (+14)
+161. [Unicode License v3](#161-unicode-license-v3) — unicode-ident 1.0.27
+162. [Unlicense or MIT dual-license notice](#162-unlicense-or-mit-dual-license-notice) — memchr 2.8.4, termcolor 1.4.1, winapi-util 0.1.11
+163. [zlib License](#163-zlib-license) — bytemuck 1.25.2, bytemuck_derive 1.12.1
+164. [zlib License](#164-zlib-license) — cursor-icon 1.2.0
+165. [zlib License](#165-zlib-license) — foldhash 0.1.5
+166. [zlib License](#166-zlib-license) — glow 0.13.1, glow 0.14.2
+167. [zlib License](#167-zlib-license) — miniz_oxide 0.8.9, miniz_oxide 0.9.1
+168. [zlib License](#168-zlib-license) — raw-window-handle 0.6.2
+169. [zlib License](#169-zlib-license) — slotmap 1.1.1
+170. [zlib License](#170-zlib-license) — xkeysym 0.2.1
+171. [zlib License](#171-zlib-license) — zlib-rs 0.6.10
 
 ---
 
@@ -6509,7 +6512,46 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## 46. ISC License
+## 46. Hack font license (MIT and Bitstream Vera)
+
+Package file(s): `Hack-Regular.txt`
+Used by 1 package(s): `epaint_default_fonts` 0.29.1
+
+```text
+The work in the Hack project is Copyright 2018 Source Foundry Authors and licensed under the MIT License
+
+The work in the DejaVu project was committed to the public domain.
+
+Bitstream Vera Sans Mono Copyright 2003 Bitstream Inc. and licensed under the Bitstream Vera License with Reserved Font Names "Bitstream" and "Vera"
+MIT License
+
+Copyright (c) 2018 Source Foundry Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+BITSTREAM VERA LICENSE
+
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of Bitstream, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of the fonts accompanying this license ("Fonts") and associated documentation files (the "Font Software"), to reproduce and distribute the Font Software, including without limitation the rights to use, copy, merge, publish, distribute, and/or sell copies of the Font Software, and to permit persons to whom the Font Software is furnished to do so, subject to the following conditions:
+
+The above copyright and trademark notices and this permission notice shall be included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular the designs of glyphs or characters in the Fonts may be modified and additional glyphs or characters may be added to the Fonts, only if the fonts are renamed to names not containing either the words "Bitstream" or the word "Vera".
+
+This License becomes null and void to the extent applicable to Fonts or Font Software that has been modified and is distributed under the "Bitstream Vera" names.
+
+The Font Software may be sold as part of a larger software package but no copy of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Except as contained in this notice, the names of Gnome, the Gnome Foundation, and Bitstream Inc., shall not be used in advertising or otherwise to promote the sale, use or other dealings in this Font Software without prior written authorization from the Gnome Foundation or Bitstream Inc., respectively. For further information, contact: fonts at gnome dot org.
+```
+
+## 47. ISC License
 
 Package file(s): `LICENSE-0BSD`
 Used by 1 package(s): `adler2` 2.0.1
@@ -6529,7 +6571,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## 47. ISC License
+## 48. ISC License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `libloading` 0.8.9
@@ -6549,7 +6591,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
-## 48. MIT License
+## 49. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 41 package(s): `adler2` 2.0.1, `atomic-waker` 1.1.2, `concurrent-queue` 2.5.0, `displaydoc` 0.2.7
@@ -6589,7 +6631,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 49. MIT License
+## 50. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `ahash` 0.8.17
@@ -6622,7 +6664,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 50. MIT License
+## 51. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `alsa` 0.11.0
@@ -6651,7 +6693,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 51. MIT License
+## 52. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `alsa-sys` 0.4.0
@@ -6680,7 +6722,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 52. MIT License
+## 53. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 6 package(s): `android-activity` 0.6.2, `ndk` 0.9.0, `ndk-context` 0.1.1, `ndk-sys` 0.6.0+11769913
@@ -6708,7 +6750,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 53. MIT License
+## 54. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `android-build` 0.1.4
@@ -6725,7 +6767,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 54. MIT License
+## 55. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `android_system_properties` 0.1.7
@@ -6753,7 +6795,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 55. MIT License
+## 56. MIT License
 
 Package file(s): `LICENSE-MIT.txt`
 Used by 1 package(s): `arboard` 3.7.0
@@ -6782,7 +6824,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 56. MIT License
+## 57. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `arrayvec` 0.7.9
@@ -6815,7 +6857,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 57. MIT License
+## 58. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `as-raw-xcb-connection` 1.0.1
@@ -6848,7 +6890,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 58. MIT License
+## 59. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `ash` 0.38.0+1.3.281
@@ -6881,7 +6923,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 59. MIT License
+## 60. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `autocfg` 1.5.2
@@ -6914,7 +6956,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 60. MIT License
+## 61. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `bit-set` 0.6.0, `bit-vec` 0.7.0
@@ -6947,7 +6989,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 61. MIT License
+## 62. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 6 package(s): `bitflags` 1.3.2, `bitflags` 2.13.2, `glob` 0.3.4, `log` 0.4.35, `num-derive` 0.4.2
@@ -6981,7 +7023,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 62. MIT License
+## 63. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `bumpalo` 3.20.4
@@ -7014,7 +7056,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 63. MIT License
+## 64. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `bytemuck` 1.25.2, `bytemuck_derive` 1.12.1
@@ -7031,7 +7073,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 64. MIT License
+## 65. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `byteorder-lite` 0.1.0, `memchr` 2.8.4, `termcolor` 1.4.1
@@ -7060,7 +7102,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 65. MIT License
+## 66. MIT License
 
 Package file(s): `LICENSE.txt`
 Used by 4 package(s): `calloop` 0.13.0, `calloop` 0.14.5, `smithay-client-toolkit` 0.19.2
@@ -7088,7 +7130,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 66. MIT License
+## 67. MIT License
 
 Package file(s): `LICENSE.txt`
 Used by 2 package(s): `calloop-wayland-source` 0.3.0, `calloop-wayland-source` 0.4.2
@@ -7115,7 +7157,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 67. MIT License
+## 68. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 13 package(s): `cc` 1.16.0, `cfg-if` 1.0.5, `find-msvc-tools` 0.1.18, `jobserver` 0.1.36, `js-sys` 0.3.107
@@ -7151,7 +7193,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 68. MIT License
+## 69. MIT License
 
 Package file(s): `NOTICES.md`
 Used by 2 package(s): `cfg_aliases` 0.1.1, `cfg_aliases` 0.2.2
@@ -7185,7 +7227,7 @@ The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::tar
 ---
 ```
 
-## 69. MIT License
+## 70. MIT License
 
 Package file(s): `LICENSE`
 Used by 2 package(s): `cfg_aliases` 0.1.1, `cfg_aliases` 0.2.2
@@ -7202,7 +7244,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 70. MIT License
+## 71. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 6 package(s): `cgl` 0.3.2, `core-foundation` 0.10.1, `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7
@@ -7236,7 +7278,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 71. MIT License
+## 72. MIT License
 
 Package file(s): `LICENSE`, `license-mit`
 Used by 28 package(s): `com` 0.6.0, `windows` 0.52.0, `windows` 0.62.2, `windows-collections` 0.3.2
@@ -7272,7 +7314,7 @@ Used by 28 package(s): `com` 0.6.0, `windows` 0.52.0, `windows` 0.62.2, `windows
     SOFTWARE
 ```
 
-## 72. MIT License
+## 73. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `coreaudio-rs` 0.14.2
@@ -7305,7 +7347,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 73. MIT License
+## 74. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `coremidi` 0.9.2
@@ -7334,7 +7376,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 74. MIT License
+## 75. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `coremidi-sys` 3.2.1
@@ -7363,7 +7405,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 75. MIT License
+## 76. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `crc32fast` 1.5.6
@@ -7392,7 +7434,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 76. MIT License
+## 77. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `crossbeam-utils` 0.8.23
@@ -7427,7 +7469,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 77. MIT License
+## 78. MIT License
 
 Package file(s): `LICENSE`, `LICENSE-MIT`
 Used by 2 package(s): `cursor-icon` 1.2.0, `wayland-csd-frame` 0.3.0
@@ -7454,7 +7496,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 78. MIT License
+## 79. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `dasp_sample` 0.11.0
@@ -7483,7 +7525,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 79. MIT License
+## 80. MIT License
 
 Package file(s): `LICENSE.txt`
 Used by 1 package(s): `dlib` 0.5.3
@@ -7510,7 +7552,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 80. MIT License
+## 81. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `dlopen2` 0.9.0
@@ -7541,7 +7583,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 81. MIT License
+## 82. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `document-features` 0.2.12
@@ -7568,7 +7610,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 82. MIT License
+## 83. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `downcast-rs` 1.2.1
@@ -7601,7 +7643,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 83. MIT License
+## 84. MIT License
 
 Package file(s): `LICENSE-LIBM-MIT`
 Used by 1 package(s): `dpi` 0.1.2
@@ -7660,7 +7702,24 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 ```
 
-## 84. MIT License
+## 85. MIT License
+
+Package file(s): `emoji-icon-font-mit-license.txt`
+Used by 1 package(s): `epaint_default_fonts` 0.29.1
+
+```text
+MIT License
+
+Copyright (c) 2014 John Slegers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## 86. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `equivalent` 1.0.3
@@ -7693,7 +7752,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 85. MIT License
+## 87. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `errno` 0.3.15
@@ -7726,7 +7785,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 86. MIT License
+## 88. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `fdeflate` 0.3.7, `image` 0.25.10
@@ -7759,7 +7818,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 87. MIT License
+## 89. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `flate2` 1.1.11
@@ -7792,36 +7851,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 88. MIT License
-
-Package file(s): `LICENSE`
-Used by 1 package(s): `font8x8` 0.3.1
-
-```text
-MIT License
-
-Copyright (c) 2017 Joaquin Rosales <globojorro@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## 89. MIT License
+## 90. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `foreign-types` 0.5.0, `foreign-types-macros` 0.2.4, `foreign-types-shared` 0.3.1
@@ -7848,7 +7878,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 90. MIT License
+## 91. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `form_urlencoded` 1.2.3
@@ -7881,7 +7911,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 91. MIT License
+## 92. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `futures-core` 0.3.34, `futures-task` 0.3.34, `futures-util` 0.3.34
@@ -7915,7 +7945,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 92. MIT License
+## 93. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `getrandom` 0.4.4
@@ -7949,7 +7979,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 93. MIT License
+## 94. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `glutin-winit` 0.5.0
@@ -7976,7 +8006,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 94. MIT License
+## 95. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `gpu-allocator` 0.26.0
@@ -7991,7 +8021,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 95. MIT License
+## 96. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `hashbrown` 0.15.5, `hashbrown` 0.17.2
@@ -8024,7 +8054,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 96. MIT License
+## 97. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `hassle-rs` 0.11.0
@@ -8053,7 +8083,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 97. MIT License
+## 98. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `idna` 1.1.0, `percent-encoding` 2.3.2, `url` 2.5.9
@@ -8086,7 +8116,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 98. MIT License
+## 99. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `idna_adapter` 1.2.2
@@ -8119,7 +8149,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 99. MIT License
+## 100. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `indexmap` 2.15.0
@@ -8152,7 +8182,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 100. MIT License
+## 101. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `jni` 0.22.5, `jni-macros` 0.22.5
@@ -8181,7 +8211,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 101. MIT License
+## 102. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `jni-sys` 0.3.1, `jni-sys` 0.4.1, `jni-sys-macros` 0.4.1
@@ -8208,7 +8238,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 102. MIT License
+## 103. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `libc` 0.2.192
@@ -8241,7 +8271,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 103. MIT License
+## 104. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `libredox` 0.1.25
@@ -8270,7 +8300,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 104. MIT License
+## 105. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `litrs` 1.1.0
@@ -8303,7 +8333,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 105. MIT License
+## 106. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 5 package(s): `lock_api` 0.4.14, `parking_lot` 0.12.5, `parking_lot_core` 0.9.12, `process_path` 0.1.4
@@ -8337,7 +8367,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 106. MIT License
+## 107. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `mach2` 0.6.0
@@ -8370,7 +8400,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 107. MIT License
+## 108. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `memmap2` 0.9.12
@@ -8404,7 +8434,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 108. MIT License
+## 109. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `memoffset` 0.9.1
@@ -8431,7 +8461,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 109. MIT License
+## 110. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `metal` 0.29.0
@@ -8464,7 +8494,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 110. MIT License
+## 111. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `midir` 0.11.2
@@ -8493,7 +8523,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 111. MIT License
+## 112. MIT License
 
 Package file(s): `LICENSE`
 Used by 2 package(s): `miniz_oxide` 0.8.9, `miniz_oxide` 0.9.1
@@ -8526,7 +8556,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 112. MIT License
+## 113. MIT License
 
 Package file(s): `LICENSE-MIT.md`
 Used by 2 package(s): `miniz_oxide` 0.8.9, `miniz_oxide` 0.9.1
@@ -8558,7 +8588,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 113. MIT License
+## 114. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `nohash-hasher` 0.2.0
@@ -8584,7 +8614,7 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 114. MIT License
+## 115. MIT License
 
 Package file(s): `LICENSE.txt`
 Used by 1 package(s): `objc` 0.2.7
@@ -8613,7 +8643,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 115. MIT License
+## 116. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `orbclient` 0.3.55
@@ -8642,7 +8672,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 116. MIT License
+## 117. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `plain` 0.2.3
@@ -8675,7 +8705,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 117. MIT License
+## 118. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `png` 0.18.1
@@ -8708,7 +8738,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 118. MIT License
+## 119. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `presser` 0.3.1
@@ -8741,7 +8771,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 119. MIT License
+## 120. MIT License
 
 Package file(s): `LICENSE-MIT.md`
 Used by 1 package(s): `quick-xml` 0.41.0
@@ -8772,7 +8802,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 120. MIT License
+## 121. MIT License
 
 Package file(s): `LICENSE-MIT.md`
 Used by 1 package(s): `raw-window-handle` 0.6.2
@@ -8801,7 +8831,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 121. MIT License
+## 122. MIT License
 
 Package file(s): `LICENSE`
 Used by 3 package(s): `redox_syscall` 0.4.1, `redox_syscall` 0.5.18, `redox_syscall` 0.9.5
@@ -8831,7 +8861,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 122. MIT License
+## 123. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `renderdoc-sys` 1.1.0
@@ -8864,7 +8894,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 123. MIT License
+## 124. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `scopeguard` 1.2.0
@@ -8897,7 +8927,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 124. MIT License
+## 125. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `shlex` 2.0.1
@@ -8926,7 +8956,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 125. MIT License
+## 126. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `sidera` 1.1.1
@@ -8955,7 +8985,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 126. MIT License
+## 127. MIT License
 
 Package file(s): `LICENSE.md`
 Used by 1 package(s): `simd-adler32` 0.3.10
@@ -8984,7 +9014,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 127. MIT License
+## 128. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `slab` 0.4.12
@@ -9017,7 +9047,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 128. MIT License
+## 129. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `smallvec` 1.16.6
@@ -9050,7 +9080,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 129. MIT License
+## 130. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `smithay-clipboard` 0.7.3
@@ -9077,7 +9107,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 130. MIT License
+## 131. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `sori-mp3-core` 0.1.1, `sori-mp3-dec` 0.1.2
@@ -9106,7 +9136,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 131. MIT License
+## 132. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `stable_deref_trait` 1.2.1
@@ -9139,7 +9169,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 132. MIT License
+## 133. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `static_assertions` 1.1.0
@@ -9168,7 +9198,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 133. MIT License
+## 134. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `synstructure` 0.14.0
@@ -9183,7 +9213,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 134. MIT License
+## 135. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `tokio` 1.54.2
@@ -9212,7 +9242,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 135. MIT License
+## 136. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `toml_datetime` 1.1.3+spec-1.1.0, `toml_edit` 0.25.22+spec-1.1.0, `toml_parser` 1.1.7+spec-1.1.0
@@ -9239,7 +9269,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 136. MIT License
+## 137. MIT License
 
 Package file(s): `LICENSE`
 Used by 2 package(s): `tracing` 0.1.45, `tracing-core` 0.1.37
@@ -9272,7 +9302,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 137. MIT License
+## 138. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `ttf-parser` 0.25.1
@@ -9300,7 +9330,7 @@ THE SOFTWARE.
 
 ```
 
-## 138. MIT License
+## 139. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `type-map` 0.5.1
@@ -9387,7 +9417,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 139. MIT License
+## 140. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `unicode-segmentation` 1.14.0, `unicode-width` 0.1.14, `unicode-xid` 0.2.6
@@ -9420,7 +9450,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 140. MIT License
+## 141. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `utf8_iter` 1.1.0, `utf_types` 1.0.0
@@ -9453,7 +9483,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 141. MIT License
+## 142. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `version_check` 0.9.5
@@ -9480,7 +9510,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 142. MIT License
+## 143. MIT License
 
 Package file(s): `LICENSE.txt`
 Used by 10 package(s): `wayland-backend` 0.3.17, `wayland-client` 0.31.15, `wayland-cursor` 0.31.14
@@ -9510,7 +9540,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 143. MIT License
+## 144. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `web-time` 1.1.0
@@ -9539,7 +9569,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 144. MIT License
+## 145. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `webbrowser` 1.2.8
@@ -9574,7 +9604,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 145. MIT License
+## 146. MIT License
 
 Package file(s): `LICENSE.MIT`
 Used by 4 package(s): `wgpu` 22.1.0, `wgpu-core` 22.1.0, `wgpu-hal` 22.0.0, `wgpu-types` 22.0.0
@@ -9603,7 +9633,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 146. MIT License
+## 147. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 3 package(s): `winapi` 0.3.9, `winapi-i686-pc-windows-gnu` 0.4.0, `winapi-x86_64-pc-windows-gnu` 0.4.0
@@ -9630,7 +9660,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 147. MIT License
+## 148. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `winapi-util` 0.1.11
@@ -9659,7 +9689,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## 148. MIT License
+## 149. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `winnow` 1.0.5
@@ -9685,7 +9715,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## 149. MIT License
+## 150. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `x11rb` 0.13.2, `x11rb-protocol` 0.13.2
@@ -9718,7 +9748,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## 150. MIT License
+## 151. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `xcursor` 0.3.12
@@ -9747,7 +9777,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 151. MIT License
+## 152. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `xkbcommon-dl` 0.4.2
@@ -9776,7 +9806,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 152. MIT License
+## 153. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 1 package(s): `xkeysym` 0.2.1
@@ -9803,7 +9833,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 153. MIT License
+## 154. MIT License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `xml-rs` 0.8.29
@@ -9832,7 +9862,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 154. MIT License
+## 155. MIT License
 
 Package file(s): `LICENSE-MIT`
 Used by 2 package(s): `zerocopy` 0.8.66, `zerocopy-derive` 0.8.66
@@ -9866,7 +9896,7 @@ DEALINGS IN THE SOFTWARE.
 
 ```
 
-## 155. objc2 license notice
+## 156. objc2 license notice
 
 Package file(s): `LICENSE.md`
 Used by 10 package(s): `block2` 0.6.2, `dispatch2` 0.3.1, `objc2` 0.6.5, `objc2-audio-toolbox` 0.3.2
@@ -9910,7 +9940,107 @@ identifiers in the crates (Xcode is required to use the crates, and when using
 Xcode you have already agreed to the Xcode license).
 ```
 
-## 156. The Unlicense
+## 157. SIL Open Font License 1.1
+
+Package file(s): `OFL.txt`
+Used by 1 package(s): `epaint_default_fonts` 0.29.1
+
+```text
+This Font Software is licensed under the SIL Open Font License,
+Version 1.1.
+
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font
+creation efforts of academic and linguistic communities, and to
+provide a free and open framework in which fonts may be shared and
+improved in partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply to
+any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software
+components as distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to,
+deleting, or substituting -- in part or in whole -- any of the
+components of the Original Version, by changing formats or by porting
+the Font Software to a new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed,
+modify, redistribute, and sell modified and unmodified copies of the
+Font Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components, in
+Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the
+corresponding Copyright Holder. This restriction only applies to the
+primary font name as presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created using
+the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## 158. The Unlicense
 
 Package file(s): `UNLICENSE`
 Used by 4 package(s): `byteorder-lite` 0.1.0, `memchr` 2.8.4, `termcolor` 1.4.1, `winapi-util` 0.1.11
@@ -9942,7 +10072,111 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-## 157. Unicode License v3
+## 159. Ubuntu Font License 1.0
+
+Package file(s): `UFL.txt`
+Used by 1 package(s): `epaint_default_fonts` 0.29.1
+
+```text
+-------------------------------
+UBUNTU FONT LICENCE Version 1.0
+-------------------------------
+
+PREAMBLE
+This licence allows the licensed fonts to be used, studied, modified and
+redistributed freely. The fonts, including any derivative works, can be
+bundled, embedded, and redistributed provided the terms of this licence
+are met. The fonts and derivatives, however, cannot be released under
+any other licence. The requirement for fonts to remain under this
+licence does not require any document created using the fonts or their
+derivatives to be published under this licence, as long as the primary
+purpose of the document is not to be a vehicle for the distribution of
+the fonts.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this licence and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Original Version" refers to the collection of Font Software components
+as received under this licence.
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to
+a new environment.
+
+"Copyright Holder(s)" refers to all individuals and companies who have a
+copyright ownership of the Font Software.
+
+"Substantially Changed" refers to Modified Versions which can be easily
+identified as dissimilar to the Font Software by users of the Font
+Software comparing the Original Version with the Modified Version.
+
+To "Propagate" a work means to do anything with it that, without
+permission, would make you directly or secondarily liable for
+infringement under applicable copyright law, except executing it on a
+computer or modifying a private copy. Propagation includes copying,
+distribution (with or without modification and with or without charging
+a redistribution fee), making available to the public, and in some
+countries other activities as well.
+
+PERMISSION & CONDITIONS
+This licence does not grant any rights under trademark law and all such
+rights are reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of the Font Software, to propagate the Font Software, subject to
+the below conditions:
+
+1) Each copy of the Font Software must contain the above copyright
+notice and this licence. These can be included either as stand-alone
+text files, human-readable headers or in the appropriate machine-
+readable metadata fields within text or binary files as long as those
+fields can be easily viewed by the user.
+
+2) The font name complies with the following:
+(a) The Original Version must retain its name, unmodified.
+(b) Modified Versions which are Substantially Changed must be renamed to
+avoid use of the name of the Original Version or similar names entirely.
+(c) Modified Versions which are not Substantially Changed must be
+renamed to both (i) retain the name of the Original Version and (ii) add
+additional naming elements to distinguish the Modified Version from the
+Original Version. The name of such Modified Versions must be the name of
+the Original Version, with "derivative X" where X represents the name of
+the new work, appended to that name.
+
+3) The name(s) of the Copyright Holder(s) and any contributor to the
+Font Software shall not be used to promote, endorse or advertise any
+Modified Version, except (i) as required by this licence, (ii) to
+acknowledge the contribution(s) of the Copyright Holder(s) or (iii) with
+their explicit written permission.
+
+4) The Font Software, modified or unmodified, in part or in whole, must
+be distributed entirely under this licence, and must not be distributed
+under any other licence. The requirement for fonts to remain under this
+licence does not affect any document created using the Font Software,
+except any version of the Font Software extracted from a document
+created using the Font Software may only be distributed under this
+licence.
+
+TERMINATION
+This licence becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER
+DEALINGS IN THE FONT SOFTWARE.
+```
+
+## 160. Unicode License v3
 
 Package file(s): `LICENSE`
 Used by 18 package(s): `icu_collections` 2.4.0, `icu_locale_core` 2.4.0, `icu_normalizer` 2.4.0
@@ -10000,7 +10234,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-## 158. Unicode License v3
+## 161. Unicode License v3
 
 Package file(s): `LICENSE-UNICODE`
 Used by 1 package(s): `unicode-ident` 1.0.27
@@ -10047,7 +10281,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-## 159. Unlicense or MIT dual-license notice
+## 162. Unlicense or MIT dual-license notice
 
 Package file(s): `COPYING`
 Used by 3 package(s): `memchr` 2.8.4, `termcolor` 1.4.1, `winapi-util` 0.1.11
@@ -10058,7 +10292,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-## 160. zlib License
+## 163. zlib License
 
 Package file(s): `LICENSE-ZLIB`
 Used by 2 package(s): `bytemuck` 1.25.2, `bytemuck_derive` 1.12.1
@@ -10077,7 +10311,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 161. zlib License
+## 164. zlib License
 
 Package file(s): `LICENSE-ZLIB`
 Used by 1 package(s): `cursor-icon` 1.2.0
@@ -10096,7 +10330,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 162. zlib License
+## 165. zlib License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `foldhash` 0.1.5
@@ -10123,7 +10357,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 163. zlib License
+## 166. zlib License
 
 Package file(s): `LICENSE-ZLIB`
 Used by 2 package(s): `glow` 0.13.1, `glow` 0.14.2
@@ -10146,7 +10380,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 164. zlib License
+## 167. zlib License
 
 Package file(s): `LICENSE-ZLIB.md`
 Used by 2 package(s): `miniz_oxide` 0.8.9, `miniz_oxide` 0.9.1
@@ -10168,7 +10402,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 165. zlib License
+## 168. zlib License
 
 Package file(s): `LICENSE-ZLIB.md`
 Used by 1 package(s): `raw-window-handle` 0.6.2
@@ -10187,7 +10421,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 166. zlib License
+## 169. zlib License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `slotmap` 1.1.1
@@ -10214,7 +10448,7 @@ the following restrictions:
  3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 167. zlib License
+## 170. zlib License
 
 Package file(s): `LICENSE-ZLIB`
 Used by 1 package(s): `xkeysym` 0.2.1
@@ -10233,7 +10467,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-## 168. zlib License
+## 171. zlib License
 
 Package file(s): `LICENSE`
 Used by 1 package(s): `zlib-rs` 0.6.10
@@ -10262,6 +10496,37 @@ freely, subject to the following restrictions:
 
 ---
 
+## Bundled third-party asset notices
+
+LoomTrak Studio embeds `assets/fonts/ProFont-Bold.ttf` (ProFont Bold, Powerline build, Version 2.30). The verbatim license file `assets/fonts/ProFont-LICENSE` is reproduced below; provenance and copyright are also recorded in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+```text
+ProFont
+MIT License
+
+Copyright (c) 2014 Carl Osterwald, Stephen C. Gilardi, Andrew Welch
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+---
+
 ## Packages without a bundled or upstream license file
 
 These packages declare their license in `Cargo.toml`, but neither their published crates.io package nor their upstream repository at the packaged revision contains a standalone license text file. The declared SPDX expression applies; the standard MIT, Apache-2.0, BSD, ISC, Unlicense, Zlib and Unicode license texts are reproduced in the sections above, and the copyright/authorship metadata below is taken from the package metadata:
@@ -10283,7 +10548,6 @@ These packages declare their license in `Cargo.toml`, but neither their publishe
 | `egui_glow` | 0.29.1 | MIT OR Apache-2.0 | Emil Ernerfeldt <emil.ernerfeldt@gmail.com> | https://github.com/emilk/egui/tree/master/crates/egui_glow |
 | `emath` | 0.29.1 | MIT OR Apache-2.0 | Emil Ernerfeldt <emil.ernerfeldt@gmail.com> | https://github.com/emilk/egui/tree/master/crates/emath |
 | `epaint` | 0.29.1 | MIT OR Apache-2.0 | Emil Ernerfeldt <emil.ernerfeldt@gmail.com> | https://github.com/emilk/egui/tree/master/crates/epaint |
-| `epaint_default_fonts` | 0.29.1 | (MIT OR Apache-2.0) AND OFL-1.1 AND LicenseRef-UFL-1.0 | Emil Ernerfeldt <emil.ernerfeldt@gmail.com> | https://github.com/emilk/egui/tree/master/crates/epaint_default_fonts |
 | `gl_generator` | 0.14.0 | Apache-2.0 | Brendan Zabarauskas <bjzaba@yahoo.com.au>; Corey Richardson; Arseny Kapoulkine | https://github.com/brendanzab/gl-rs/ |
 | `gpu-alloc` | 0.6.2 | MIT OR Apache-2.0 | Zakarum <roman@barykin.me> | https://github.com/zakarumych/gpu-alloc |
 | `gpu-alloc-types` | 0.3.1 | MIT OR Apache-2.0 | Zakarum <roman@barykin.me> | https://github.com/zakarumych/gpu-alloc |

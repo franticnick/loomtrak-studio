@@ -2174,7 +2174,7 @@ GUI options: `--screen pattern|instrument|sample|orders|arranger|grid|jam|export
 - **HiDPI / crisp pixel scaling:** pass `--scale 2` (1080p) or `--scale 3` (4K), or press `Ctrl+Shift+L` anytime to toggle integer scaling with themed borders.
 - **Reduced motion:** pass `--reduced-motion` to disable the title marquee and smooth decorative motion.
 - **Stuck note / runaway preview:** press `Shift+F8` (Panic / All Notes Off).
-- **Non-US keyboard layouts & Unicode text:** text prompts receive OS layout-aware characters via `egui::Event::Text`, and glyph rendering falls back to `font8x8` Latin Extended-A, Greek, Hiragana and symbol glyphs.
+- **Non-US keyboard layouts & Unicode text:** text prompts receive OS layout-aware characters via `egui::Event::Text`, and glyph rendering falls back to the default `egui` fonts when a character is missing from `ProFont Bold`.
 
 For the complete effect table, ProTracker MOD loader/exporter details, limits,
 and architecture, see [Building & CLI](BUILDING_AND_CLI.md), the [Reference](REFERENCE.md), or press `F1` (and click `MANUAL`) for contextual help.
