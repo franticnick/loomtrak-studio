@@ -12,7 +12,6 @@
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
 [![CI](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml)
 [![Security](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/franticnick/loomtrak-studio/badge)](https://securityscorecards.dev/viewer/?uri=github.com/franticnick/loomtrak-studio)
 
 LoomTrak Studio fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
 workflows into one friendly, freely resizable native GPU desktop tracker. It
