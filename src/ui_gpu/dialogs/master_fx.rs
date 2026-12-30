@@ -87,7 +87,7 @@ pub(super) fn draw_master_fx(
                     *act = Some(Action::MasterFxToggle);
                 }
                 ui.label(
-                    egui::RichText::new(format!("BPM {}", eng.module.bpm))
+                    egui::RichText::new(format!("BPM {}", eng.bpm))
                         .font(font_mono(fs))
                         .color(pal.lcyan),
                 );
@@ -131,7 +131,8 @@ pub(super) fn draw_master_fx(
                     *act = Some(Action::MasterFxDelaySyncToggle);
                 }
                 if fx.delay_sync {
-                    let ms = synced_delay_ms(fx.delay_div, eng.module.bpm).round() as i32;
+                    let ms =
+                        synced_delay_ms(fx.delay_div, eng.bpm.clamp(32, 255) as u16).round() as i32;
                     ui.label(
                         egui::RichText::new(format!("~{ms} ms"))
                             .font(font_mono(mono_fs))

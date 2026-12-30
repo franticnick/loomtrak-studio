@@ -1535,7 +1535,7 @@ GPU interface.
 | `Cxx` | Set volume (0–64) |
 | `Dxx` | Pattern break (decimal-coded row, `00`–`63`) |
 | `Exy` | Extended: `E1x`/`E2x` fine portamento, `E3x` glissando, `E4x` vibrato waveform, `E5x` set finetune, `E6x` pattern loop, `E7x` tremolo waveform, `E8x` set panning, `E9x` retrigger, `EAx`/`EBx` fine volume slide, `ECx` note cut, `EDx` note delay, `EEx` pattern delay |
-| `Fxx` | Set speed (`01`–`1F`) or BPM (`20`–`FF`) |
+| `Fxx` | Set speed (`01`–`1F`) or BPM (`20`–`FF`). See [Playback profiles](#playback-profiles) for `F00`. |
 | `Gxx` | Set global volume (0–64) |
 | `Hxy` | Global volume slide |
 | `Kxx` | Key off (at tick `xx & 31`; `K00` at tick 0) |
@@ -1547,11 +1547,12 @@ GPU interface.
 | `Yxx` | *LoomTrak Studio-only SID automation:* live SID voice pulse width `xx%` (`FF` restores the patch); stored in `.ltstudio`, baked to the patch in XM/MOD export |
 | `Zxx` | *LoomTrak Studio-only SID automation:* live SID filter cutoff `xx × 8` (`FF` restores the patch); stored in `.ltstudio`, cleared in standard XM/MOD export |
 
-Notable FT2 behaviors reproduced: effect-parameter memory, pattern-loop row
-bookkeeping, pattern-delay repeats without re-reading notes, note delay/cut
-tick timing, retrigger counting, key-off handling, envelope sustain/loop
-initialization, and linear vs. Amiga period tables with 96-note × 16-finetune
-resolution. The mixer uses 4-point cubic interpolation; mono samples use
+With the XM/FT2 playback profile, notable FT2 behaviors reproduced include
+effect-parameter memory, pattern-loop row bookkeeping, pattern-delay repeats
+without re-reading notes, note delay/cut tick timing, retrigger counting,
+key-off handling, envelope sustain/loop initialization, and linear vs. Amiga
+period tables with 96-note × 16-finetune resolution. The mixer uses 4-point
+cubic interpolation; mono samples use
 constant-power panning while stereo samples combine L/R with a mid/side width
 control (0–200%) and stereo balance pan, then feed a transparent stereo-linked
 lookahead peak limiter: signals below its
@@ -1565,6 +1566,30 @@ hard-clamps at 0 dBFS and increments the hard-clip counter.
 User master gain (0–200%, default 100% = unity) and per-channel faders
 (0–200%, default 100%) multiply on top of XM sample, volume column and
 global-volume levels without modifying pattern data.
+
+### Playback profiles
+
+`.ltstudio` is LoomTrak Studio's own format and defaults to the **LoomTrak**
+playback profile. Imported files carry the profile of the player they were
+written for; the profile is stored in the project (`PROF` chunk) and the
+embedded XM image is only the interchange/fallback copy.
+
+| Behavior | LoomTrak native | FT2/XM | MOD | S3M/IT |
+|---|---|---|---|---|
+| `0xy` arpeggio order | base, +x, +y (`tick % 3`) | FT2 table on the countdown tick (base, +y, +x, and the high-speed overflow entries) | native | native |
+| `E90` with no note | no-op | retrigger current note at tick 0 | native | native |
+| `EDx` delayed row | instrument reset only when the delayed row names an instrument; note-less rows do not retrigger | FT2 note-delay reset; note-less rows retrigger | native | native |
+| `9xx` start at/after loop end | looped samples wrap; unlooped voices still stop at the sample end | voice silenced | native | native |
+| `K00` on a note row | note triggers, then keys off | note swallowed; previous voice keys off | native | native |
+| `F00` | ignored | song ends after the row | song ends after the row | ignored |
+
+The XM profile also enables the FT2 arpeggio overflow table for speeds above
+15. LoomTrak-native projects deliberately do not inherit FT2 quirks. An
+imported song saved as `.ltstudio` keeps its profile, so its original
+playback behavior is preserved. `F00` uses the modern end-of-song convention
+(the row finishes, then Song playback stops) rather than FT2's original
+stand-still behavior, so offline renders terminate; it is ignored in Pattern
+and Jam playback.
 
 ## ProTracker MOD support
 
@@ -1973,4 +1998,3 @@ reconstruction of either 1990s binary:
   does not add new playback effects); volume-column shortcuts remain manual.
   Free-form automation lanes and drag-and-drop loading remain future roadmap
   items.
-

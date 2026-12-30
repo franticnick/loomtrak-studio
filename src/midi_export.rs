@@ -43,7 +43,7 @@ pub struct MidiExportOptions {
     /// removed). Omit to export every channel that has notes. Ignored for
     /// Selection, whose channels come from the block.
     pub channels: Option<Vec<usize>>,
-    /// Optional tempo override in BPM (defaults to the module BPM).
+    /// Optional fixed tempo override in BPM. When set, Fxx tempo changes are ignored.
     pub bpm: Option<u16>,
     /// Song, current pattern, or selected pattern block.
     pub scope: MidiExportScope,
@@ -296,9 +296,8 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
         .map_err(|e| format!("cannot flatten arrangement for MIDI export: {e}"))?;
     let ch_count = flat.channels.min(MAX_CHANNELS);
     let bpm = opts.bpm.unwrap_or(flat.bpm).clamp(32, 255);
-    let speed = flat.speed.clamp(1, 31) as u32;
-    let tick_ticks = speed * TICKS_PER_TRACKER_TICK;
-    let row_seconds = speed as f64 * 2.5 / bpm as f64;
+    let mut speed = flat.speed.clamp(1, 31) as u32;
+    let mut current_bpm = bpm;
     let total_orders = flat.orders.len();
 
     // Selected tracker channels (only channels that actually have notes).
@@ -342,21 +341,43 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
 
     // Order start ticks for markers and channel tracks.
     let mut order_starts = Vec::with_capacity(total_orders);
+    let mut row_timings = Vec::with_capacity(total_orders);
+    let mut tempo_changes = Vec::new();
+    let mut duration_s = 0.0;
     let mut cursor = 0u32;
     for &pat_idx in &flat.orders {
-        let rows = flat
-            .patterns
-            .get(pat_idx as usize)
-            .map(|p| p.rows)
-            .unwrap_or(0) as u32;
+        let pat = flat.patterns.get(pat_idx as usize);
+        let rows = pat.map(|p| p.rows).unwrap_or(0) as u32;
         order_starts.push((cursor, pat_idx as usize, rows));
-        cursor = cursor.saturating_add(rows.saturating_mul(tick_ticks));
+        let mut timings = Vec::with_capacity(rows as usize);
+        if let Some(pat) = pat {
+            for row in 0..rows as usize {
+                // Fxx takes effect on tick zero of the current row. Channels
+                // are processed in the same order as the playback engine.
+                for ch in 0..ch_count {
+                    let cell = pat.get(row, ch, flat.channels);
+                    if cell.effect == crate::model::FX_SET_SPEED {
+                        match cell.param {
+                            1..=31 => speed = cell.param as u32,
+                            32..=255 if opts.bpm.is_none() => {
+                                let next = cell.param as u16;
+                                if next != current_bpm {
+                                    current_bpm = next;
+                                    tempo_changes.push((cursor, next));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                timings.push((cursor, speed));
+                duration_s += speed as f64 * 2.5 / current_bpm as f64;
+                cursor = cursor.saturating_add(speed * TICKS_PER_TRACKER_TICK);
+            }
+        }
+        row_timings.push(timings);
     }
     let end_tick = cursor;
-    let duration_s = order_starts
-        .iter()
-        .map(|&(_, _, rows)| rows as f64 * row_seconds)
-        .sum::<f64>();
 
     // Track 0: conductor track (name, tempo, time signature, order markers).
     let mut conductor: Vec<TimedEvent> = Vec::new();
@@ -390,6 +411,21 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
             (mpqn & 0xFF) as u8,
         ]),
     });
+    for (tick, tempo) in tempo_changes {
+        let mpqn = 60_000_000u32 / tempo as u32;
+        conductor.push(TimedEvent {
+            tick,
+            priority: 0,
+            kind: EvKind::Meta(vec![
+                0xFF,
+                0x51,
+                0x03,
+                (mpqn >> 16) as u8,
+                (mpqn >> 8) as u8,
+                mpqn as u8,
+            ]),
+        });
+    }
     // 4/4 time signature, 24 MIDI clocks per metronome click, 8 32nds per quarter.
     conductor.push(TimedEvent {
         tick: 0,
@@ -456,13 +492,13 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
         // Active note for the monophonic tracker channel.
         let mut active: Option<u8> = None;
         let mut track_notes = 0usize;
-        for &(order_tick, pat_idx, rows) in &order_starts {
+        for (order_idx, &(_, pat_idx, rows)) in order_starts.iter().enumerate() {
             let Some(pat) = flat.patterns.get(pat_idx) else {
                 continue;
             };
             for row in 0..rows as usize {
                 let cell = pat.get(row, tracker_ch, ch_count);
-                let row_start = order_tick + row as u32 * tick_ticks;
+                let (row_start, speed) = row_timings[order_idx][row];
                 if cell.note == NOTE_OFF {
                     if let Some(note) = active.take() {
                         events.push(TimedEvent {
@@ -692,6 +728,74 @@ mod tests {
 
     fn has_subslice(hay: &[u8], needle: &[u8]) -> bool {
         hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn speed_and_tempo_effects_update_midi_timeline() {
+        let mut m = Module::new(2);
+        m.patterns[0] = Pattern::new(3, 2);
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        m.patterns[0].set(
+            1,
+            1,
+            2,
+            Cell {
+                effect: 0x0f,
+                param: 3,
+                ..Cell::default()
+            },
+        );
+        m.patterns[0].set(
+            2,
+            0,
+            2,
+            Cell {
+                note: 61,
+                ..Cell::default()
+            },
+        );
+        m.patterns[0].set(
+            2,
+            1,
+            2,
+            Cell {
+                effect: 0x0f,
+                param: 250,
+                ..Cell::default()
+            },
+        );
+        let result = export_midi(&m, &MidiExportOptions::default()).unwrap();
+        assert_eq!(result.duration_ticks, (6 + 3 + 3) * TICKS_PER_TRACKER_TICK);
+        assert!((result.duration_s - 0.21).abs() < 1e-9);
+        // 250 BPM = 240000 microseconds per quarter.
+        assert!(has_subslice(
+            &result.bytes,
+            &[0xff, 0x51, 0x03, 0x03, 0xa9, 0x80]
+        ));
+        assert!(has_subslice(&result.bytes, &[0x24, 0x80, 60, 0]));
+        let fixed = export_midi(
+            &m,
+            &MidiExportOptions {
+                bpm: Some(125),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(fixed.duration_ticks, result.duration_ticks);
+        assert!((fixed.duration_s - 0.24).abs() < 1e-9);
+        assert!(!has_subslice(
+            &fixed.bytes,
+            &[0xff, 0x51, 0x03, 0x03, 0xa9, 0x80]
+        ));
     }
 
     #[test]

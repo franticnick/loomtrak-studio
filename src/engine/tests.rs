@@ -2723,3 +2723,603 @@ fn preview_note_oneshot_stops_looped_sample_and_sid_after_duration() {
         "SID one-shot should stop after duration"
     );
 }
+
+fn looped_test_sample(value: f32, frames: usize) -> Sample {
+    Sample {
+        data: vec![value; frames].into(),
+        volume: 64,
+        loop_start: 0,
+        loop_length: frames as u32,
+        loop_type: LoopType::Forward,
+        bits: 16,
+        ..Sample::default()
+    }
+}
+
+fn simple_test_instrument(sample: Sample) -> Instrument {
+    Instrument {
+        name: "test".into(),
+        sample_map: [0; 96],
+        samples: vec![sample],
+        ..Instrument::default()
+    }
+}
+
+#[test]
+fn instrument_only_row_keeps_current_voice_and_carries_instrument() {
+    let mut m = Module::new(1);
+    m.channels = 1;
+    m.speed = 1;
+    m.bpm = 255;
+    m.orders = vec![0];
+    m.patterns[0] = Pattern::new(3, 1);
+
+    let mut map1 = [0u8; 96];
+    map1[48] = 1; // note 49 uses sample index 1
+    m.instruments[0] = Instrument {
+        name: "one".into(),
+        sample_map: map1,
+        samples: vec![looped_test_sample(0.1, 100), looped_test_sample(0.2, 100)],
+        ..Instrument::default()
+    };
+    // Instrument 2 only has sample index 0, so looking up the old voice's
+    // sample index (1) against it would cut the voice.
+    m.instruments[1] = simple_test_instrument(looped_test_sample(0.3, 100));
+
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            instrument: 2,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        2,
+        0,
+        1,
+        Cell {
+            note: 49,
+            ..Cell::default()
+        },
+    );
+
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let serial = e.channels[0].note_serial;
+
+    e.advance_tick(); // row 1: instrument 2 only, no note
+    assert!(e.channels[0].active);
+    assert_eq!(e.channels[0].instrument, 2, "instrument memory updates");
+    assert_eq!(e.channels[0].voice_instrument, 1, "voice stays on ins 1");
+    assert_eq!(e.channels[0].sample_idx, 1);
+    assert_eq!(e.channels[0].note_serial, serial, "no retrigger");
+
+    // The mixer must not index ins 2's sample table with ins 1's index.
+    let mut buf = vec![0.0f32; 2 * 100];
+    e.render(&mut buf);
+    assert!(e.channels[0].active);
+    assert!(buf.iter().any(|v| v.abs() > 1e-4));
+
+    // A later note without an instrument number uses the carried instrument.
+    e.advance_tick(); // row 2: note, no instrument
+    assert_eq!(e.channels[0].voice_instrument, 2);
+    assert_eq!(e.channels[0].sample_idx, 0);
+    assert!(e.channels[0].active);
+}
+
+#[test]
+fn tone_portamento_with_instrument_keeps_current_voice_instrument() {
+    let mut m = Module::new(1);
+    m.channels = 1;
+    m.speed = 1;
+    m.bpm = 255;
+    m.orders = vec![0];
+    m.patterns[0] = Pattern::new(2, 1);
+    m.instruments[0] = simple_test_instrument(looped_test_sample(0.2, 100));
+    m.instruments[1] = simple_test_instrument(looped_test_sample(0.7, 100));
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            note: 53,
+            instrument: 2,
+            effect: FX_TONE_PORTA,
+            param: 0x20,
+            ..Cell::default()
+        },
+    );
+
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let serial = e.channels[0].note_serial;
+    e.advance_tick(); // row 1: tone portamento + instrument 2
+    assert!(e.channels[0].active);
+    assert_eq!(e.channels[0].instrument, 2, "instrument memory updates");
+    assert_eq!(e.channels[0].voice_instrument, 1, "sound stays on ins 1");
+    assert_eq!(e.channels[0].note_serial, serial, "no retrigger");
+}
+
+#[test]
+fn note_without_instrument_on_fresh_channel_is_silent() {
+    let mut m = dc_module();
+    m.patterns[0].resize_rows(2, 1);
+    // Note + volume column but no instrument number, on a fresh channel.
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            volume: 0x30,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let mut buf = vec![0.0f32; 2 * 400];
+    e.render(&mut buf);
+    assert!(!e.channels[0].active, "no instrument means no voice");
+    assert_eq!(e.channels[0].final_vol, 0.0);
+    assert!(buf.iter().all(|v| v.abs() < 1e-6));
+
+    // Once an instrument has been selected, a later note without an
+    // instrument number still uses the carried instrument.
+    let mut m2 = dc_module();
+    m2.patterns[0].resize_rows(2, 1);
+    m2.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            note: 49,
+            ..Cell::default()
+        },
+    );
+    let mut e2 = Engine::new(m2, 44100);
+    e2.play_song(0, 0);
+    e2.advance_tick();
+    assert!(e2.channels[0].active);
+    assert_eq!(e2.channels[0].voice_instrument, 1);
+}
+
+#[test]
+fn zero_volume_voice_still_advances_sample_position() {
+    let mut m = Module::new(1);
+    m.channels = 1;
+    m.speed = 1;
+    m.bpm = 255;
+    m.orders = vec![0];
+    m.patterns[0] = Pattern::new(10, 1);
+    m.instruments[0] = simple_test_instrument(Sample {
+        data: vec![0.5; 10_000].into(),
+        volume: 64,
+        loop_type: LoopType::None,
+        bits: 16,
+        ..Sample::default()
+    });
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            effect: FX_SET_VOLUME,
+            param: 0,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m.clone(), 44100);
+    e.play_song(0, 0);
+    let mut buf = vec![0.0f32; 2 * 900];
+    e.render(&mut buf);
+    assert!(e.channels[0].active);
+    assert!(
+        e.channels[0].pos > 100.0,
+        "zero-volume voice froze at pos {}",
+        e.channels[0].pos
+    );
+
+    // A user-muted voice is still running; unmuting must not resume from a
+    // stale sample position.
+    let mut muted = m;
+    muted.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    let mut e2 = Engine::new(muted, 44100);
+    e2.mute[0] = true;
+    e2.play_song(0, 0);
+    let mut buf2 = vec![0.0f32; 2 * 900];
+    e2.render(&mut buf2);
+    assert!(
+        e2.channels[0].pos > 100.0,
+        "muted voice froze at pos {}",
+        e2.channels[0].pos
+    );
+    assert!(buf2.iter().all(|v| v.abs() < 1e-6));
+}
+
+#[test]
+fn delayed_note_without_instrument_restarts_envelope() {
+    let mut m = dc_module();
+    m.playback_profile = PlaybackProfile::Xm;
+    m.speed = 6;
+    m.bpm = 125;
+    m.patterns[0].resize_rows(3, 1);
+    m.instruments[0].vol_env = Envelope {
+        points: vec![(0, 64), (6, 0)],
+        flags: EnvelopeFlag::On as u8,
+        ..Envelope::default()
+    };
+    // Row 1: delayed note with no instrument number.
+    m.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            note: 57,
+            effect: FX_EXTENDED,
+            param: 0xD1,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    // speed 6: 6 advances reach row 1 tick 0, the 7th reaches tick 1.
+    for _ in 0..7 {
+        e.advance_tick();
+    }
+    assert!(
+        e.channels[0].final_vol > 0.1,
+        "delayed note did not restart its envelope: final_vol={}",
+        e.channels[0].final_vol
+    );
+}
+
+#[test]
+fn e90_without_note_retriggers_current_note() {
+    let mut m = dc_module();
+    m.playback_profile = PlaybackProfile::Xm;
+    m.patterns[0].resize_rows(2, 1);
+    m.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            effect: FX_EXTENDED,
+            param: 0x90,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let serial = e.channels[0].note_serial;
+    e.advance_tick(); // row 1 tick 0: E90 with no note
+    assert!(
+        e.channels[0].note_serial > serial,
+        "E90 row did not retrigger the current note"
+    );
+    assert!(e.channels[0].active);
+}
+
+#[test]
+fn arpeggio_uses_ft2_countdown_order() {
+    let mut m = dc_module();
+    m.playback_profile = PlaybackProfile::Xm;
+    m.speed = 6;
+    m.bpm = 125;
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            effect: FX_ARPEGGIO,
+            param: 0x37,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let base = e.channels[0].real_period;
+    assert_eq!(e.channels[0].out_period, base, "tick 0 is the plain note");
+    e.advance_tick(); // tick 1: FT2 plays the y (low) nibble first
+    assert_eq!(e.channels[0].out_period, transpose_period(base, 7, true));
+    e.advance_tick(); // tick 2: then the x (high) nibble
+    assert_eq!(e.channels[0].out_period, transpose_period(base, 3, true));
+}
+
+#[test]
+fn sample_offset_beyond_loop_end_silences_voice() {
+    let mut m = dc_module();
+    m.playback_profile = PlaybackProfile::Xm;
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            effect: FX_SAMPLE_OFFSET,
+            param: 1, // 256 frames, past the 64-frame loop end
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    assert!(
+        !e.channels[0].active,
+        "voice with a start position past the loop end should be silent"
+    );
+}
+
+#[test]
+fn synced_delay_uses_live_engine_bpm() {
+    let mut m = Module::new(2);
+    m.master_fx = crate::model::MasterFx {
+        enabled: true,
+        drive_on: false,
+        delay_on: true,
+        delay_sync: true,
+        delay_div: 0, // 1/16
+        delay_fb: 0,
+        delay_tone: 100,
+        delay_mix: 100,
+        reverb_on: false,
+        ..crate::model::MasterFx::default()
+    };
+    let mut e = Engine::new(m, 44100);
+    e.set_limiter_enabled(false);
+    // Live tempo 250 BPM; the stored header remains 125 BPM. A stale
+    // module.bpm would make the 1/16 delay 120 ms instead of 60 ms.
+    e.bpm = 250;
+    let mut peak = 0.0f32;
+    // Let the delay-time smoother settle on the live-tempo target.
+    for _ in 0..20_000 {
+        let _ = e.process_output(0.0, 0.0, &mut peak);
+    }
+    let mut out = Vec::with_capacity(6000);
+    out.push(e.process_output(1.0, 1.0, &mut peak));
+    for _ in 0..6000 {
+        out.push(e.process_output(0.0, 0.0, &mut peak));
+    }
+    let peak_at = |center: usize| -> f32 {
+        let start = center.saturating_sub(100);
+        let end = (center + 100).min(out.len());
+        out[start..end]
+            .iter()
+            .map(|(l, r)| l.abs().max(r.abs()))
+            .fold(0.0, f32::max)
+    };
+    let live_frames = (crate::master_fx::synced_delay_ms(0, 250) * 0.001 * 44100.0) as usize;
+    let stale_frames = (crate::master_fx::synced_delay_ms(0, 125) * 0.001 * 44100.0) as usize;
+    let live_peak = peak_at(live_frames);
+    let stale_peak = peak_at(stale_frames);
+    assert!(
+        live_peak > 0.1,
+        "expected echo at live-tempo delay ({live_frames} frames), got {live_peak}"
+    );
+    assert!(
+        stale_peak < 0.05,
+        "delay followed the stale header BPM ({stale_frames} frames), peak {stale_peak}"
+    );
+}
+
+#[test]
+fn native_arpeggio_uses_tick_mod_three() {
+    let mut m = dc_module();
+    m.speed = 6;
+    m.bpm = 125;
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            effect: FX_ARPEGGIO,
+            param: 0x37,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let base = e.channels[0].real_period;
+    e.advance_tick(); // tick 1: native/LoomTrak plays x (high nibble) first
+    assert_eq!(e.channels[0].out_period, transpose_period(base, 3, true));
+    e.advance_tick(); // tick 2: then y (low nibble)
+    assert_eq!(e.channels[0].out_period, transpose_period(base, 7, true));
+}
+
+#[test]
+fn native_note_delay_does_not_restart_without_instrument() {
+    let mut m = dc_module();
+    m.speed = 6;
+    m.bpm = 125;
+    m.patterns[0].resize_rows(3, 1);
+    m.instruments[0].vol_env = Envelope {
+        points: vec![(0, 64), (6, 0)],
+        flags: EnvelopeFlag::On as u8,
+        ..Envelope::default()
+    };
+    m.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            note: 57,
+            effect: FX_EXTENDED,
+            param: 0xD1,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    for _ in 0..7 {
+        e.advance_tick();
+    }
+    assert_eq!(
+        e.channels[0].final_vol, 0.0,
+        "native note delay should retain the native envelope-reset rule"
+    );
+}
+
+#[test]
+fn native_e90_without_note_is_noop() {
+    let mut m = dc_module();
+    m.patterns[0].resize_rows(2, 1);
+    m.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            effect: FX_EXTENDED,
+            param: 0x90,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    let serial = e.channels[0].note_serial;
+    e.advance_tick();
+    assert_eq!(e.channels[0].note_serial, serial);
+}
+
+#[test]
+fn native_sample_offset_beyond_loop_keeps_voice() {
+    let mut m = dc_module();
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            effect: FX_SAMPLE_OFFSET,
+            param: 1,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    assert!(e.channels[0].active);
+}
+
+#[test]
+fn delay_and_key_off_profiles_are_selectable() {
+    // XM profile: F00 ends the song after the row; K00 swallows the row's note.
+    let mut xm = dc_module();
+    xm.playback_profile = PlaybackProfile::Xm;
+    xm.patterns[0].resize_rows(2, 1);
+    xm.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            note: 53,
+            effect: FX_KEY_OFF,
+            param: 0,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(xm, 44100);
+    e.play_song(0, 0);
+    e.advance_tick();
+    assert_eq!(
+        e.channels[0].note, 49,
+        "FT2 K00 should swallow the new note"
+    );
+
+    // Native profile: K00 does not swallow the note (it triggers then keys off).
+    let mut native = dc_module();
+    native.patterns[0].resize_rows(2, 1);
+    native.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            note: 53,
+            effect: FX_KEY_OFF,
+            param: 0,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(native, 44100);
+    e.play_song(0, 0);
+    e.advance_tick();
+    assert_eq!(
+        e.channels[0].note, 53,
+        "native K00 should still trigger the row's note"
+    );
+
+    // XM profile: F00 ends the song at the end of the row.
+    let mut xm_f00 = dc_module();
+    xm_f00.playback_profile = PlaybackProfile::Xm;
+    xm_f00.patterns[0].resize_rows(4, 1);
+    xm_f00.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            effect: FX_SET_SPEED,
+            param: 0,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(xm_f00, 44100);
+    e.play_song(0, 0);
+    e.advance_tick(); // row 1: F00 sets the pending end
+    e.advance_tick(); // row 1 ends
+    assert!(!e.playing && e.finished, "XM F00 should end the song");
+
+    // Native profile: F00 is ignored.
+    let mut native_f00 = dc_module();
+    native_f00.patterns[0].resize_rows(4, 1);
+    native_f00.patterns[0].set(
+        1,
+        0,
+        1,
+        Cell {
+            effect: FX_SET_SPEED,
+            param: 0,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(native_f00, 44100);
+    e.play_song(0, 0);
+    e.advance_tick();
+    e.advance_tick();
+    assert!(e.playing, "native F00 should be ignored");
+    assert_eq!(e.row, 2);
+}

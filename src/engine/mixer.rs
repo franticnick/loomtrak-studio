@@ -136,8 +136,7 @@ impl Engine {
                 let auto_pan =
                     auto_vals[i][1].map(|v| (v.clamp(0.0, 100.0) * 255.0 / 100.0).round() as i32);
                 let ch = &mut channels[i];
-                let ins_idx = ch.instrument.saturating_sub(1) as usize;
-                let ins_opt = module.instruments.get(ins_idx);
+                let ins_opt = module.instrument(ch.voice_instrument);
                 let sid_patch = ins_opt.and_then(|ins| {
                     if let Some(patch) = ins.sid {
                         Some(patch)
@@ -267,10 +266,7 @@ impl Engine {
                     }
                     continue;
                 }
-                if !audible {
-                    continue;
-                }
-                if !ch.active || ch.final_vol <= 0.0 {
+                if !ch.active {
                     continue;
                 }
                 let Some(ins) = ins_opt else {
@@ -380,6 +376,14 @@ impl Engine {
                         }
                         LoopType::None => {}
                     }
+                }
+                // Keep the sample cursor moving even when the voice is not
+                // currently audible (zero volume, volume envelope at zero,
+                // global volume zero, or a mixer mute/solo). FT2 only skips
+                // the sample read; its position update still runs.
+                if !(audible && ch.final_vol > 0.0) {
+                    ch.pos += ch.step;
+                    continue;
                 }
                 let gain = ch.final_vol * channel_volume[i].min(MAX_CHANNEL_VOLUME) as f32 / 100.0
                     * auto_vol;
@@ -599,10 +603,7 @@ impl Engine {
     ) -> Option<PreviewState> {
         let linear = self.module.linear();
         let mix_rate = self.mix_rate;
-        let ins = self
-            .module
-            .instruments
-            .get(pv.instrument.saturating_sub(1) as usize)?;
+        let ins = self.module.instrument(pv.instrument)?;
         let smp = ins.samples.get(pv.sample_idx)?;
         if smp.data.is_empty() {
             return None;
@@ -730,9 +731,22 @@ impl Engine {
     /// Render interleaved stereo float samples. Advances the replayer in real
     /// time according to the current BPM and mix rate.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_inner(out, false);
+    }
+
+    /// Render up to the exact transport end, returning the number of stereo
+    /// frames written. Used by offline exporters with `stop_at_end` enabled.
+    pub fn render_song_chunk(&mut self, out: &mut [f32]) -> usize {
+        if !self.playing {
+            return 0;
+        }
+        self.render_inner(out, true)
+    }
+
+    fn render_inner(&mut self, out: &mut [f32], stop_on_end: bool) -> usize {
         let frames = out.len() / 2;
         if frames == 0 {
-            return;
+            return 0;
         }
         let vis_on = self.vis_active();
         if !self.playing
@@ -752,7 +766,7 @@ impl Engine {
             }
             self.decay_meters(frames);
             self.publish_telemetry();
-            return;
+            return frames;
         }
         if self.playing && self.paused {
             // Frozen transport: output silence (preview notes may still sound),
@@ -770,7 +784,7 @@ impl Engine {
                 }
                 self.decay_meters(frames);
                 self.publish_telemetry();
-                return;
+                return frames;
             }
             let mut block_peak = 0.0f32;
             for f in 0..frames {
@@ -788,11 +802,12 @@ impl Engine {
             self.decay_vu();
             self.finish_audio_block(block_peak, frames);
             self.publish_telemetry();
-            return;
+            return frames;
         }
         self.peak_l = [0.0; MAX_CHANNELS];
         self.peak_r = [0.0; MAX_CHANNELS];
         let mut block_peak = 0.0f32;
+        let mut rendered = frames;
         for f in 0..frames {
             if self.playing && self.row_preview.is_some() {
                 let expired = if let Some(rp) = self.row_preview.as_mut() {
@@ -809,6 +824,10 @@ impl Engine {
                 if self.frames_left <= 0.0 {
                     self.advance_tick();
                     self.frames_left += self.tick_duration_frames();
+                }
+                if stop_on_end && !self.playing {
+                    rendered = f;
+                    break;
                 }
                 if self.playing {
                     let (l, r) = self.mix_frame();
@@ -847,8 +866,9 @@ impl Engine {
             self.vu_l[i] = self.vu_l[i] * 0.78 + self.peak_l[i] * 0.22;
             self.vu_r[i] = self.vu_r[i] * 0.78 + self.peak_r[i] * 0.22;
         }
-        self.finish_audio_block(block_peak, frames);
+        self.finish_audio_block(block_peak, rendered);
         self.publish_telemetry();
+        rendered
     }
 
     pub(super) fn decay_vu(&mut self) {

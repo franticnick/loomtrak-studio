@@ -277,6 +277,7 @@ pub fn parse_mod(data: &[u8]) -> Result<Module> {
 
     // ---- Instruments / samples -----------------------------------------
     let mut module = Module::new(channels);
+    module.playback_profile = PlaybackProfile::Mod;
     module.name = title;
     module.tracker = "MOD import".into();
     module.orders = orders;
@@ -933,6 +934,7 @@ mod tests {
     fn parse_basic_mod() {
         let data = build_minimal_mod();
         let m = parse_mod(&data).unwrap();
+        assert_eq!(m.playback_profile, PlaybackProfile::Mod);
         assert_eq!(m.name, "Test!");
         assert_eq!(m.channels, 4);
         assert_eq!(m.orders, vec![0]);

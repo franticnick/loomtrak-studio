@@ -4,6 +4,99 @@ use std::path::PathBuf;
 
 use super::*;
 
+/// Playback semantics used by the tracker engine for a song.
+///
+/// LoomTrak-native projects use [`PlaybackProfile::Native`]. Legacy formats
+/// carry the profile of the player whose edge-case behavior they were authored
+/// against; importers set it when they create the module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PlaybackProfile {
+    #[default]
+    Native,
+    Xm,
+    Mod,
+    S3m,
+    It,
+}
+
+impl PlaybackProfile {
+    pub fn label(self) -> &'static str {
+        match self {
+            PlaybackProfile::Native => "LoomTrak",
+            PlaybackProfile::Xm => "FT2/XM",
+            PlaybackProfile::Mod => "ProTracker/MOD",
+            PlaybackProfile::S3m => "S3M",
+            PlaybackProfile::It => "IT",
+        }
+    }
+
+    pub fn to_u8(self) -> u8 {
+        match self {
+            PlaybackProfile::Native => 0,
+            PlaybackProfile::Xm => 1,
+            PlaybackProfile::Mod => 2,
+            PlaybackProfile::S3m => 3,
+            PlaybackProfile::It => 4,
+        }
+    }
+
+    pub fn from_u8(value: u8) -> Option<Self> {
+        Some(match value {
+            0 => PlaybackProfile::Native,
+            1 => PlaybackProfile::Xm,
+            2 => PlaybackProfile::Mod,
+            3 => PlaybackProfile::S3m,
+            4 => PlaybackProfile::It,
+            _ => return None,
+        })
+    }
+
+    /// Edge-case behaviors that depend on the source player. The FT2 switches
+    /// are enabled for XM modules and disabled for LoomTrak's own format.
+    pub fn quirks(self) -> PlaybackQuirks {
+        match self {
+            PlaybackProfile::Xm => PlaybackQuirks {
+                ft2_arpeggio: true,
+                ft2_e90_retrigger: true,
+                ft2_note_delay_reset: true,
+                ft2_sample_offset_limits: true,
+                ft2_k00_eats_note: true,
+                speed_zero_ends_song: true,
+            },
+            // ProTracker F00 stops the module. The other flags stay off until
+            // a format-specific quirk is actually modeled.
+            PlaybackProfile::Mod => PlaybackQuirks {
+                speed_zero_ends_song: true,
+                ..PlaybackQuirks::default()
+            },
+            PlaybackProfile::Native | PlaybackProfile::S3m | PlaybackProfile::It => {
+                PlaybackQuirks::default()
+            }
+        }
+    }
+}
+
+/// Per-song edge-case switches selected by [`PlaybackProfile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct PlaybackQuirks {
+    /// Index FT2's 32-entry arpeggio table with the countdown tick (y-then-x)
+    /// instead of plain `tick % 3` (x-then-y).
+    pub ft2_arpeggio: bool,
+    /// E90 (retrigger, parameter 0) with no note retriggers the current note
+    /// once at tick 0.
+    pub ft2_e90_retrigger: bool,
+    /// FT2's note-delay handler retriggers a note-less delayed row and always
+    /// resets the instrument envelope/fadeout for a delayed note.
+    pub ft2_note_delay_reset: bool,
+    /// A 9xx start position at/after the loop end silences the voice.
+    pub ft2_sample_offset_limits: bool,
+    /// K00 on a row with a note swallows the note trigger.
+    pub ft2_k00_eats_note: bool,
+    /// F00 stops the song at the end of the row (ProTracker and modern XM
+    /// players); false ignores it.
+    pub speed_zero_ends_song: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Module {
     pub name: String,
@@ -18,6 +111,9 @@ pub struct Module {
     pub instruments: Vec<Instrument>,
     /// Bit 0 = linear frequency table.
     pub flags: u16,
+    /// Playback compatibility profile inherited from the source tracker format.
+    /// Native `.ltstudio` songs use [`PlaybackProfile::Native`].
+    pub playback_profile: PlaybackProfile,
     /// Initial ticks per row (1..=31).
     pub speed: u16,
     /// Initial beats per minute (32..=255).
@@ -93,6 +189,7 @@ impl Module {
             patterns: vec![Pattern::new(DEFAULT_ROWS, channels)],
             instruments,
             flags: 1,
+            playback_profile: PlaybackProfile::Native,
             speed: 6,
             bpm: 125,
             arranger: None,

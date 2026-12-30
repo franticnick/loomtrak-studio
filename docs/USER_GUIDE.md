@@ -35,6 +35,8 @@ There are four ways to learn:
 
 ---
 
+**Native format and imports:** `.ltstudio` is the native project format and uses LoomTrak's own playback profile. Loading an XM/FT2, MOD, S3M or IT file uses that format's profile for the small set of playback edge cases where trackers differ (arpeggio order, `F00`, `K00`, note delay and `9xx`); the profile is kept when the song is saved as `.ltstudio`. See **Reference → Playback profiles** for the exact table.
+
 ## 1. First launch
 
 ```bash

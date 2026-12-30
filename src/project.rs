@@ -11,7 +11,8 @@
 //! samples including layer-format SID voices (trailing `SNDG` chunk), the
 //! Master FX bus (`MFX1`), routing/send buses/automation/macros/MIDI learn
 //! (`MIXR`), per-song mixer/limiter state (`MIXS`), lossless PCM & loop metadata
-//! for stereo, long, and float/non-XM-exact samples (`STRS`),
+//! for stereo, long, and float/non-XM-exact samples (`STRS`), the playback
+//! compatibility profile (`PROF`),
 //! full UTF-8 song/tracker/instrument/sample names (`NAME`), unclamped
 //! instrument fadeouts (`FADE`), and metadata for sample-less instruments
 //! (`INSM`). The embedded XM carries a standard/fallback copy.
@@ -53,6 +54,14 @@ fn push_u32(out: &mut Vec<u8>, v: u32) {
 }
 
 const MAX_EXACT_NAME_BYTES: usize = 4096;
+
+fn name_prefix(name: &str) -> &[u8] {
+    let mut end = name.len().min(MAX_EXACT_NAME_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name.as_bytes()[..end]
+}
 
 fn needs_exact_name(s: &str, xm_limit: usize) -> bool {
     s.len() > xm_limit
@@ -180,7 +189,28 @@ fn read_u16(data: &[u8], pos: &mut usize) -> Result<u16> {
 }
 
 pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
-    let xm_bytes = xm::write_xm(module)?;
+    // The embedded XM has a 16-bit packed pattern size. Store oversized
+    // patterns in a project chunk and leave matching empty placeholders in XM.
+    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let large_patterns: Vec<usize> = module
+        .patterns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            (xm::packed_pattern_size(p, channels) > u16::MAX as usize).then_some(i)
+        })
+        .collect();
+    let mut xm_module;
+    let xm_source = if large_patterns.is_empty() {
+        module
+    } else {
+        xm_module = module.clone();
+        for &i in &large_patterns {
+            xm_module.patterns[i].cells.fill(Cell::default());
+        }
+        &xm_module
+    };
+    let xm_bytes = xm::write_xm(xm_source)?;
     let xm_len = u32::try_from(xm_bytes.len()).map_err(|_| {
         crate::error::Ft2Error::Format("LoomTrak Studio project XM image too large".into())
     })?;
@@ -217,6 +247,24 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         _ => out.push(0),
     }
     out.extend_from_slice(&xm_bytes);
+    if !large_patterns.is_empty() {
+        let mut chunk = Vec::new();
+        push_u32(&mut chunk, large_patterns.len() as u32);
+        for &i in &large_patterns {
+            let pat = &module.patterns[i];
+            push_u32(&mut chunk, i as u32);
+            for row in 0..pat.rows {
+                for ch in 0..channels {
+                    let c = pat.get(row, ch, channels);
+                    chunk.extend_from_slice(&[c.note, c.instrument, c.volume, c.effect, c.param]);
+                }
+            }
+        }
+        push_chunk(&mut out, b"PATS", &chunk)?;
+    }
+    if module.playback_profile != PlaybackProfile::Native {
+        push_chunk(&mut out, b"PROF", &[module.playback_profile.to_u8()])?;
+    }
     // Version 2 wraps every trailing metadata chunk as [tag:4][len:u32][payload]
     // so chunks never conflict regardless of ordering and unknown future chunks
     // can be skipped cleanly.
@@ -484,33 +532,29 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         let flags = u8::from(exact_song_name) | (u8::from(exact_tracker) << 1);
         chunk.push(flags);
         if exact_song_name {
-            let b = module.name.as_bytes();
-            let n = b.len().min(MAX_EXACT_NAME_BYTES);
-            push_u32(&mut chunk, n as u32);
-            chunk.extend_from_slice(&b[..n]);
+            let b = name_prefix(&module.name);
+            push_u32(&mut chunk, b.len() as u32);
+            chunk.extend_from_slice(b);
         }
         if exact_tracker {
-            let b = module.tracker.as_bytes();
-            let n = b.len().min(MAX_EXACT_NAME_BYTES);
-            push_u32(&mut chunk, n as u32);
-            chunk.extend_from_slice(&b[..n]);
+            let b = name_prefix(&module.tracker);
+            push_u32(&mut chunk, b.len() as u32);
+            chunk.extend_from_slice(b);
         }
         push_u32(&mut chunk, exact_ins_names.len() as u32);
         for (ii, name) in exact_ins_names {
-            let b = name.as_bytes();
-            let n = b.len().min(MAX_EXACT_NAME_BYTES);
+            let b = name_prefix(name);
             push_u32(&mut chunk, ii);
-            push_u32(&mut chunk, n as u32);
-            chunk.extend_from_slice(&b[..n]);
+            push_u32(&mut chunk, b.len() as u32);
+            chunk.extend_from_slice(b);
         }
         push_u32(&mut chunk, exact_smp_names.len() as u32);
         for (ii, si, name) in exact_smp_names {
-            let b = name.as_bytes();
-            let n = b.len().min(MAX_EXACT_NAME_BYTES);
+            let b = name_prefix(name);
             push_u32(&mut chunk, ii);
             push_u32(&mut chunk, si);
-            push_u32(&mut chunk, n as u32);
-            chunk.extend_from_slice(&b[..n]);
+            push_u32(&mut chunk, b.len() as u32);
+            chunk.extend_from_slice(b);
         }
         push_chunk(&mut out, b"NAME", &chunk)?;
     }
@@ -659,6 +703,10 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
         })?;
     let mut module = xm::parse_xm(&data[pos..xm_end])?;
     module.arranger = arranger;
+    // `.ltstudio` files default to LoomTrak-native playback semantics; the
+    // embedded XM is only the interchange/fallback image. A PROF chunk, when
+    // present, preserves the imported file's original profile.
+    module.playback_profile = PlaybackProfile::Native;
     pos = xm_end;
     let mut saw_grps = false;
     let mut saw_igrp = false;
@@ -676,6 +724,8 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
     let mut saw_name = false;
     let mut saw_fade = false;
     let mut saw_insm = false;
+    let mut saw_pats = false;
+    let mut saw_prof = false;
     while pos < data.len() {
         if pos.checked_add(4).is_none_or(|e| e > data.len()) {
             return format_err("unexpected trailing bytes in LoomTrak Studio project");
@@ -691,7 +741,52 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
             })?;
         let chunk_data = &data[..chunk_end];
         let mut cpos = pos;
-        if tag == b"GRPS" && !saw_grps {
+        if tag == b"PROF" && !saw_prof {
+            if cpos >= chunk_end {
+                return format_err("truncated LoomTrak Studio project PROF");
+            }
+            let Some(profile) = PlaybackProfile::from_u8(chunk_data[cpos]) else {
+                return format_err("invalid LoomTrak Studio project playback profile");
+            };
+            cpos += 1;
+            module.playback_profile = profile;
+            saw_prof = true;
+        } else if tag == b"PATS" && !saw_pats {
+            let count = read_u32(chunk_data, &mut cpos)? as usize;
+            if count > module.patterns.len() {
+                return format_err("LoomTrak Studio project PATS count exceeds pattern count");
+            }
+            let channels = module.channels;
+            let mut seen = vec![false; module.patterns.len()];
+            for _ in 0..count {
+                let idx = read_u32(chunk_data, &mut cpos)? as usize;
+                let Some(pat) = module.patterns.get_mut(idx) else {
+                    return format_err("invalid LoomTrak Studio project PATS index");
+                };
+                if seen[idx] {
+                    return format_err("duplicate LoomTrak Studio project PATS index");
+                }
+                seen[idx] = true;
+                for row in 0..pat.rows {
+                    for ch in 0..channels {
+                        if cpos.checked_add(5).is_none_or(|end| end > chunk_end) {
+                            return format_err("truncated LoomTrak Studio project PATS");
+                        }
+                        let c = Cell {
+                            note: chunk_data[cpos],
+                            instrument: chunk_data[cpos + 1],
+                            volume: chunk_data[cpos + 2],
+                            effect: chunk_data[cpos + 3],
+                            param: chunk_data[cpos + 4],
+                            ..Cell::default()
+                        };
+                        cpos += 5;
+                        pat.set(row, ch, channels, c);
+                    }
+                }
+            }
+            saw_pats = true;
+        } else if tag == b"GRPS" && !saw_grps {
             let groups = read_group_records(chunk_data, &mut cpos, MAX_CHANNEL_GROUPS, "channel")?;
             module.channel_groups = groups
                 .into_iter()
@@ -1315,6 +1410,67 @@ pub fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_patterns_roundtrip_in_native_projects() {
+        let mut m = Module::new(32);
+        m.patterns[0] = Pattern::new(1024, 32);
+        for cell in &mut m.patterns[0].cells {
+            *cell = Cell {
+                note: 49,
+                instrument: 1,
+                volume: 0x30,
+                effect: 0x0f,
+                param: 6,
+                ..Cell::default()
+            };
+        }
+        m.patterns[0].cells[17].sid_freq = 1234;
+        m.patterns[0].cells[17].sid_ctrl = Some(0x40);
+        assert!(xm::write_xm(&m).is_err());
+        let bytes = encode_project(&m).unwrap();
+        let loaded = parse_project(&bytes).unwrap();
+        assert_eq!(loaded.patterns[0], m.patterns[0]);
+    }
+
+    #[test]
+    fn long_unicode_names_end_at_a_character_boundary() {
+        let mut m = Module::new(2);
+        let name = format!("{}é", "a".repeat(MAX_EXACT_NAME_BYTES - 1));
+        m.name = name.clone();
+        m.tracker = name.clone();
+        m.instruments[0].name = name.clone();
+        m.instruments[0].samples.push(Sample {
+            name,
+            ..Sample::default()
+        });
+        let loaded = parse_project(&encode_project(&m).unwrap()).unwrap();
+        let expected = "a".repeat(MAX_EXACT_NAME_BYTES - 1);
+        assert_eq!(loaded.name, expected);
+        assert_eq!(loaded.tracker, expected);
+        assert_eq!(loaded.instruments[0].name, expected);
+        assert_eq!(loaded.instruments[0].samples[0].name, expected);
+    }
+
+    #[test]
+    fn project_roundtrip_preserves_playback_profile() {
+        for profile in [
+            PlaybackProfile::Native,
+            PlaybackProfile::Xm,
+            PlaybackProfile::Mod,
+            PlaybackProfile::S3m,
+            PlaybackProfile::It,
+        ] {
+            let mut m = Module::new(2);
+            m.playback_profile = profile;
+            let loaded = parse_project(&encode_project(&m).unwrap()).unwrap();
+            assert_eq!(
+                loaded.playback_profile, profile,
+                "profile {profile:?} was not preserved"
+            );
+        }
+    }
+
     use crate::model::{Module, Pattern};
 
     #[test]

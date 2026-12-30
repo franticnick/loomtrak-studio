@@ -4,6 +4,42 @@ use super::*;
 use crate::ui::key::Key;
 use crate::ui::sound_lab::{SoundLabState, SoundLabTarget};
 
+fn preserve_custom_loop(existing: &Sample, generated: &mut Sample) {
+    let Some(old_params) = existing.generator.as_deref() else {
+        return;
+    };
+    let old_default_loop = old_params.model == crate::synth::SoundModel::Synth && old_params.looped;
+    let new_default_loop = generated.loop_type != LoopType::None;
+    // Let an intentional change to the Sound Lab loop setting take effect.
+    if old_default_loop != new_default_loop {
+        return;
+    }
+    let default_length = if old_default_loop {
+        existing.frames() as u32
+    } else {
+        0
+    };
+    let default_type = if old_default_loop {
+        LoopType::Forward
+    } else {
+        LoopType::None
+    };
+    if existing.loop_start == 0
+        && existing.loop_length == default_length
+        && existing.loop_type == default_type
+    {
+        return;
+    }
+    let frames = generated.frames().min(u32::MAX as usize) as u32;
+    generated.loop_start = existing.loop_start.min(frames);
+    generated.loop_length = existing.loop_length.min(frames - generated.loop_start);
+    generated.loop_type = if generated.loop_length >= 2 {
+        existing.loop_type
+    } else {
+        LoopType::None
+    };
+}
+
 impl App {
     fn first_free_instrument_slot(module: &Module) -> Option<usize> {
         (0..module.instruments.len().min(MAX_INSTRUMENTS))
@@ -510,13 +546,14 @@ impl App {
             let snapshot = eng.module.clone();
             let mut generated = synth::generate_sound(&params, &preset_name);
             if !existing.name.trim().is_empty() {
-                generated.name = existing.name;
+                generated.name = existing.name.clone();
             }
             generated.volume = existing.volume;
             generated.finetune = existing.finetune;
             generated.panning = existing.panning;
             generated.rel_note = existing.rel_note;
             generated.bits = existing.bits;
+            preserve_custom_loop(&existing, &mut generated);
             generated.generator = Some(Box::new(params));
             if let Some(smp) = eng
                 .module
@@ -750,5 +787,64 @@ impl App {
                 sample + 1
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_lab_preserves_custom_loops_and_allows_loop_setting_changes() {
+        let mut params = crate::synth::preset_params(0);
+        params.model = crate::synth::SoundModel::Synth;
+        params.looped = true;
+        let mut existing = crate::synth::generate_sound(&params, "test");
+        existing.loop_start = 3;
+        existing.loop_length = 8;
+        existing.loop_type = LoopType::PingPong;
+
+        params.brightness = params.brightness.saturating_add(1);
+        let mut generated = crate::synth::generate_sound(&params, "test");
+        preserve_custom_loop(&existing, &mut generated);
+        assert_eq!(
+            (
+                generated.loop_start,
+                generated.loop_length,
+                generated.loop_type
+            ),
+            (3, 8, LoopType::PingPong)
+        );
+
+        params.looped = false;
+        let mut generated = crate::synth::generate_sound(&params, "test");
+        preserve_custom_loop(&existing, &mut generated);
+        assert_eq!(generated.loop_type, LoopType::None);
+    }
+
+    #[test]
+    fn custom_loop_is_clamped_to_regenerated_sample() {
+        let mut params = crate::synth::preset_params(0);
+        params.model = crate::synth::SoundModel::Synth;
+        params.looped = true;
+        let mut existing = crate::synth::generate_sound(&params, "test");
+        existing.loop_start = 2;
+        existing.loop_length = 20;
+        existing.loop_type = LoopType::PingPong;
+        let mut generated = Sample {
+            data: vec![0.0; 5].into(),
+            loop_length: 5,
+            loop_type: LoopType::Forward,
+            ..Sample::default()
+        };
+        preserve_custom_loop(&existing, &mut generated);
+        assert_eq!(
+            (
+                generated.loop_start,
+                generated.loop_length,
+                generated.loop_type
+            ),
+            (2, 3, LoopType::PingPong)
+        );
     }
 }

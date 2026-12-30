@@ -1113,6 +1113,7 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
 
     // ---- Assemble -------------------------------------------------------------
     let mut module = Module::new(channels);
+    module.playback_profile = PlaybackProfile::It;
     module.name = name;
     module.tracker = "IT import".into();
     module.orders = orders;
@@ -1926,6 +1927,7 @@ mod tests {
     #[test]
     fn it_header_orders_channels() {
         let (m, notes) = parse_it_with_notes(&sample_it(true)).unwrap();
+        assert_eq!(m.playback_profile, PlaybackProfile::It);
         assert_eq!(m.name, "IT Test!");
         assert_eq!(m.tracker, "IT import");
         assert_eq!(m.orders, vec![0, 1]);

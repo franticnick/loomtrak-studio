@@ -137,6 +137,7 @@ pub(super) struct AudioSnapshot {
     pub(super) ch_active: [bool; MAX_CHANNELS],
     pub(super) ch_note: [u8; MAX_CHANNELS],
     pub(super) ch_instrument: [u8; MAX_CHANNELS],
+    pub(super) ch_voice_instrument: [u8; MAX_CHANNELS],
     pub(super) vu_l: [f32; MAX_CHANNELS],
     pub(super) vu_r: [f32; MAX_CHANNELS],
     pub(super) scope: [f32; SCOPE_LEN],
@@ -200,6 +201,7 @@ impl AudioSnapshot {
             ch_active: [false; MAX_CHANNELS],
             ch_note: [0; MAX_CHANNELS],
             ch_instrument: [0; MAX_CHANNELS],
+            ch_voice_instrument: [0; MAX_CHANNELS],
             vu_l: eng.vu_l,
             vu_r: eng.vu_r,
             scope: eng.scope,
@@ -282,6 +284,7 @@ impl AudioSnapshot {
             self.ch_active[i] = ch.active;
             self.ch_note[i] = ch.note;
             self.ch_instrument[i] = ch.instrument;
+            self.ch_voice_instrument[i] = ch.voice_instrument;
         }
     }
 }

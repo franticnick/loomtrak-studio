@@ -516,6 +516,7 @@ fn parse_xm_inner(data: &[u8], notes: &mut Vec<String>) -> Result<Module> {
         patterns,
         instruments,
         flags,
+        playback_profile: PlaybackProfile::Xm,
         speed,
         bpm,
         arranger: None,
@@ -663,6 +664,22 @@ fn unpack_pattern(packed: &[u8], pattern: &mut Pattern, channels: usize) {
             pattern.set(row, ch, channels, cell);
         }
     }
+}
+
+/// Size of the packed representation, including one mask byte per cell.
+pub(crate) fn packed_pattern_size(pattern: &Pattern, channels: usize) -> usize {
+    let mut size = 0;
+    for row in 0..pattern.rows {
+        for ch in 0..channels {
+            let cell = pattern.get(row, ch, channels);
+            size += 1
+                + usize::from(cell.note != 0)
+                + usize::from(cell.instrument != 0)
+                + usize::from(cell.volume != 0)
+                + 2 * usize::from(cell.effect != 0 || cell.param != 0);
+        }
+    }
+    size
 }
 
 fn pack_pattern(pattern: &Pattern, channels: usize) -> Result<Vec<u8>> {
@@ -1000,6 +1017,7 @@ mod tests {
         let bytes = write_xm(&m).unwrap();
         assert_eq!(&bytes[0..17], XM_SIGNATURE);
         let r = parse_xm(&bytes).unwrap();
+        assert_eq!(r.playback_profile, PlaybackProfile::Xm);
         assert_eq!(r.name, m.name);
         assert_eq!(r.orders, m.orders);
         assert_eq!(r.channels, 4);

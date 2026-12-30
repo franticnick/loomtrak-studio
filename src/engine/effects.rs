@@ -19,8 +19,7 @@ impl Engine {
         ch.retrig_counter = 0;
         ch.tremor_pos = 0;
         ch.key_off = false;
-        let idx = ch.instrument.saturating_sub(1) as usize;
-        let Some(ins) = self.module.instruments.get(idx) else {
+        let Some(ins) = self.module.instrument(ch.voice_instrument) else {
             return;
         };
         if ins.vol_env.enabled() {
@@ -52,8 +51,7 @@ impl Engine {
 
     pub(super) fn key_off(&mut self, ch: &mut Channel) {
         ch.key_off = true;
-        let idx = ch.instrument.saturating_sub(1) as usize;
-        let Some(ins) = self.module.instruments.get(idx) else {
+        let Some(ins) = self.module.instrument(ch.voice_instrument) else {
             ch.real_vol = 0;
             ch.out_vol = 0;
             return;
@@ -90,8 +88,11 @@ impl Engine {
                 return;
             }
         }
-        let idx = ch.instrument.saturating_sub(1) as usize;
-        let Some(ins) = self.module.instruments.get(idx) else {
+        // The pattern instrument column is instrument memory for the next
+        // note. The voice about to start is owned by that instrument.
+        ch.voice_instrument = ch.instrument;
+        let quirks = self.playback_quirks();
+        let Some(ins) = self.module.instrument(ch.instrument) else {
             ch.note = note;
             ch.sid_retrig = ch.sid_retrig.wrapping_add(1);
             ch.note_serial = ch.note_serial.wrapping_add(1);
@@ -229,8 +230,16 @@ impl Engine {
             }
             start = ch.sample_offset_mem as f64 * 256.0;
         }
+        // FT2's voiceTrigger shuts the voice down when the initial position is
+        // at/after its sample end. For a looped sample the end is the loop
+        // end, otherwise the sample length.
+        let sample_end = if sample.has_valid_loop() {
+            sample.loop_end() as f64
+        } else {
+            sample.frames() as f64
+        };
         ch.pos = start;
-        ch.active = true;
+        ch.active = !quirks.ft2_sample_offset_limits || start < sample_end;
     }
 
     // ---- Envelopes / per-tick channel update -------------------------------
@@ -241,8 +250,8 @@ impl Engine {
         }
         let mut ch = self.channels[ch_idx];
         let linear = self.module.linear();
-        let ins_idx = ch.instrument.saturating_sub(1) as usize;
-        let ins = self.module.instruments.get(ins_idx);
+        let ins = self.module.instrument(ch.voice_instrument);
+        let has_instrument = ins.is_some();
 
         let mut vol_env_factor = 1.0f32;
         let mut pan_env_value: Option<i32> = None;
@@ -324,7 +333,11 @@ impl Engine {
             * (ch.out_vol.clamp(0, 64) as f32 / 64.0)
             * (ch.fadeout_vol.clamp(0, 32768) as f32 / 32768.0)
             * vol_env_factor;
-        ch.final_vol = if ch.active { base.max(0.0) } else { 0.0 };
+        ch.final_vol = if ch.active && has_instrument {
+            base.max(0.0)
+        } else {
+            0.0
+        };
         ch.step = period_to_step(ch.final_period, linear, self.mix_rate);
         self.channels[ch_idx] = ch;
     }
@@ -354,7 +367,16 @@ impl Engine {
     }
 
     pub(super) fn arpeggio(&self, ch: &mut Channel, param: u8, tick: u32) {
-        let t = tick % 3;
+        let t = if self.playback_quirks().ft2_arpeggio {
+            // FT2 indexes arpeggioTab with its countdown tick: the row's tick
+            // zero is not arpeggiated, then song.tick runs speed-1 ... 1. The
+            // engine's tick counts up, so the matching index is speed - tick.
+            // Pattern-delay repeats reach here with tick 0 and use index speed.
+            let index = (self.speed.max(1).saturating_sub(tick) & 31) as usize;
+            arpeggio_table()[index]
+        } else {
+            (tick % 3) as u8
+        };
         if t == 0 {
             ch.out_period = ch.real_period;
         } else {
@@ -593,8 +615,7 @@ impl Engine {
     }
 
     pub(super) fn set_envelope_position(&self, ch: &mut Channel, param: u8) {
-        let idx = ch.instrument.saturating_sub(1) as usize;
-        let Some(ins) = self.module.instruments.get(idx) else {
+        let Some(ins) = self.module.instrument(ch.voice_instrument) else {
             return;
         };
         if ins.vol_env.enabled() {
@@ -716,12 +737,24 @@ impl Engine {
             }
             self.key_off(ch);
         } else {
-            if note > 0 {
+            if self.playback_quirks().ft2_note_delay_reset {
+                // FT2's noteDelay retriggers a note-less delayed row and
+                // always calls triggerInstrument, even without an instrument
+                // number. Without this, a delayed note whose volume envelope
+                // already reached zero stays silent.
                 self.trigger_note(ch, note, 0, 0);
-            }
-            if ch.row_instrument > 0 {
-                Self::reset_volumes(ch);
+                if ch.row_instrument > 0 {
+                    Self::reset_volumes(ch);
+                }
                 self.trigger_instrument(ch);
+            } else {
+                if note > 0 {
+                    self.trigger_note(ch, note, 0, 0);
+                }
+                if ch.row_instrument > 0 {
+                    Self::reset_volumes(ch);
+                    self.trigger_instrument(ch);
+                }
             }
         }
         let vc = ch.row_vol_col;
@@ -825,6 +858,11 @@ impl Engine {
                     self.bpm = param as u32;
                 } else if param > 0 {
                     self.speed = param as u32;
+                } else if self.playback_quirks().speed_zero_ends_song && self.mode == PlayMode::Song
+                {
+                    // ProTracker/modern XM convention: F00 asks the song to
+                    // end. Finish the current row, then stop in advance_row.
+                    self.speed_zero_pending = true;
                 }
             }
             FX_SET_GLOBAL_VOLUME => {
@@ -919,6 +957,12 @@ impl Engine {
                 } else {
                     Some(param.min(100))
                 };
+            }
+            // Native/LoomTrak K00: key off after the row's normal note /
+            // instrument processing. The FT2 profile handles K00 earlier
+            // in process_row_channel, where it can swallow the note.
+            FX_KEY_OFF if param == 0 && !self.playback_quirks().ft2_k00_eats_note => {
+                self.key_off(ch);
             }
             _ => {}
         }
@@ -1041,6 +1085,8 @@ impl Engine {
 
     pub(super) fn process_row_channel(&mut self, ch_idx: usize, cell: Cell) {
         let mut ch = self.channels[ch_idx];
+        let quirks = self.playback_quirks();
+        let ft2_e90 = quirks.ft2_e90_retrigger && cell.effect == FX_EXTENDED && cell.param == 0x90;
 
         // Restore period effects from the previous row when they end.
         if ch.effect == 0 {
@@ -1092,8 +1138,9 @@ impl Engine {
             return;
         }
 
-        // Volume-column tone portamento (Txx group).
-        if (cell.volume & 0xF0) == 0xF0 {
+        // Volume-column tone portamento (Txx group). FT2's E90 special case
+        // bypasses this branch (and the other note-less cases below).
+        if !ft2_e90 && (cell.volume & 0xF0) == 0xF0 {
             let p = cell.volume & 0x0F;
             if p > 0 {
                 ch.porta_speed = (p as i32 * 16) * 4;
@@ -1114,7 +1161,7 @@ impl Engine {
             return;
         }
 
-        if cell.effect == FX_KEY_OFF && cell.param == 0 {
+        if cell.effect == FX_KEY_OFF && cell.param == 0 && quirks.ft2_k00_eats_note {
             if inst > 0 {
                 Self::reset_volumes(&mut ch);
             }
@@ -1125,6 +1172,13 @@ impl Engine {
         }
 
         if cell.note == 0 {
+            if ft2_e90 {
+                // FT2's getNewNote treats E90 as a row-entry retrigger: it
+                // bypasses the note-less special cases and calls triggerNote(0),
+                // which reuses the channel's current note. With no note in the
+                // cell the engine would otherwise do nothing here.
+                self.trigger_note(&mut ch, 0, 0, 0);
+            }
             if inst > 0 {
                 Self::reset_volumes(&mut ch);
                 self.trigger_instrument(&mut ch);
@@ -1214,6 +1268,15 @@ impl Engine {
     /// notes should be read for tick zero, false when staying on the same row
     /// because of a pattern delay.
     pub(super) fn advance_row(&mut self) -> bool {
+        if self.speed_zero_pending {
+            // F00: the row has played through its tick run; stop before the
+            // next row would start.
+            self.speed_zero_pending = false;
+            self.begin_stop_tail();
+            self.playing = false;
+            self.finished = true;
+            return false;
+        }
         if self.pattern_delay_pending > 0 {
             self.pattern_delay_repeat = self.pattern_delay_pending;
             self.pattern_delay_pending = 0;

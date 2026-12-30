@@ -478,7 +478,7 @@ pub(super) fn draw_routing(
                         }
                     });
                     ui.add_space(6.0);
-                    let bpm = eng.module.bpm.max(32);
+                    let bpm = eng.bpm.clamp(32, 255) as u16;
                     let (title, fields): (String, Vec<(&str, String, bool)>) = if bus == 0 {
                         let b = &eng.module.send_buses.delay;
                         let eff_ms = if b.sync {

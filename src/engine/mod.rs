@@ -206,7 +206,14 @@ pub enum PlayMode {
 #[derive(Clone, Copy)]
 struct Channel {
     active: bool,
+    /// Instrument number selected for the next note (the XM "instrument
+    /// memory" column value). This is not necessarily the instrument of the
+    /// voice that is currently sounding; see `voice_instrument`.
     instrument: u8,
+    /// Instrument number that owns the currently sounding voice (sample,
+    /// envelopes, fadeout and SID/acid patch). An instrument-only cell changes
+    /// `instrument` for future notes but must not switch this mid-voice.
+    voice_instrument: u8,
     sample_idx: usize,
     note: u8,  // raw XM note 1..=96 (C-0..B-7)
     pos: f64,  // sample position in frames
@@ -301,6 +308,7 @@ impl Channel {
         Channel {
             active: false,
             instrument: 0,
+            voice_instrument: 0,
             sample_idx: 0,
             note: 0,
             pos: 0.0,
@@ -510,6 +518,7 @@ struct PausedTransport {
     preview_channels: Option<(usize, usize)>,
     loop_rows: Option<(usize, usize)>,
     finished: bool,
+    speed_zero_pending: bool,
     song_pos: usize,
     pattern_index: usize,
     row: usize,
@@ -641,6 +650,9 @@ pub struct Engine {
     /// Optional inclusive-start / exclusive-end row loop range for previews.
     pub loop_rows: Option<(usize, usize)>,
     pub finished: bool,
+    /// F00 (speed 0) requested song end at the end of the current row under an
+    /// XM-compatible playback profile.
+    speed_zero_pending: bool,
     pub song_pos: usize,
     pub pattern_index: usize,
     pub row: usize,
@@ -772,6 +784,12 @@ impl Engine {
         self.telemetry.as_ref().and_then(|t| t.take_consumer())
     }
 
+    /// Edge-case playback switches for the module's source profile.
+    #[inline]
+    pub(super) fn playback_quirks(&self) -> PlaybackQuirks {
+        self.module.playback_profile.quirks()
+    }
+
     /// Whether the visualizer ring buffers are being watched. Engines
     /// without telemetry (tests and offline renders) always record them.
     #[inline]
@@ -898,6 +916,7 @@ impl Engine {
             self.channels[i].active = s.ch_active[i];
             self.channels[i].note = s.ch_note[i];
             self.channels[i].instrument = s.ch_instrument[i];
+            self.channels[i].voice_instrument = s.ch_voice_instrument[i];
         }
         self.vu_l = s.vu_l;
         self.vu_r = s.vu_r;
@@ -940,6 +959,7 @@ impl Engine {
             preview_channels: None,
             loop_rows: None,
             finished: false,
+            speed_zero_pending: false,
             song_pos: 0,
             pattern_index: 0,
             row: 0,
@@ -1140,7 +1160,10 @@ impl Engine {
     /// peak and counter diagnostics.
     #[inline]
     fn process_output(&mut self, l: f32, r: f32, block_peak: &mut f32) -> (f32, f32) {
-        let bpm = self.module.bpm.max(32);
+        // Use the live playback tempo, not the stored header value: Fxx can
+        // change the BPM while playing and tempo-synced sends/delay must follow
+        // it.
+        let bpm = self.bpm.clamp(MIN_BPM as u32, MAX_BPM as u32) as u16;
         let buses = self.module.send_buses;
         let send_l = self.bus_send_l;
         let send_r = self.bus_send_r;
@@ -1278,6 +1301,7 @@ impl Engine {
         self.elapsed_seconds = 0.0;
         self.total_ticks = 0;
         self.finished = false;
+        self.speed_zero_pending = false;
         self.paused = false;
         self.queued_jam_order = None;
         self.preview_grid_only = false;
@@ -1695,6 +1719,7 @@ impl Engine {
             preview_channels: self.preview_channels,
             loop_rows: self.loop_rows,
             finished: self.finished,
+            speed_zero_pending: self.speed_zero_pending,
             song_pos: self.song_pos,
             pattern_index: self.pattern_index,
             row: self.row,
@@ -1738,6 +1763,7 @@ impl Engine {
         self.preview_channels = snap.preview_channels;
         self.loop_rows = snap.loop_rows;
         self.finished = snap.finished;
+        self.speed_zero_pending = snap.speed_zero_pending;
         self.song_pos = snap.song_pos;
         self.pattern_index = snap.pattern_index;
         self.row = snap.row;
@@ -1833,6 +1859,7 @@ impl Engine {
     pub fn stop(&mut self) {
         self.playing = false;
         self.finished = false;
+        self.speed_zero_pending = false;
         self.paused = false;
         // Let the sound that is playing fade instead of being cut off; the
         // limiter keeps its delay line until the fade is over.
@@ -2617,10 +2644,9 @@ pub fn render_module(module: &Module, sample_rate: u32, max_seconds: f64) -> Vec
     let mut out: Vec<f32> = Vec::new();
     let mut buf = [0.0f32; 2 * 1024];
     while e.playing && out.len() / 2 < max_frames {
-        e.render(&mut buf);
         let remaining = max_frames - out.len() / 2;
-        let take = remaining.min(1024) * 2;
-        out.extend_from_slice(&buf[..take]);
+        let produced = e.render_song_chunk(&mut buf[..remaining.min(1024) * 2]);
+        out.extend_from_slice(&buf[..produced * 2]);
     }
     // Retain only stereo pairs.
     let mut frames = out.len() / 2;

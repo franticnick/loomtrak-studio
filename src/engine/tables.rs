@@ -50,6 +50,18 @@ pub(super) fn auto_vib_sine() -> &'static [i8; 256] {
     })
 }
 
+/// FT2's 32-entry arpeggio table. Entries 0..15 are the intended `i % 3`
+/// cycle; entries 16..31 are the bytes FT2's binary overflows into the table
+/// (confirmed identical in 2.08 and 2.09). The replayer indexes this with its
+/// countdown tick, which is why the two non-base notes play y-then-x.
+pub(super) fn arpeggio_table() -> &'static [u8; 32] {
+    static T: [u8; 32] = [
+        0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 0x00, 0x18, 0x31, 0x4A, 0x61, 0x78, 0x8D,
+        0xA1, 0xB4, 0xC5, 0xD4, 0xE0, 0xEB, 0xF4, 0xFA, 0xFD,
+    ];
+    &T
+}
+
 /// Period value for an actual (relative-note-adjusted) XM note 1..=121.
 pub(super) fn note_period(linear: bool, note: i32, finetune: i8) -> i32 {
     let fine = ((finetune >> 3) as i32 + 16).clamp(0, 31);

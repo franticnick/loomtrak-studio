@@ -991,6 +991,7 @@ pub fn parse_s3m_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
 
     // ---- Instruments ----------------------------------------------------
     let mut module = Module::new(channels);
+    module.playback_profile = PlaybackProfile::S3m;
     if ins_num > MAX_INSTRUMENTS {
         notes.add("instruments beyond 128 were dropped");
     }
@@ -1289,6 +1290,7 @@ pub(crate) mod tests {
     fn s3m_header_orders_and_channels() {
         let data = sample_s3m();
         let (m, notes) = parse_s3m_with_notes(&data).unwrap();
+        assert_eq!(m.playback_profile, PlaybackProfile::S3m);
         assert_eq!(m.name, "Test S3M!");
         assert_eq!(m.tracker, "S3M import");
         // 254 skipped, stop at 255.

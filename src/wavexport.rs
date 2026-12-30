@@ -264,8 +264,8 @@ fn render_stream(
         }
         let remaining = (max_frames - rendered_frames) as usize;
         let want = remaining.min(CHUNK_FRAMES);
-        let slice = &mut buf[..want * 2];
-        eng.render(slice);
+        let produced = eng.render_song_chunk(&mut buf[..want * 2]);
+        let slice = &buf[..produced * 2];
 
         pending.extend_from_slice(slice);
         let pend_frames = pending.len() / 2;
@@ -276,7 +276,7 @@ fn render_stream(
                 .map_err(|e| e.to_string())?;
             pending.drain(..split);
         }
-        rendered_frames += want as u64;
+        rendered_frames += produced as u64;
         let done_seconds = rendered_frames as f64 / sample_rate as f64;
         let extended = done_seconds > est_seconds * 1.05;
         let fraction = if extended {
@@ -355,6 +355,34 @@ mod tests {
     use crate::model::{Cell, Instrument, LoopType, Module, Pattern, Sample};
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn offline_exports_end_at_the_transport_boundary() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 250;
+        m.patterns[0] = Pattern::new(1, 2);
+        let mut eng = Engine::new(m.clone(), 44_100);
+        eng.stop_at_end = true;
+        eng.play_song(0, 0);
+        let mut frame = [0.0; 2];
+        let mut expected = 0;
+        while eng.playing {
+            expected += eng.render_song_chunk(&mut frame);
+        }
+        assert!((440..=442).contains(&expected));
+        let path = std::env::temp_dir().join(format!("loomtrak_exact_{}.wav", std::process::id()));
+        let mut job = spawn_wav_export(m.clone(), path.clone(), 44_100, 1.0);
+        match wait(&mut job) {
+            WavExportOutcome::Completed(done) => assert_eq!(done.frames as usize, expected),
+            other => panic!("export failed: {other:?}"),
+        }
+        assert_eq!(
+            crate::engine::render_module(&m, 44_100, 1.0).len() / 2,
+            expected
+        );
+        let _ = fs::remove_file(path);
+    }
+
     fn wait(job: &mut WavExportHandle) -> WavExportOutcome {
         let start = Instant::now();
         loop {
@@ -384,7 +412,7 @@ mod tests {
         match outcome {
             WavExportOutcome::Completed(done) => {
                 assert_eq!(done.path, path);
-                assert!(done.frames > 1000);
+                assert!((864..=866).contains(&done.frames));
                 assert!(done.seconds > 0.0);
             }
             other => panic!("export failed: {other:?}"),
@@ -395,7 +423,7 @@ mod tests {
         let wav = crate::wav::load_wav_file(&path).unwrap();
         assert_eq!(wav.sample_rate, 44100);
         assert_eq!(wav.channels, 2);
-        assert!(wav.samples.len() > 1000);
+        assert_eq!(wav.samples.len() / 2, 865);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir(&dir);
     }

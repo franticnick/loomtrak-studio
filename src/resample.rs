@@ -128,9 +128,9 @@ pub fn render_to_sample_with_limiter(
         }
         let want = (max_frames - rendered).min(CHUNK_FRAMES);
         let slice = &mut buf[..want * 2];
-        eng.render(slice);
-        out.extend_from_slice(slice);
-        rendered += want;
+        let produced = eng.render_song_chunk(slice);
+        out.extend_from_slice(&slice[..produced * 2]);
+        rendered += produced;
     }
     if rendered > 0 && eng.playing {
         truncated = true;
@@ -244,7 +244,8 @@ mod tests {
         )
         .unwrap();
         assert!(result.sample.is_stereo());
-        assert!(result.frames > 1000);
+        // Two rows at speed 1 and 255 BPM, without buffer padding.
+        assert!((864..=866).contains(&result.frames));
         assert!(!result.truncated);
         let (l, r) = channel_peaks(&result.sample);
         assert!(l > 0.01 && r > 0.01, "stereo channels missing: {l} {r}");

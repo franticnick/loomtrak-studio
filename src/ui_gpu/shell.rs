@@ -35,8 +35,9 @@ use super::theme::{
 use super::widgets::{
     bevel_button, draw_beat_leds, draw_bevel, draw_env_preview, draw_icon, draw_led_slit,
     draw_scope_ring, draw_spectrum_bars, draw_theme_texture, draw_triangle_down,
-    draw_triangle_right, draw_vu_bar_ex, draw_waveform_pcm, icon_button, mixer_bar, mono_box,
-    panel_frame, peak_hold_step, popup_backdrop, popup_menu, scroll_wheel_steps, VectorIcon,
+    draw_triangle_right, draw_triangle_up, draw_vu_bar_ex, draw_waveform_pcm, icon_button,
+    mixer_bar, mono_box, panel_frame, peak_hold_step, popup_backdrop, popup_menu,
+    scroll_wheel_steps, VectorIcon,
 };
 
 fn deck_collapsed_key() -> egui::Id {
@@ -2473,13 +2474,22 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         }
         fp.rect_filled(br, 0.0, pal.btn_bg);
         fp.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
-        fp.text(
-            br.center(),
-            Align2::CENTER_CENTER,
-            lbl,
-            font_ui_bold((fs - 2.2).max(7.5)),
-            if lbl == "ARR" { pal.lcyan } else { pal.white },
-        );
+        let fg = if lbl == "ARR" { pal.lcyan } else { pal.white };
+        // `ProFont Bold` has no U+25B2/U+25BC glyphs, so draw the move arrows as vectors.
+        let tri_sz = (fs - 2.2).clamp(7.5, 11.0);
+        if lbl == "▲" {
+            draw_triangle_up(&fp, br.center(), tri_sz, fg);
+        } else if lbl == "▼" {
+            draw_triangle_down(&fp, br.center(), tri_sz, fg);
+        } else {
+            fp.text(
+                br.center(),
+                Align2::CENTER_CENTER,
+                lbl,
+                font_ui_bold((fs - 2.2).max(7.5)),
+                fg,
+            );
+        }
         let resp = ui.allocate_rect(br, Sense::click());
         set_hover_hint(app, &resp, &a);
         if resp.clicked() {
