@@ -168,7 +168,7 @@ jobs:
       options: --user root
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed rust pkgconf alsa-lib ca-certificates
+        run: pacman -Syu --noconfirm --needed rust pkgconf alsa-lib libgcc libstdc++ ca-certificates
 
       - name: Build Arch package
         shell: bash
