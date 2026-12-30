@@ -829,6 +829,7 @@ fn render_loop_to_wav_with_control(
     if let Err(err) = std::fs::rename(&tmp_path, out_path) {
         #[cfg(target_os = "windows")]
         {
+            let _ = err;
             let _ = std::fs::remove_file(out_path);
             std::fs::rename(&tmp_path, out_path)?;
         }

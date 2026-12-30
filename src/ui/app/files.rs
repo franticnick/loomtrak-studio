@@ -182,6 +182,41 @@ impl App {
         self.dialog = Some(Dialog::File(state));
     }
 
+    pub fn open_export_dir_browser(&mut self) {
+        let cur = PathBuf::from(self.export_studio.out_dir.trim());
+        let seed = if cur.is_dir() {
+            cur
+        } else if let Some(parent) = cur.parent().filter(|p| p.is_dir()) {
+            parent.to_path_buf()
+        } else if self.last_dir.is_dir() {
+            self.last_dir.clone()
+        } else {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        };
+        let dir = absolute_dir(&seed);
+        let mut state = FileState {
+            mode: FileMode::SelectExportDir,
+            dir: dir.clone(),
+            entries: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            filename: String::new(),
+            filename_cursor: 0,
+            filename_focus: false,
+            location: dir.display().to_string(),
+            location_cursor: 0,
+            location_focus: false,
+            error: None,
+            marked: Vec::new(),
+            anchor: 0,
+            group_import: false,
+            import_as_new: false,
+        };
+        state.location_cursor = state.location_char_len();
+        Self::refresh_file_entries(&mut state);
+        self.dialog = Some(Dialog::File(state));
+    }
+
     pub fn file_matches_mode(mode: FileMode, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         match mode {
@@ -195,6 +230,7 @@ impl App {
             }
             FileMode::ExportMod => lower.ends_with(".mod"),
             FileMode::ExportMidi => lower.ends_with(".mid") || lower.ends_with(".midi"),
+            FileMode::SelectExportDir => false,
         }
     }
 
@@ -366,6 +402,13 @@ impl App {
                 }
             }
             FileMode::ImportSample => {}
+            FileMode::SelectExportDir => {
+                let chosen = state.dir.clone();
+                self.export_studio.out_dir = chosen.to_string_lossy().into_owned();
+                self.last_dir = chosen.clone();
+                self.dialog = None;
+                self.set_status(format!("Export folder: {}", chosen.display()));
+            }
         }
     }
 
@@ -690,7 +733,7 @@ impl App {
                     self.confirm_or_open_module(entry.path);
                 }
             }
-            FileMode::ImportSample => {
+            FileMode::ImportSample | FileMode::SelectExportDir => {
                 if entry.is_dir {
                     self.file_enter_dir(entry.path);
                 }

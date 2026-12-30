@@ -143,6 +143,7 @@ impl HelpTarget {
                 FileMode::ExportMod => HelpTarget::FileExportMod,
                 FileMode::ExportMidi => HelpTarget::FileExportMidi,
                 FileMode::ImportSample => HelpTarget::FileImport,
+                FileMode::SelectExportDir => HelpTarget::FileExportWav,
             },
             Dialog::Confirm { .. } => HelpTarget::Confirm,
             Dialog::CloseConfirm { .. } => HelpTarget::Confirm,

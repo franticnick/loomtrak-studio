@@ -918,6 +918,7 @@ pub enum FileMode {
     ExportMod,
     ExportMidi,
     ImportSample,
+    SelectExportDir,
 }
 
 #[derive(Clone, Debug)]

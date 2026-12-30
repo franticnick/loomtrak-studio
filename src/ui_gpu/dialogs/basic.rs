@@ -56,6 +56,7 @@ fn file_mode_tag(mode: FileMode) -> u8 {
         FileMode::ExportMod => 6,
         FileMode::ExportMidi => 7,
         FileMode::ImportSample => 8,
+        FileMode::SelectExportDir => 9,
     }
 }
 
@@ -300,6 +301,7 @@ fn file_mode_title(mode: FileMode) -> &'static str {
         FileMode::ExportMod => "EXPORT AS PROTRACKER MOD",
         FileMode::ExportMidi => "EXPORT MIDI FILE",
         FileMode::ImportSample => "IMPORT AUDIO SAMPLE",
+        FileMode::SelectExportDir => "SELECT EXPORT FOLDER",
     }
 }
 
@@ -826,6 +828,7 @@ pub(super) fn draw_file_browser(
         | FileMode::ExportPatternWav
         | FileMode::ExportMod
         | FileMode::ExportMidi => "Export",
+        FileMode::SelectExportDir => "Use Folder",
     };
 
     // Resolve hidden entries cache when `.*` is enabled.
@@ -1590,6 +1593,9 @@ pub(super) fn draw_file_browser(
                     }
                     FileMode::ImportSid => {
                         "Enter/click: import SID  Backspace: parent  Ctrl+L: path  B: bookmark  Esc: cancel".to_string()
+                    }
+                    FileMode::SelectExportDir => {
+                        "Click folder: enter  Backspace: parent  Ctrl+L: path  Use Folder/Enter: select  Esc: cancel".to_string()
                     }
                     FileMode::ImportSample => {
                         if marked_count > 1 {

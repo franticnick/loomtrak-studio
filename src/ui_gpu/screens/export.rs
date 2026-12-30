@@ -218,6 +218,7 @@ pub fn draw_export_screen(
 
     let mut run_export = false;
     let mut cancel_export = false;
+    let mut browse_dir = false;
     let mut open_folder: Option<std::path::PathBuf> = None;
     let mut preview_sfx = false;
 
@@ -238,9 +239,23 @@ pub fn draw_export_screen(
                     );
                     let te = egui::TextEdit::singleline(&mut app.export_studio.out_dir)
                         .font(font_mono(mono_fs - 0.5))
-                        .desired_width((ui.available_width() - 84.0 * sc).max(120.0));
+                        .desired_width((ui.available_width() - 160.0 * sc).max(100.0));
                     if ui.add(te).changed() {
                         dirty = true;
+                    }
+                    if bevel_button(
+                        ui,
+                        "BROWSE...",
+                        pal,
+                        false,
+                        Some(pal.lcyan),
+                        None,
+                        Vec2::new(72.0 * sc, bh),
+                        (fs - 1.2).max(8.0),
+                    )
+                    .clicked()
+                    {
+                        browse_dir = true;
                     }
                     if bevel_button(
                         ui,
@@ -1214,15 +1229,31 @@ pub fn draw_export_screen(
                                 .color(pal.dgray),
                         );
                     }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("DEST  {}", job.out_dir().display()))
+                                .font(font_mono((mono_fs - 1.2).max(8.0)))
+                                .color(pal.lcyan),
+                        )
+                        .wrap(),
+                    );
 
                     if !snap.completed_files.is_empty() {
                         ui.add_space(3.0 * sc);
                         for f in snap.completed_files.iter().rev().take(6) {
-                            ui.label(
-                                egui::RichText::new(format!("✓ {f}"))
-                                    .font(font_mono((mono_fs - 1.3).max(7.5)))
-                                    .color(pal.lgreen),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0 * sc;
+                                let (ck_rect, _) = ui.allocate_exact_size(
+                                    Vec2::splat((10.0 * sc).clamp(8.0, 12.0)),
+                                    egui::Sense::hover(),
+                                );
+                                draw_vector_check(ui.painter(), ck_rect, pal.lgreen);
+                                ui.label(
+                                    egui::RichText::new(f)
+                                        .font(font_mono((mono_fs - 1.3).max(7.5)))
+                                        .color(pal.lgreen),
+                                );
+                            });
                         }
                         if snap.completed_files.len() > 6 {
                             ui.label(
@@ -1242,21 +1273,42 @@ pub fn draw_export_screen(
                     } else {
                         "CANCEL EXPORT"
                     };
-                    if bevel_button(
-                        ui,
-                        cancel_lbl,
-                        pal,
-                        true,
-                        Some(pal.white),
-                        Some(mix(pal.scope_bg, pal.red, 0.48)),
-                        Vec2::new(ui.available_width(), (26.0 * sc).round()),
-                        fs,
-                    )
-                    .clicked()
-                        && !snap.cancelling
-                    {
-                        cancel_export = true;
-                    }
+                    let btn_gap = 6.0 * sc;
+                    let open_w = (96.0 * sc).round();
+                    let cancel_w = (ui.available_width() - open_w - btn_gap).max(100.0);
+                    let job_dir = job.out_dir().to_path_buf();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = btn_gap;
+                        if bevel_button(
+                            ui,
+                            cancel_lbl,
+                            pal,
+                            true,
+                            Some(pal.white),
+                            Some(mix(pal.scope_bg, pal.red, 0.48)),
+                            Vec2::new(cancel_w, (26.0 * sc).round()),
+                            fs,
+                        )
+                        .clicked()
+                            && !snap.cancelling
+                        {
+                            cancel_export = true;
+                        }
+                        if bevel_button(
+                            ui,
+                            "OPEN FOLDER",
+                            pal,
+                            false,
+                            Some(pal.lcyan),
+                            None,
+                            Vec2::new(open_w, (26.0 * sc).round()),
+                            (fs - 0.8).max(8.2),
+                        )
+                        .clicked()
+                        {
+                            open_folder = Some(job_dir);
+                        }
+                    });
                     ui.add_space(2.0 * sc);
                     ui.add(
                         egui::Label::new(
@@ -1297,6 +1349,20 @@ pub fn draw_export_screen(
                                 );
                             }
                         }
+                        let dest_display = if app.export_studio.out_dir.trim().is_empty() {
+                            "exports"
+                        } else {
+                            app.export_studio.out_dir.trim()
+                        };
+                        ui.add_space(3.0 * sc);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("DEST  {dest_display}"))
+                                    .font(font_mono((mono_fs - 1.2).max(8.0)))
+                                    .color(pal.lcyan),
+                            )
+                            .wrap(),
+                        );
                     },
                 );
 
@@ -1304,20 +1370,40 @@ pub fn draw_export_screen(
                     ExportMode::Music => "EXPORT NOW",
                     ExportMode::Variations => "GENERATE VARIATIONS",
                 };
-                if bevel_button(
-                    ui,
-                    cta_label,
-                    pal,
-                    true,
-                    Some(pal.yellow),
-                    Some(mix(pal.scope_bg, pal.green, 0.30)),
-                    Vec2::new(ui.available_width(), (30.0 * sc).round()),
-                    fs + 1.0,
-                )
-                .clicked()
-                {
-                    run_export = true;
-                }
+                let btn_gap = 6.0 * sc;
+                let browse_w = (82.0 * sc).round();
+                let cta_w = (ui.available_width() - browse_w - btn_gap).max(120.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = btn_gap;
+                    if bevel_button(
+                        ui,
+                        cta_label,
+                        pal,
+                        true,
+                        Some(pal.yellow),
+                        Some(mix(pal.scope_bg, pal.green, 0.30)),
+                        Vec2::new(cta_w, (30.0 * sc).round()),
+                        fs + 1.0,
+                    )
+                    .clicked()
+                    {
+                        run_export = true;
+                    }
+                    if bevel_button(
+                        ui,
+                        "FOLDER...",
+                        pal,
+                        false,
+                        Some(pal.lcyan),
+                        None,
+                        Vec2::new(browse_w, (30.0 * sc).round()),
+                        (fs - 0.5).max(8.5),
+                    )
+                    .clicked()
+                    {
+                        browse_dir = true;
+                    }
+                });
             }
 
             if !is_exporting {
@@ -1330,11 +1416,11 @@ pub fn draw_export_screen(
                         pal.lred
                     };
                     let head_prefix = if last.ok {
-                        "✓ "
+                        "[OK] "
                     } else if last.cancelled {
-                        "! "
+                        "[!] "
                     } else {
-                        "× "
+                        "[X] "
                     };
                     card(ui, pal, "LAST EXPORT / QA", sc, fs, |ui| {
                         ui.add(
@@ -1446,6 +1532,10 @@ pub fn draw_export_screen(
         app.export_cancel();
         dirty = true;
     }
+    if browse_dir {
+        app.open_export_dir_browser();
+        dirty = true;
+    }
     if let Some(dir) = open_folder {
         app.export_open_folder(&dir);
     }
@@ -1454,6 +1544,17 @@ pub fn draw_export_screen(
         dirty = true;
     }
     dirty
+}
+
+fn draw_vector_check(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let w = rect.width();
+    let h = rect.height();
+    let p0 = Pos2::new(rect.min.x + w * 0.14, rect.min.y + h * 0.54);
+    let p1 = Pos2::new(rect.min.x + w * 0.40, rect.min.y + h * 0.80);
+    let p2 = Pos2::new(rect.min.x + w * 0.88, rect.min.y + h * 0.22);
+    let stroke = Stroke::new((w * 0.17).clamp(1.2, 2.2), color);
+    painter.line_segment([p0, p1], stroke);
+    painter.line_segment([p1, p2], stroke);
 }
 
 fn fmt_duration(secs: f64) -> String {
