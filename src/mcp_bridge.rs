@@ -13,10 +13,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
 
 use crate::json::Json;
 
@@ -38,9 +40,17 @@ pub struct McpBridgeHandle {
     pub discovery_path: Option<PathBuf>,
     pub rx: Receiver<LiveMcpRequest>,
     stop: Arc<AtomicBool>,
+    waker: Waker,
 }
 
 impl McpBridgeHandle {
+    /// Register a callback invoked whenever a live MCP request arrives (used
+    /// by the GUI shell to call `egui::Context::request_repaint()` even when
+    /// the window is idle/unfocused).
+    pub fn set_waker(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+    }
+
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(p) = self.discovery_path.take() {
@@ -59,6 +69,7 @@ impl McpBridgeHandle {
                 discovery_path: None,
                 rx,
                 stop: Arc::new(AtomicBool::new(false)),
+                waker: Arc::new(Mutex::new(None)),
             },
             tx,
         )
@@ -127,15 +138,18 @@ pub fn start_bridge() -> Result<McpBridgeHandle, String> {
 
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let waker: Waker = Arc::new(Mutex::new(None));
     let stop_bg = Arc::clone(&stop);
     let token_bg = token.clone();
+    let waker_bg = Arc::clone(&waker);
     thread::spawn(move || {
         while !stop_bg.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let tx_c = tx.clone();
                     let tok_c = token_bg.clone();
-                    thread::spawn(move || handle_client(stream, &tok_c, tx_c));
+                    let w_c = Arc::clone(&waker_bg);
+                    thread::spawn(move || handle_client(stream, &tok_c, tx_c, w_c));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(40));
@@ -151,10 +165,16 @@ pub fn start_bridge() -> Result<McpBridgeHandle, String> {
         discovery_path: disc_path,
         rx,
         stop,
+        waker,
     })
 }
 
-fn handle_client(stream: TcpStream, expected_token: &str, tx: Sender<LiveMcpRequest>) {
+fn handle_client(
+    stream: TcpStream,
+    expected_token: &str,
+    tx: Sender<LiveMcpRequest>,
+    waker: Waker,
+) {
     // Keep the connection open while the agent is idle: `loomtrak-studio mcp --live`
     // holds one persistent socket for the whole client session.
     let _ = stream.set_read_timeout(None);
@@ -210,6 +230,10 @@ fn handle_client(stream: TcpStream, expected_token: &str, tx: Sender<LiveMcpRequ
                             ("error", Json::str("GUI closed")),
                         ])
                     } else {
+                        if let Some(wake) = waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+                        {
+                            wake();
+                        }
                         match reply_rx.recv_timeout(REQUEST_TIMEOUT) {
                             Ok(Ok(val)) => {
                                 Json::obj(vec![("ok", Json::Bool(true)), ("result", val)])
@@ -318,12 +342,14 @@ mod tests {
 
     #[test]
     fn bridge_roundtrips_authorized_request_and_rejects_bad_token() {
+        let waker: Waker = Arc::new(Mutex::new(None));
         let mut bridge = McpBridgeHandle {
             port: 0,
             token: String::new(),
             discovery_path: None,
             rx: mpsc::channel().1,
             stop: Arc::new(AtomicBool::new(false)),
+            waker: Arc::clone(&waker),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -333,19 +359,24 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop);
         let tok_bg = token.clone();
+        let waker_bg = Arc::clone(&waker);
         thread::spawn(move || {
             for _ in 0..2 {
                 let (s, _) = listener.accept().unwrap();
                 let _ = stop_bg.load(Ordering::Relaxed);
                 let tx_c = tx.clone();
                 let tok_c = tok_bg.clone();
-                thread::spawn(move || handle_client(s, &tok_c, tx_c));
+                let w_c = Arc::clone(&waker_bg);
+                thread::spawn(move || handle_client(s, &tok_c, tx_c, w_c));
             }
         });
         bridge.port = port;
         bridge.token = token.clone();
         bridge.rx = rx;
         bridge.stop = stop;
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_c = Arc::clone(&woke);
+        bridge.set_waker(move || woke_c.store(true, Ordering::Relaxed));
 
         let mut bad = LiveMcpClient::connect(port, "wrong".into()).unwrap();
         assert!(bad.call("ping", None, Json::obj(vec![])).is_err());
@@ -356,6 +387,7 @@ mod tests {
         });
         let req = bridge.rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(req.method, "ping");
+        assert!(woke.load(Ordering::Relaxed));
         req.reply
             .send(Ok(Json::obj(vec![("pong", Json::Bool(true))])))
             .unwrap();

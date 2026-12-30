@@ -15,6 +15,8 @@ use crate::model::{
 };
 
 const MIXR_VERSION: u8 = 1;
+const MIXR_EQDR_TAG: &[u8; 4] = b"EQDR";
+const MIXR_EQDR_VERSION: u8 = 1;
 
 /// True when every routing feature is at its neutral default, so the `MIXR`
 /// chunk can be omitted from saved projects.
@@ -22,6 +24,8 @@ pub fn routing_is_default(m: &Module) -> bool {
     m.channel_send_a == [0; MAX_CHANNELS]
         && m.channel_send_b == [0; MAX_CHANNELS]
         && m.channel_filter == [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS]
+        && m.channel_hpf == [0; MAX_CHANNELS]
+        && m.channel_drive == [0; MAX_CHANNELS]
         && m.channel_duck == [ChannelDucking::default(); MAX_CHANNELS]
         && m.send_buses == SendBuses::default()
         && m.automation.is_empty()
@@ -112,6 +116,16 @@ pub fn encode_routing(m: &Module) -> Vec<u8> {
             }
         }
     }
+    // Optional backwards-compatible trailer for per-channel HPF and drive.
+    let has_eqdr = (0..channels).any(|i| m.channel_hpf[i] != 0 || m.channel_drive[i] != 0);
+    if has_eqdr {
+        out.extend_from_slice(MIXR_EQDR_TAG);
+        out.push(MIXR_EQDR_VERSION);
+        for i in 0..channels {
+            out.push(m.channel_hpf[i].min(100));
+            out.push(m.channel_drive[i].min(100));
+        }
+    }
     out
 }
 
@@ -169,6 +183,8 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
     module.channel_send_a = [0; MAX_CHANNELS];
     module.channel_send_b = [0; MAX_CHANNELS];
     module.channel_filter = [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS];
+    module.channel_hpf = [0; MAX_CHANNELS];
+    module.channel_drive = [0; MAX_CHANNELS];
     module.channel_duck = [ChannelDucking::default(); MAX_CHANNELS];
     for i in 0..channels {
         let sa = r.u8()?;
@@ -277,6 +293,22 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
         );
     }
     module.midi_map = maps;
+    if r.pos < data.len() {
+        let tag = r.take(4)?;
+        if tag != MIXR_EQDR_TAG {
+            return format_err("LoomTrak Studio routing chunk length mismatch");
+        }
+        let ver = r.u8()?;
+        if ver != MIXR_EQDR_VERSION {
+            return format_err(format!(
+                "unsupported LoomTrak Studio routing EQDR version {ver}"
+            ));
+        }
+        for i in 0..channels {
+            module.channel_hpf[i] = r.u8()?.min(100);
+            module.channel_drive[i] = r.u8()?.min(100);
+        }
+    }
     if r.pos != data.len() {
         return format_err("LoomTrak Studio routing chunk length mismatch");
     }
@@ -530,5 +562,31 @@ mod tests {
         assert_eq!(m.rows_before_order(2), 96);
         assert_eq!(m.first_song_row_of_pattern(0), 0);
         assert_eq!(m.first_song_row_of_pattern(1), 32);
+    }
+
+    #[test]
+    fn mixr_eqdr_trailer_roundtrips_and_legacy_decodes_to_zero() {
+        let mut legacy = Module::new(4);
+        legacy.channel_filter[0] = 55;
+        let legacy_bytes = encode_routing(&legacy);
+        assert!(!legacy_bytes.windows(4).any(|w| w == b"EQDR"));
+        let mut decoded_legacy = Module::new(4);
+        decode_routing(&legacy_bytes, &mut decoded_legacy).unwrap();
+        assert_eq!(decoded_legacy.channel_filter[0], 55);
+        assert_eq!(decoded_legacy.channel_hpf, [0; MAX_CHANNELS]);
+        assert_eq!(decoded_legacy.channel_drive, [0; MAX_CHANNELS]);
+
+        let mut modern = Module::new(4);
+        modern.channel_hpf[1] = 48;
+        modern.channel_drive[2] = 75;
+        assert!(!routing_is_default(&modern));
+        let modern_bytes = encode_routing(&modern);
+        assert!(modern_bytes.windows(4).any(|w| w == b"EQDR"));
+        let mut decoded = Module::new(4);
+        decode_routing(&modern_bytes, &mut decoded).unwrap();
+        assert_eq!(decoded.channel_hpf[1], 48);
+        assert_eq!(decoded.channel_drive[2], 75);
+        assert_eq!(decoded.channel_hpf[0], 0);
+        assert_eq!(decoded.channel_drive[0], 0);
     }
 }

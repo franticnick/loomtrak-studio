@@ -680,8 +680,44 @@ fn style_patterns(style: &str) -> Result<[&'static str; VOICE_COUNT], String> {
             "",
             "",
         ]),
+        "bigbeat" | "big-beat" | "prodigy" => Ok([
+            "X..o..x...x..o..",
+            "....X..o.o..X..o",
+            "....x.......x...",
+            "x.x.x.x.x.x.x.x.",
+            "..x...x...x...o.",
+            "",
+            "",
+            "",
+            "",
+            "",
+        ]),
+        "breakbeat" | "break" => Ok([
+            "X.x.......x.x...",
+            "....X..o.o..X..o",
+            "",
+            "x.x.x.x.x.x.x.x.",
+            "..o...o...o...X.",
+            "",
+            "",
+            "",
+            "",
+            "",
+        ]),
+        "industrial" => Ok([
+            "X...X...X...X...",
+            "....X.......X..o",
+            "....x.......x...",
+            "x.o.x.o.x.o.x.x.",
+            "",
+            "",
+            "",
+            "..x...x...x...x.",
+            "",
+            "",
+        ]),
         other => Err(format!(
-            "unknown drum style '{other}' (use basic|house|techno|acid|synthwave|dnb|hiphop|electro)"
+            "unknown drum style '{other}' (use basic|house|techno|acid|synthwave|dnb|hiphop|electro|bigbeat|breakbeat|industrial)"
         )),
     }
 }

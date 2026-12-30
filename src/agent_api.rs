@@ -50,6 +50,44 @@ pub(crate) fn parse_instrument_slot(v: &Json) -> Option<usize> {
         .then_some(n as usize)
 }
 
+/// Parse a mixer channel volume from `volume` (0..=200), `vol_pct` (0..=200),
+/// or `gain_db` (dB relative to unity = 100).
+pub(crate) fn parse_mixer_volume_alias(item: &Json) -> Option<u8> {
+    if let Some(v) = item.get("volume").and_then(Json::as_u64) {
+        return Some(v.min(crate::engine::MAX_CHANNEL_VOLUME as u64) as u8);
+    }
+    if let Some(pct) = item.get("vol_pct").and_then(Json::as_f64) {
+        return Some(
+            pct.round()
+                .clamp(0.0, crate::engine::MAX_CHANNEL_VOLUME as f64) as u8,
+        );
+    }
+    if let Some(db) = item.get("gain_db").and_then(Json::as_f64) {
+        let lin = 100.0 * 10.0_f64.powf(db.clamp(-60.0, 12.0) / 20.0);
+        return Some(
+            lin.round()
+                .clamp(0.0, crate::engine::MAX_CHANNEL_VOLUME as f64) as u8,
+        );
+    }
+    None
+}
+
+/// Parse an instrument sample volume from `volume` (0..=64), `vol_pct`
+/// (0..=100 mapped to 0..=64), or `gain_db` (dB relative to full = 64).
+pub(crate) fn parse_instrument_volume_alias(args: &Json) -> Option<u8> {
+    if let Some(v) = args.get("volume").and_then(Json::as_u64) {
+        return Some(v.min(64) as u8);
+    }
+    if let Some(pct) = args.get("vol_pct").and_then(Json::as_f64) {
+        return Some((pct.clamp(0.0, 100.0) * 64.0 / 100.0).round() as u8);
+    }
+    if let Some(db) = args.get("gain_db").and_then(Json::as_f64) {
+        let lin = 64.0 * 10.0_f64.powf(db.clamp(-60.0, 0.0) / 20.0);
+        return Some(lin.round().clamp(0.0, 64.0) as u8);
+    }
+    None
+}
+
 pub struct AgentSession {
     pub module: Module,
     undo_stack: Vec<(String, Module)>,
@@ -169,6 +207,102 @@ impl AgentSession {
         self.redo_stack.clear();
     }
 
+    /// Execute a sequence of tool calls atomically against a scratch copy of
+    /// the current session, committing the final module under a single undo
+    /// snapshot (unless `dry_run` is true or an op fails).
+    pub(crate) fn apply_song_patch(&mut self, args: &Json) -> Result<Json, String> {
+        let ops = args
+            .get("ops")
+            .and_then(Json::as_array)
+            .ok_or("missing 'ops' array of {tool, arguments} objects")?;
+        if ops.is_empty() {
+            return Err("'ops' must contain at least one operation".into());
+        }
+        let dry_run = args.get("dry_run").and_then(Json::as_bool).unwrap_or(false);
+        let stop_on_error = args
+            .get("stop_on_error")
+            .and_then(Json::as_bool)
+            .unwrap_or(true);
+        let label = args
+            .get("label")
+            .and_then(Json::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!("AI: {}", s.trim()))
+            .unwrap_or_else(|| "AI: song patch".to_string());
+
+        let mut scratch = AgentSession::with_mix(
+            self.module.clone(),
+            self.mix,
+            self.limiter_enabled,
+            self.limiter_ceiling_db,
+        );
+        let mut results = Vec::with_capacity(ops.len());
+        let mut applied: i64 = 0;
+        let mut failed: i64 = 0;
+        for (idx, op) in ops.iter().enumerate() {
+            let tool = op
+                .get("tool")
+                .or_else(|| op.get("name"))
+                .and_then(Json::as_str)
+                .ok_or_else(|| format!("op[{idx}] missing 'tool' string"))?;
+            if matches!(tool, "apply_song_patch" | "undo" | "redo" | "transport") {
+                let err = format!("op[{idx}] tool '{tool}' is not allowed inside apply_song_patch");
+                if stop_on_error {
+                    return Err(err);
+                }
+                failed += 1;
+                results.push(Json::obj(vec![
+                    ("index", Json::int(idx as i64)),
+                    ("tool", Json::str(tool)),
+                    ("ok", Json::Bool(false)),
+                    ("error", Json::str(err)),
+                ]));
+                continue;
+            }
+            let op_args = op
+                .get("arguments")
+                .or_else(|| op.get("args"))
+                .cloned()
+                .unwrap_or_else(|| Json::obj(vec![]));
+            match scratch.call_tool(tool, &op_args) {
+                Ok(val) => {
+                    applied += 1;
+                    results.push(Json::obj(vec![
+                        ("index", Json::int(idx as i64)),
+                        ("tool", Json::str(tool)),
+                        ("ok", Json::Bool(true)),
+                        ("result", val),
+                    ]));
+                }
+                Err(err) => {
+                    if stop_on_error {
+                        return Err(format!(
+                            "apply_song_patch rolled back at op[{idx}] ({tool}): {err}"
+                        ));
+                    }
+                    failed += 1;
+                    results.push(Json::obj(vec![
+                        ("index", Json::int(idx as i64)),
+                        ("tool", Json::str(tool)),
+                        ("ok", Json::Bool(false)),
+                        ("error", Json::str(err)),
+                    ]));
+                }
+            }
+        }
+        if !dry_run && applied > 0 {
+            let prev = std::mem::replace(&mut self.module, scratch.module);
+            self.push_undo_snapshot(label, prev);
+            self.sync_mix_from_module();
+        }
+        Ok(Json::obj(vec![
+            ("dry_run", Json::Bool(dry_run)),
+            ("applied", Json::int(applied)),
+            ("failed", Json::int(failed)),
+            ("results", Json::Array(results)),
+        ]))
+    }
+
     /// Execute a tool by name with JSON object arguments.
     pub fn call_tool(&mut self, name: &str, args: &Json) -> Result<Json, String> {
         match name {
@@ -257,6 +391,8 @@ impl AgentSession {
             "set_groups" => self.set_groups(args),
             "apply_master_fx_preset" => self.apply_master_fx_preset(args),
             "set_mixer" => self.set_mixer_headless(args),
+            "apply_song_patch" => self.apply_song_patch(args),
+            "export_preview" => self.export_preview(args),
             "transport" => Err("transport requires --live GUI mode".into()),
             "undo" => self.undo(),
             "redo" => self.redo(),

@@ -52,6 +52,8 @@ impl AgentSession {
                     ("send_a", Json::int(m.channel_send_a[ch] as i64)),
                     ("send_b", Json::int(m.channel_send_b[ch] as i64)),
                     ("filter", Json::int(m.channel_filter[ch] as i64)),
+                    ("hpf", Json::int(m.channel_hpf[ch] as i64)),
+                    ("drive", Json::int(m.channel_drive[ch] as i64)),
                     (
                         "duck_source",
                         src.map(|s| Json::int(s as i64)).unwrap_or(Json::Null),
@@ -197,6 +199,14 @@ impl AgentSession {
                 }
                 if let Some(v) = item.get("filter").and_then(Json::as_i64) {
                     next.channel_filter[ch] = v.clamp(0, 100) as u8;
+                    touched = true;
+                }
+                if let Some(v) = item.get("hpf").and_then(Json::as_i64) {
+                    next.channel_hpf[ch] = v.clamp(0, 100) as u8;
+                    touched = true;
+                }
+                if let Some(v) = item.get("drive").and_then(Json::as_i64) {
+                    next.channel_drive[ch] = v.clamp(0, 100) as u8;
                     touched = true;
                 }
                 if let Some(v) = item.get("duck_source") {
@@ -401,23 +411,67 @@ impl AgentSession {
                 }
                 let mut points = Vec::with_capacity(pts.len());
                 for p in pts {
-                    let (row_v, val_v) = if let Some(pair) = p.as_array() {
+                    let (row, val_v) = if let Some(pair) = p.as_array() {
                         if pair.len() != 2 {
                             return Err("point arrays must be [row, value]".into());
                         }
-                        (&pair[0], &pair[1])
-                    } else {
-                        if let Some(v) = p.get("row") {
-                            let val = p.get("value").ok_or("point needs 'value'")?;
-                            (v, val)
-                        } else {
-                            return Err("points must be [row, value] or {row, value}".into());
+                        let r = pair[0]
+                            .as_u64()
+                            .filter(|&r| r <= u32::MAX as u64)
+                            .ok_or("point row must be 0..4294967295")?;
+                        (r, &pair[1])
+                    } else if let Some(order_v) = p.get("order") {
+                        let order = order_v
+                            .as_usize()
+                            .ok_or("point 'order' must be a non-negative integer")?;
+                        if order >= next.orders.len() {
+                            return Err(format!(
+                                "point order {order} out of range (song has {} order(s))",
+                                next.orders.len()
+                            ));
                         }
+                        let mut base_row: u64 = 0;
+                        for slot in 0..order {
+                            base_row = base_row.saturating_add(
+                                next.pattern_at(next.pattern_for_order(slot))
+                                    .map(|pat| pat.rows as u64)
+                                    .unwrap_or(0),
+                            );
+                        }
+                        let pat_rows = next
+                            .pattern_at(next.pattern_for_order(order))
+                            .map(|pat| pat.rows as u64)
+                            .unwrap_or(0);
+                        let rel_row = match p.get("row") {
+                            Some(rv) => rv
+                                .as_u64()
+                                .ok_or("point 'row' must be a non-negative integer")?,
+                            None => 0,
+                        };
+                        if pat_rows > 0 && rel_row >= pat_rows {
+                            return Err(format!(
+                                "point row {rel_row} out of range for order {order} ({pat_rows} row(s))"
+                            ));
+                        }
+                        let abs_row = base_row.saturating_add(rel_row);
+                        if abs_row > u32::MAX as u64 {
+                            return Err("computed automation row exceeds u32::MAX".into());
+                        }
+                        let val = p.get("value").ok_or("point needs 'value'")?;
+                        (abs_row, val)
+                    } else if let Some(v) = p.get("row") {
+                        let r = v
+                            .as_u64()
+                            .filter(|&r| r <= u32::MAX as u64)
+                            .ok_or("point row must be 0..4294967295")?;
+                        let val = p.get("value").ok_or("point needs 'value'")?;
+                        (r, val)
+                    } else {
+                        return Err(
+                            "points must be [row, value], {row, value}, or {order, row?, value}"
+                                .into(),
+                        );
                     };
-                    let row = row_v
-                        .as_u64()
-                        .filter(|&r| r <= u32::MAX as u64)
-                        .ok_or("point row must be 0..4294967295")?;
                     let raw = val_v
                         .as_i64()
                         .ok_or("point value must be a number 0..100")?;
@@ -780,5 +834,50 @@ mod tests {
             .call_tool("set_mixer", &Json::parse(r#"{"swing":60}"#).unwrap())
             .is_err());
         assert_eq!(u.module.mixer, crate::model::MixerState::default());
+    }
+
+    #[test]
+    fn set_routing_supports_hpf_drive_and_relative_automation() {
+        let mut s = crate::agent_api::AgentSession::from_new_song(4);
+        s.module.patterns[0].rows = 32;
+        s.module.patterns.push(crate::model::Pattern::new(64, 4));
+        s.module.orders = vec![0, 1];
+        s.call_tool(
+            "set_routing",
+            &Json::parse(r#"{"channels":[{"ch":1,"hpf":45,"drive":60}]}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.module.channel_hpf[1], 45);
+        assert_eq!(s.module.channel_drive[1], 60);
+        let r = s.call_tool("get_routing", &Json::obj(vec![])).unwrap();
+        let ch1 = &r.get("channels").and_then(Json::as_array).unwrap()[1];
+        assert_eq!(ch1.get("hpf").and_then(Json::as_i64), Some(45));
+        assert_eq!(ch1.get("drive").and_then(Json::as_i64), Some(60));
+
+        s.call_tool(
+            "set_automation",
+            &Json::parse(
+                r#"{"lanes":[{"ch":1,"param":"filter","points":[{"order":0,"row":0,"value":20},{"order":1,"row":16,"value":100}]}]}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let pts = &s.module.automation[0].points;
+        assert_eq!(pts[0].row, 0);
+        assert_eq!(pts[1].row, 48); // 32 rows in order 0 + 16
+        assert_eq!(pts[1].value, 100);
+    }
+
+    #[test]
+    fn set_mixer_accepts_vol_pct_and_gain_db_aliases() {
+        let mut s = crate::agent_api::AgentSession::from_new_song(4);
+        s.call_tool(
+            "set_mixer",
+            &Json::parse(r#"{"channels":[{"ch":0,"vol_pct":75},{"ch":1,"gain_db":-6.0}]}"#)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.module.mixer.channel_volume[0], 75);
+        assert_eq!(s.module.mixer.channel_volume[1], 50);
     }
 }

@@ -536,6 +536,7 @@ struct PausedTransport {
     duck_seen: [u32; MAX_CHANNELS],
     duck_seen_src: [u8; MAX_CHANNELS],
     chan_filter: [ChannelFilterState; MAX_CHANNELS],
+    chan_hpf: [ChannelFilterState; MAX_CHANNELS],
     auto_base_row: u64,
 }
 
@@ -693,6 +694,8 @@ pub struct Engine {
     duck_seen_src: [u8; MAX_CHANNELS],
     /// Per-channel low-pass filter states.
     chan_filter: [ChannelFilterState; MAX_CHANNELS],
+    /// Per-channel high-pass filter states.
+    chan_hpf: [ChannelFilterState; MAX_CHANNELS],
     /// Absolute song row where the current order/pattern starts (automation).
     auto_base_row: u64,
     /// Last sample pair fed to the output stage, and the fade running after
@@ -969,6 +972,7 @@ impl Engine {
             duck_seen: [0; MAX_CHANNELS],
             duck_seen_src: [DUCK_OFF; MAX_CHANNELS],
             chan_filter: [ChannelFilterState::default(); MAX_CHANNELS],
+            chan_hpf: [ChannelFilterState::default(); MAX_CHANNELS],
             auto_base_row: 0,
             last_bus: (0.0, 0.0),
             stop_tail: None,
@@ -1298,6 +1302,7 @@ impl Engine {
         self.duck_seen = [0; MAX_CHANNELS];
         self.duck_seen_src = [DUCK_OFF; MAX_CHANNELS];
         self.chan_filter = [ChannelFilterState::default(); MAX_CHANNELS];
+        self.chan_hpf = [ChannelFilterState::default(); MAX_CHANNELS];
     }
 
     fn bus_has_tail(&self) -> bool {
@@ -1695,6 +1700,7 @@ impl Engine {
             duck_seen: self.duck_seen,
             duck_seen_src: self.duck_seen_src,
             chan_filter: self.chan_filter,
+            chan_hpf: self.chan_hpf,
             auto_base_row: self.auto_base_row,
         }
     }
@@ -1733,6 +1739,7 @@ impl Engine {
         self.duck_seen = snap.duck_seen;
         self.duck_seen_src = snap.duck_seen_src;
         self.chan_filter = snap.chan_filter;
+        self.chan_hpf = snap.chan_hpf;
         self.auto_base_row = snap.auto_base_row;
         self.active_preview = None;
         self.row_preview = None;

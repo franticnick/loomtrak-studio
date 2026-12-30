@@ -98,6 +98,242 @@ pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Re
     Ok(Json::Object(fields))
 }
 
+/// Lightweight per-channel loudness/band snapshot for active audible channels,
+/// sorted by energy share descending so mix culprits jump right out.
+pub fn channel_mix_summary(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Json {
+    let opts = opts.sanitized(30.0);
+    let premaster_opts = RenderOpts {
+        rate: opts.rate,
+        max_seconds: opts.seconds,
+        start_order: opts.start_order,
+        limiter_enabled: false,
+        limiter_ceiling_db: opts.limiter_ceiling_db,
+        master_fx_enabled: false,
+    };
+    let ch_count = module.channels.min(MAX_CHANNELS);
+    let candidates = audible_channels(mix, ch_count);
+    struct Row {
+        ch: usize,
+        instrument: String,
+        energy: f64,
+        peak_db: f64,
+        rms_db: f64,
+        dominant_band: &'static str,
+        below_250_pct: f64,
+        above_2k_pct: f64,
+    }
+    let mut rows = Vec::new();
+    let mut total_energy = 0.0f64;
+    for ch in candidates {
+        let r = render_with(module, mix, &premaster_opts, Some(ch));
+        let peak = r.pcm.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        if peak < 1e-4 {
+            continue;
+        }
+        let energy: f64 = r.pcm.iter().map(|&v| (v as f64) * (v as f64)).sum();
+        total_energy += energy;
+        let base = basic_metrics(&r.pcm, opts.rate);
+        let get_f = |k: &str| base.get(k).and_then(Json::as_f64).unwrap_or(SILENCE_DB);
+        let spec = spectrum(&r.pcm, opts.rate);
+        let inv = if spec.total_energy > 1e-18 {
+            100.0 / spec.total_energy
+        } else {
+            0.0
+        };
+        let below_250_pct = (spec.band_energy[0] + spec.band_energy[1] + spec.band_energy[2]) * inv;
+        let above_2k_pct =
+            (spec.band_energy[6] + spec.band_energy[7] + spec.band_energy[8] + spec.band_energy[9])
+                * inv;
+        let mut instrument = String::new();
+        'find_ins: for slot in 0..module.orders.len() {
+            let pat_rows = module
+                .pattern_at(module.pattern_for_order(slot))
+                .map(|p| p.rows)
+                .unwrap_or(0);
+            for row in 0..pat_rows {
+                let cell = module.arranger_cell(slot, ch, row);
+                if cell.instrument != 0 {
+                    if let Some(ins) = module.instruments.get(cell.instrument as usize - 1) {
+                        if !ins.name.trim().is_empty() {
+                            instrument = ins.name.clone();
+                            break 'find_ins;
+                        }
+                    }
+                }
+            }
+        }
+        rows.push(Row {
+            ch,
+            instrument,
+            energy,
+            peak_db: get_f("peak_db"),
+            rms_db: get_f("rms_db"),
+            dominant_band: spec.dominant_band(),
+            below_250_pct,
+            above_2k_pct,
+        });
+    }
+    rows.sort_by(|a, b| {
+        b.energy
+            .partial_cmp(&a.energy)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let items: Vec<Json> = rows
+        .into_iter()
+        .map(|row| {
+            let share = if total_energy > 1e-18 {
+                row.energy / total_energy * 100.0
+            } else {
+                0.0
+            };
+            Json::obj(vec![
+                ("ch", Json::int(row.ch as i64)),
+                ("instrument", Json::str(row.instrument)),
+                ("energy_share_pct", Json::Number(round1(share))),
+                ("peak_db", Json::Number(round2(row.peak_db))),
+                ("rms_db", Json::Number(round2(row.rms_db))),
+                ("dominant_band", Json::str(row.dominant_band)),
+                ("below_250_pct", Json::Number(round1(row.below_250_pct))),
+                ("above_2k_pct", Json::Number(round1(row.above_2k_pct))),
+            ])
+        })
+        .collect();
+    Json::Array(items)
+}
+
+/// Render a short preview WAV (full mix, optional soloed channel list, or a
+/// single instrument audition note) and return its path plus basic/spectral
+/// metrics and a per-bar RMS envelope.
+pub fn export_preview_wav(
+    module: &Module,
+    mix: &MixSnapshot,
+    opts: AnalysisOpts,
+    out_path: &std::path::Path,
+    solo_channels: Option<&[usize]>,
+    instrument_note: Option<(usize, u8)>,
+) -> Result<Json, String> {
+    let opts = opts.sanitized(30.0);
+    let rate = opts.rate.max(8_000);
+    let pcm = if let Some((slot, note)) = instrument_note {
+        let mut preview_mod = Module::new(2);
+        preview_mod.bpm = module.bpm.max(60);
+        preview_mod.speed = module.speed.max(1);
+        if slot == 0 || slot > module.instruments.len() {
+            return Err(format!("instrument slot {slot} out of range (1..=128)"));
+        }
+        let ins = &module.instruments[slot - 1];
+        if ins.samples.is_empty() && ins.sid.is_none() {
+            return Err(format!("instrument slot {slot} is empty"));
+        }
+        preview_mod.instruments[0] = ins.clone();
+        preview_mod.patterns[0].set(
+            0,
+            0,
+            2,
+            crate::model::Cell {
+                note,
+                instrument: 1,
+                volume: 64,
+                ..crate::model::Cell::default()
+            },
+        );
+        let mut eng = crate::engine::Engine::new(preview_mod, rate);
+        eng.stop_at_end = true;
+        eng.set_limiter_enabled(opts.limiter_enabled);
+        let ceiling = 10.0f32.powf((opts.limiter_ceiling_db / 20.0) as f32);
+        eng.set_limiter_ceiling(ceiling);
+        eng.play_pattern(0, 0);
+        let max_frames = (opts.seconds * rate as f64).round().max(1.0) as usize;
+        let mut buf = vec![0.0f32; max_frames * 2];
+        eng.render(&mut buf);
+        buf
+    } else if let Some(solo) = solo_channels {
+        let mut eng = crate::engine::Engine::new(module.clone(), rate);
+        eng.apply_mix_snapshot(mix);
+        let ch_count = module.channels.min(MAX_CHANNELS);
+        eng.mute = [false; MAX_CHANNELS];
+        eng.solo = [false; MAX_CHANNELS];
+        for &ch in solo {
+            if ch < ch_count {
+                eng.solo[ch] = true;
+            }
+        }
+        eng.set_limiter_enabled(opts.limiter_enabled);
+        let ceiling = 10.0f32.powf((opts.limiter_ceiling_db / 20.0) as f32);
+        eng.set_limiter_ceiling(ceiling);
+        eng.stop_at_end = true;
+        let start_order = opts.start_order.min(module.orders.len().saturating_sub(1));
+        eng.play_song(start_order, 0);
+        let max_frames = (opts.seconds * rate as f64).round().max(1.0) as usize;
+        let mut buf = Vec::with_capacity(max_frames * 2);
+        let mut tmp = [0.0f32; 2 * 1024];
+        while eng.playing && buf.len() / 2 < max_frames {
+            eng.render(&mut tmp);
+            let take = (max_frames - buf.len() / 2).min(1024) * 2;
+            buf.extend_from_slice(&tmp[..take]);
+        }
+        if buf.is_empty() {
+            buf.extend_from_slice(&[0.0, 0.0]);
+        }
+        buf
+    } else {
+        let render_opts = RenderOpts {
+            rate,
+            max_seconds: opts.seconds,
+            start_order: opts.start_order,
+            limiter_enabled: opts.limiter_enabled,
+            limiter_ceiling_db: opts.limiter_ceiling_db,
+            master_fx_enabled: true,
+        };
+        render_with(module, mix, &render_opts, None).pcm
+    };
+
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create preview dir: {e}"))?;
+        }
+    }
+    crate::wav::write_wav(out_path, rate, &pcm)
+        .map_err(|e| format!("failed to write preview wav: {e}"))?;
+
+    let frames = pcm.len() / 2;
+    let duration_s = frames as f64 / rate as f64;
+    let base = basic_metrics(&pcm, rate);
+    let get_f = |k: &str| base.get(k).and_then(Json::as_f64).unwrap_or(SILENCE_DB);
+    let spec = spectrum(&pcm, rate);
+
+    // 4-beat bar RMS envelope so agents can see ramps, drops, and silence.
+    let bar_sec = 4.0 * 60.0 / module.bpm.max(32) as f64;
+    let bar_frames = (bar_sec * rate as f64).round().max(1.0) as usize;
+    let mut bar_rms_db = Vec::new();
+    let mut f0 = 0usize;
+    while f0 < frames {
+        let f1 = (f0 + bar_frames).min(frames);
+        let slice = &pcm[f0 * 2..f1 * 2];
+        let sum_sq: f64 = slice.iter().map(|&v| (v as f64) * (v as f64)).sum();
+        let rms = (sum_sq / slice.len().max(1) as f64).sqrt();
+        bar_rms_db.push(Json::Number(round1(to_db(rms))));
+        f0 = f1;
+    }
+
+    Ok(Json::obj(vec![
+        ("path", Json::str(out_path.to_string_lossy().to_string())),
+        ("sample_rate", Json::int(rate as i64)),
+        ("frames", Json::int(frames as i64)),
+        ("duration_s", Json::Number(round2(duration_s))),
+        ("peak_db", Json::Number(round2(get_f("peak_db")))),
+        ("rms_db", Json::Number(round2(get_f("rms_db")))),
+        (
+            "lufs_integrated",
+            Json::Number(round2(get_f("lufs_integrated"))),
+        ),
+        ("dominant_band", Json::str(spec.dominant_band())),
+        ("bands_pct", spec.bands_pct_json()),
+        ("bar_rms_db", Json::Array(bar_rms_db)),
+    ]))
+}
+
 /// Detailed spectrum: 10 mix bands, 30 third-octave bands, strongest peaks,
 /// centroid, 85% rolloff and flatness.
 pub fn analyze_spectrum(

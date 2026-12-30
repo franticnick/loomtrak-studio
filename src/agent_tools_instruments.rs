@@ -429,8 +429,8 @@ impl AgentSession {
                     new_smp = rebuild_generated_sample(params, &old);
                 }
             }
-            if let Some(v) = args.get("volume").and_then(Json::as_u64) {
-                new_smp.volume = v.min(64) as u8;
+            if let Some(v) = crate::agent_api::parse_instrument_volume_alias(args) {
+                new_smp.volume = v;
             }
             if let Some(v) = args.get("panning").and_then(Json::as_u64) {
                 new_smp.panning = v.min(255) as u8;

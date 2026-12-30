@@ -1566,9 +1566,8 @@ impl AgentSession {
                         "channel {ch} out of range (song has {ch_count} channels)"
                     ));
                 }
-                if let Some(vol) = item.get("volume").and_then(Json::as_u64) {
-                    next.mixer.channel_volume[ch] =
-                        vol.min(crate::engine::MAX_CHANNEL_VOLUME as u64) as u8;
+                if let Some(vol) = crate::agent_api::parse_mixer_volume_alias(item) {
+                    next.mixer.channel_volume[ch] = vol.min(crate::engine::MAX_CHANNEL_VOLUME);
                     touched = true;
                 }
                 if let Some(pan) = item.get("pan").and_then(Json::as_u64) {

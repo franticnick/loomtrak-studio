@@ -40,6 +40,10 @@ pub struct Module {
     pub channel_send_b: [u8; MAX_CHANNELS],
     /// Per-channel base low-pass filter cutoff (0..=100; 100 = open/bypass).
     pub channel_filter: [u8; MAX_CHANNELS],
+    /// Per-channel high-pass filter cutoff (0..=100; 0 = off/bypass, 1..=100 = 20 Hz..2 kHz).
+    pub channel_hpf: [u8; MAX_CHANNELS],
+    /// Per-channel soft-clip drive/saturation (0..=100; 0 = off/bypass).
+    pub channel_drive: [u8; MAX_CHANNELS],
     /// Per-channel sidechain ducking configuration.
     pub channel_duck: [ChannelDucking; MAX_CHANNELS],
     /// Shared send bus parameters.
@@ -95,6 +99,8 @@ impl Module {
             channel_send_a: [0; MAX_CHANNELS],
             channel_send_b: [0; MAX_CHANNELS],
             channel_filter: [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS],
+            channel_hpf: [0; MAX_CHANNELS],
+            channel_drive: [0; MAX_CHANNELS],
             channel_duck: [ChannelDucking::default(); MAX_CHANNELS],
             send_buses: SendBuses::default(),
             automation: Vec::new(),
@@ -1230,6 +1236,8 @@ impl Module {
             self.channel_send_a[i] = self.channel_send_a[i].min(100);
             self.channel_send_b[i] = self.channel_send_b[i].min(100);
             self.channel_filter[i] = self.channel_filter[i].min(100);
+            self.channel_hpf[i] = self.channel_hpf[i].min(100);
+            self.channel_drive[i] = self.channel_drive[i].min(100);
             self.channel_duck[i] = self.channel_duck[i].sanitized();
         }
         self.send_buses = self.send_buses.sanitized();

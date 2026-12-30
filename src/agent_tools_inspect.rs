@@ -612,7 +612,65 @@ impl AgentSession {
 impl AgentSession {
     pub(crate) fn analyze_mix(&mut self, args: &Json) -> Result<Json, String> {
         let opts = self.analysis_opts(args, 15.0);
-        crate::mix_analysis::analyze_mix(&self.module, &self.mix, opts)
+        let mut report = crate::mix_analysis::analyze_mix(&self.module, &self.mix, opts)?;
+        let include_channels = args
+            .get("include_channels")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        if include_channels {
+            let channels = crate::mix_analysis::channel_mix_summary(&self.module, &self.mix, opts);
+            if let Json::Object(pairs) = &mut report {
+                pairs.push(("channels".to_string(), channels));
+            }
+        }
+        Ok(report)
+    }
+
+    pub(crate) fn export_preview(&mut self, args: &Json) -> Result<Json, String> {
+        let default_sec = if args.get("instrument").is_some() {
+            2.0
+        } else {
+            8.0
+        };
+        let opts = self.analysis_opts(args, default_sec);
+        let out_path = if let Some(p) = args
+            .get("path")
+            .and_then(Json::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            std::path::PathBuf::from(p)
+        } else {
+            std::env::temp_dir().join(format!("loomtrak_preview_{}.wav", std::process::id()))
+        };
+        let solo_channels = args.get("solo_channels").and_then(|v| {
+            v.as_array().map(|arr| {
+                arr.iter()
+                    .filter_map(Json::as_usize)
+                    .collect::<Vec<usize>>()
+            })
+        });
+        let instrument_note = if let Some(ins_v) = args.get("instrument") {
+            let slot = crate::agent_api::parse_instrument_slot(ins_v)
+                .ok_or("invalid 'instrument' slot (1..=128 or hex like \"0B\")")?;
+            let note = if let Some(ns) = args.get("note").and_then(Json::as_str) {
+                crate::agent_api::parse_note_name(ns)
+                    .filter(|&n| n > 0 && n < crate::model::NOTE_OFF)
+                    .ok_or_else(|| format!("invalid preview note '{ns}'"))?
+            } else {
+                49 // C-4
+            };
+            Some((slot, note))
+        } else {
+            None
+        };
+        crate::mix_analysis::export_preview_wav(
+            &self.module,
+            &self.mix,
+            opts,
+            &out_path,
+            solo_channels.as_deref(),
+            instrument_note,
+        )
     }
     pub(crate) fn analyze_spectrum(&mut self, args: &Json) -> Result<Json, String> {
         let opts = self.analysis_opts(args, 15.0);

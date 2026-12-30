@@ -527,6 +527,8 @@ fn parse_xm_inner(data: &[u8], notes: &mut Vec<String>) -> Result<Module> {
         channel_send_a: [0; crate::model::MAX_CHANNELS],
         channel_send_b: [0; crate::model::MAX_CHANNELS],
         channel_filter: [crate::model::DEFAULT_CHANNEL_FILTER; crate::model::MAX_CHANNELS],
+        channel_hpf: [0; crate::model::MAX_CHANNELS],
+        channel_drive: [0; crate::model::MAX_CHANNELS],
         channel_duck: [crate::model::ChannelDucking::default(); crate::model::MAX_CHANNELS],
         send_buses: crate::model::SendBuses::default(),
         automation: Vec::new(),

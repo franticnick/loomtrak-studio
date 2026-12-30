@@ -718,7 +718,7 @@ fn instrument_hex_labels_and_retargeting_tools_work() {
 fn tool_definitions_expose_new_composition_sound_design_and_analysis_tools() {
     let defs = tool_definitions();
     let arr = defs.as_array().expect("tool list");
-    assert_eq!(arr.len(), 88);
+    assert_eq!(arr.len(), 90);
     let by_name = |name: &str| {
         arr.iter()
             .find(|d| d.get("name").and_then(Json::as_str) == Some(name))
@@ -855,4 +855,93 @@ fn tool_definitions_use_valid_json_schema_types() {
         let schema = def.get("inputSchema").expect("inputSchema");
         check_schema(schema, name);
     }
+}
+
+#[test]
+fn apply_song_patch_commits_atomically_and_rolls_back_on_error() {
+    let mut s = AgentSession::from_new_song(4);
+    let patch_ok = Json::parse(
+        r#"{
+            "label": "setup groove",
+            "ops": [
+                {"tool": "set_song_meta", "arguments": {"bpm": 140, "name": "BREAKS"}},
+                {"tool": "set_routing", "arguments": {"channels": [{"ch": 0, "hpf": 30, "drive": 55}]}}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let res = s.call_tool("apply_song_patch", &patch_ok).unwrap();
+    assert_eq!(res.get("applied").and_then(Json::as_i64), Some(2));
+    assert_eq!(s.module.bpm, 140);
+    assert_eq!(s.module.channel_hpf[0], 30);
+    assert_eq!(s.module.channel_drive[0], 55);
+    assert_eq!(s.undo_depth(), 1, "whole patch must be a single undo step");
+
+    let patch_fail = Json::parse(
+        r#"{
+            "ops": [
+                {"tool": "set_song_meta", "arguments": {"bpm": 175}},
+                {"tool": "set_routing", "arguments": {"channels": [{"ch": 99, "hpf": 20}]}}
+            ]
+        }"#,
+    )
+    .unwrap();
+    assert!(s.call_tool("apply_song_patch", &patch_fail).is_err());
+    assert_eq!(s.module.bpm, 140, "failed patch must roll back");
+    assert_eq!(s.undo_depth(), 1);
+
+    let patch_dry = Json::parse(
+        r#"{
+            "dry_run": true,
+            "ops": [
+                {"tool": "set_song_meta", "arguments": {"bpm": 155}}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let dry = s.call_tool("apply_song_patch", &patch_dry).unwrap();
+    assert_eq!(dry.get("dry_run").and_then(Json::as_bool), Some(true));
+    assert_eq!(s.module.bpm, 140, "dry_run must not commit");
+    assert_eq!(s.undo_depth(), 1);
+}
+
+#[test]
+fn analyze_mix_include_channels_and_export_preview_work() {
+    let mut s = AgentSession::from_new_song(4);
+    s.call_tool(
+        "set_instrument_synth",
+        &Json::parse(r#"{"slot":1,"preset":"kick"}"#).unwrap(),
+    )
+    .unwrap();
+    s.call_tool(
+        "write_track",
+        &Json::parse(r#"{"pattern":0,"ch":0,"events":[{"row":0,"note":"C-4","ins":1,"vol":64}]}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    let report = s
+        .call_tool(
+            "analyze_mix",
+            &Json::parse(r#"{"seconds":0.5,"rate":22050,"include_channels":true}"#).unwrap(),
+        )
+        .unwrap();
+    let chs = report.get("channels").and_then(Json::as_array).unwrap();
+    assert!(!chs.is_empty());
+    assert!(chs[0].get("below_250_pct").is_some());
+
+    let tmp =
+        std::env::temp_dir().join(format!("loomtrak_preview_test_{}.wav", std::process::id()));
+    let prev = s
+        .call_tool(
+            "export_preview",
+            &Json::obj(vec![
+                ("path", Json::str(tmp.to_string_lossy().to_string())),
+                ("seconds", Json::Number(0.5)),
+                ("rate", Json::int(22_050)),
+            ]),
+        )
+        .unwrap();
+    assert!(tmp.exists());
+    assert!(prev.get("bar_rms_db").and_then(Json::as_array).is_some());
+    let _ = std::fs::remove_file(&tmp);
 }

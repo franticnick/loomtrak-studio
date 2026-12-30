@@ -503,6 +503,7 @@ impl eframe::App for LoomTrakStudioShell {
         let animating = playing
             || self.app.wav_export.is_some()
             || self.app.export_studio_job.is_some()
+            || self.app.mcp_busy()
             || self.app.preview_active
             || self.app.sample_preview_active
             || self.app.pattern_preview_active
@@ -562,6 +563,10 @@ pub fn run_eframe(app: App, mute_midi: bool, default_window: (f32, f32)) -> Resu
             super::theme::install_fonts(&cc.egui_ctx);
             let saved_layout = settings::Settings::load_default().panel_layout;
             super::shell::store_panel_layout(&cc.egui_ctx, saved_layout);
+            if let Some(bridge) = &app.mcp_bridge {
+                let wake_ctx = cc.egui_ctx.clone();
+                bridge.set_waker(move || wake_ctx.request_repaint());
+            }
             Ok(Box::new(LoomTrakStudioShell::new(app, mute_midi)))
         }),
     )

@@ -145,6 +145,8 @@ pub fn is_core_tool(name: &str) -> bool {
             | "create_sid_kit"
             | "create_loom3_acid"
             | "set_mixer"
+            | "apply_song_patch"
+            | "export_preview"
             | "apply_transition"
             | "replace_instrument"
             | "undo"
@@ -200,6 +202,7 @@ pub fn is_stateless_tool(name: &str) -> bool {
                 | "export_stems"
                 | "export_midi"
                 | "export_loop"
+                | "export_preview"
                 | "generate_sfx_pack"
         )
 }

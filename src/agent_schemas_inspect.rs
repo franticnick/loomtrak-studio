@@ -112,11 +112,27 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "analyze_mix",
-            "Master mix analysis: peak/true-peak/RMS/crest dB, K-weighted LUFS (integrated/momentary/short-term), DC, stereo correlation/width/balance, 10-band spectrum + centroid/rolloff/flatness, clipping/limiter report, active channels and deterministic audio-aware feedback codes with suggestions.",
+            "Master mix analysis: peak/true-peak/RMS/crest dB, K-weighted LUFS (integrated/momentary/short-term), DC, stereo correlation/width/balance, 10-band spectrum + centroid/rolloff/flatness, clipping/limiter report, active channels, optional per-channel summary and deterministic audio-aware feedback codes with suggestions.",
             vec![
                 ("seconds", prop_num_range("Max seconds to render (default 15).", 0.25, 30.0)),
                 ("rate", prop_int_range("Sample rate Hz (default 44100).", 8000, 96000)),
                 ("start_order", prop_int_range("Optional 0-based order slot to start from.", 0, 255)),
+                ("include_channels", prop("boolean", "Include per-channel peak/RMS/energy_share_pct/dominant_band/below_250_pct summary sorted by loudness (default false).")),
+            ],
+            vec![],
+        ),
+
+        tool_def(
+            "export_preview",
+            "Render a short WAV preview (full mix, solo_channels, or single instrument note audition) and return its path, peak/RMS/LUFS, spectral bands, and per-bar RMS envelope.",
+            vec![
+                ("path", prop("string", "Optional output WAV path (defaults to temp dir).")),
+                ("start_order", prop_int_range("Optional 0-based order slot to start from.", 0, 255)),
+                ("seconds", prop_num_range("Max seconds to render (default 8.0, or 2.0 for instrument preview).", 0.25, 30.0)),
+                ("rate", prop_int_range("Sample rate Hz (default 44100).", 8000, 96000)),
+                ("solo_channels", prop("array", "Optional array of 0-based channel indices to solo together.")),
+                ("instrument", prop("string", "Optional 1-based instrument slot (or hex like \"0B\") to audition one note.")),
+                ("note", prop("string", "Optional audition note for instrument preview (default \"C-4\").")),
             ],
             vec![],
         ),

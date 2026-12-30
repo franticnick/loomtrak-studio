@@ -352,6 +352,11 @@ impl App {
         changed
     }
 
+    /// Whether live MCP work is queued or currently running on the worker thread.
+    pub fn mcp_busy(&self) -> bool {
+        self.mcp_inflight.is_some() || !self.mcp_pending.is_empty()
+    }
+
     /// Collect the result of the in-flight MCP worker job, if it has finished.
     fn poll_mcp_tool_result(&mut self) -> bool {
         let finished = match self.mcp_inflight.as_ref() {
@@ -377,7 +382,8 @@ impl App {
         } = job;
         match finished {
             Ok((val, updated)) => {
-                if stateless {
+                let is_dry_run = val.get("dry_run").and_then(Json::as_bool) == Some(true);
+                if stateless || is_dry_run {
                     let _ = reply.send(Ok(val));
                     self.set_status(format!("MCP live: {tool}"));
                     return true;
@@ -425,6 +431,10 @@ impl App {
         let mut changed = false;
         let response = match method.as_str() {
             "ping" => Ok(Json::obj(vec![("pong", Json::Bool(true))])),
+            "tools/list" => Ok(Json::obj(vec![(
+                "tools",
+                crate::agent_api::tool_definitions(),
+            )])),
             "tools/call" => {
                 let name = tool_name.unwrap_or_default();
                 // Live-GUI-only tools wired directly into the open App/Engine.
@@ -642,8 +652,8 @@ impl App {
                 if ch >= n {
                     continue;
                 }
-                if let Some(vol) = item.get("volume").and_then(Json::as_u64) {
-                    eng.set_channel_volume(ch, vol.min(MAX_CHANNEL_VOLUME as u64) as u8);
+                if let Some(vol) = crate::agent_api::parse_mixer_volume_alias(item) {
+                    eng.set_channel_volume(ch, vol.min(MAX_CHANNEL_VOLUME));
                 }
                 if let Some(pan) = item.get("pan").and_then(Json::as_u64) {
                     eng.set_channel_pan(ch, pan.min(MAX_CHANNEL_PAN as u64) as u8);
@@ -1363,5 +1373,25 @@ mod tests {
         assert!(err.contains("song changed"), "unexpected error: {err}");
         assert_eq!(app.lock().module.bpm, 111, "UI edit must be preserved");
         assert!(!app.can_undo(), "stale result must not push an undo step");
+    }
+
+    #[test]
+    fn live_mcp_exposes_tools_list_directly() {
+        let mut app = test_app();
+        let (bridge, tx) = crate::mcp_bridge::McpBridgeHandle::test_pair();
+        app.mcp_bridge = Some(bridge);
+        let (reply_tx, reply_rx) = mpsc::channel();
+        tx.send(LiveMcpRequest {
+            method: "tools/list".into(),
+            tool_name: None,
+            arguments: Json::obj(vec![]),
+            reply: reply_tx,
+        })
+        .unwrap();
+        let res = wait_mcp_reply(&mut app, &reply_rx).unwrap();
+        let tools = res.get("tools").and_then(Json::as_array).unwrap();
+        assert!(tools
+            .iter()
+            .any(|t| { t.get("name").and_then(Json::as_str) == Some("apply_song_patch") }));
     }
 }

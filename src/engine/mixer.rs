@@ -35,6 +35,7 @@ impl Engine {
                 duck_seen,
                 duck_seen_src,
                 chan_filter,
+                chan_hpf,
                 bus_send_l,
                 bus_send_r,
                 ..
@@ -421,6 +422,21 @@ impl Engine {
                     r = fr;
                 } else {
                     chan_filter[i] = ChannelFilterState::default();
+                }
+                let hpf = module.channel_hpf[i].min(100);
+                if hpf > 0 {
+                    let (hl, hr) = channel_highpass(&mut chan_hpf[i], l, r, hpf as f32, sr);
+                    l = hl;
+                    r = hr;
+                } else {
+                    chan_hpf[i] = ChannelFilterState::default();
+                }
+                let drv = module.channel_drive[i].min(100);
+                if drv > 0 {
+                    let (dl, dr) = channel_drive(l, r, drv as f32);
+                    l = dl;
+                    r = dr;
+                    vmono = channel_drive_mono(vmono, drv as f32);
                 }
                 let sa = module.channel_send_a[i].min(100) as f32 / 100.0;
                 if sa > 0.0 {
@@ -1065,4 +1081,65 @@ fn svf_lowpass(x: f32, ic1: &mut f32, ic2: &mut f32, a1: f32, a2: f32, a3: f32) 
     } else {
         0.0
     }
+}
+
+/// Stereo TPT state-variable high-pass with Butterworth damping (Q = 0.707).
+/// `cutoff_pct` is 0..=100 mapped exponentially over 20 Hz..2 kHz.
+#[inline]
+fn channel_highpass(
+    st: &mut ChannelFilterState,
+    l: f32,
+    r: f32,
+    cutoff_pct: f32,
+    sr: f32,
+) -> (f32, f32) {
+    let pct = cutoff_pct.clamp(0.0, 100.0);
+    let fc = (20.0f32 * (2_000.0f32 / 20.0f32).powf(pct / 100.0)).min(sr * 0.45);
+    let g = (std::f32::consts::PI * fc / sr).tan();
+    let k = std::f32::consts::SQRT_2;
+    let a1 = 1.0 / (1.0 + g * (g + k));
+    let a2 = g * a1;
+    let a3 = g * a2;
+    let l = svf_highpass(l, &mut st.ic1_l, &mut st.ic2_l, a1, a2, a3, k);
+    let r = svf_highpass(r, &mut st.ic1_r, &mut st.ic2_r, a1, a2, a3, k);
+    (l, r)
+}
+
+#[inline]
+fn svf_highpass(x: f32, ic1: &mut f32, ic2: &mut f32, a1: f32, a2: f32, a3: f32, k: f32) -> f32 {
+    let v3 = x - *ic2;
+    let v1 = a1 * *ic1 + a2 * v3;
+    let v2 = *ic2 + a2 * *ic1 + a3 * v3;
+    let n1 = 2.0 * v1 - *ic1;
+    let n2 = 2.0 * v2 - *ic2;
+    *ic1 = if n1.is_finite() { n1 } else { 0.0 };
+    *ic2 = if n2.is_finite() { n2 } else { 0.0 };
+    let hp = x - k * v1 - v2;
+    if hp.is_finite() {
+        hp
+    } else {
+        0.0
+    }
+}
+
+/// Per-channel soft-clip tanh saturation with mild gain compensation.
+#[inline]
+fn channel_drive_mono(x: f32, drive_pct: f32) -> f32 {
+    let d = drive_pct.clamp(0.0, 100.0) / 100.0;
+    let gain = 1.0 + d * 7.0;
+    let norm = 1.0 / gain.tanh();
+    let y = (x * gain).tanh() * norm;
+    if y.is_finite() {
+        y
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn channel_drive(l: f32, r: f32, drive_pct: f32) -> (f32, f32) {
+    (
+        channel_drive_mono(l, drive_pct),
+        channel_drive_mono(r, drive_pct),
+    )
 }
