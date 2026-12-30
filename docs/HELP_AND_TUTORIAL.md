@@ -118,9 +118,9 @@ you can open dialog-specific help without leaving your work. F1 while a dialog
 is open does the same thing; F1 or Esc then closes help and returns to the
 dialog.
 
-!!! tip "Headless screenshot"
-    `loomtrak-studio --screenshot help.ppm --screen pattern --dialog help` renders the
-    contextual overlay for any selected `--screen`.
+!!! tip "Launching directly to help"
+    `loomtrak-studio --screen pattern --dialog help` opens the contextual overlay
+    for any selected `--screen` directly at startup.
 
 ---
 

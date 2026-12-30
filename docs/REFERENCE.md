@@ -43,23 +43,24 @@ loomtrak-studio export-mod <FILE> [-o OUT.mod]
                                              Export a module as 4-channel ProTracker MOD
 loomtrak-studio demo [OUT.xm]                Write the built-in "Neon Circuit" as XM
 loomtrak-studio samplepack [DIR]             Export Starter Kit WAV samples + starter.xm
+loomtrak-studio loop-export <FILE> -o DIR [OPTS]  Export seamless loop WAV, intro/stems & manifest
+loomtrak-studio variations <PRESET> -o DIR [OPTS] Export seeded Sound Lab WAV variations & manifest
 loomtrak-studio help | --help                Show help
 loomtrak-studio version | --version          Show version
 ```
 
-GUI options (mainly for testing and documentation):
+GUI options:
 
 ```text
---screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | grid | jam | help | tutorial | vis
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | songlist | audio | audiodevices | record | render | midi | analysis | masterfx | route | buses | automation | macros | notes | help
---theme NAME             classic-vga | green-phosphor | amber-phosphor | cobalt |
-                         royal-blue | graphite-orange | steel-teal | lagoon | high-contrast
+--screen NAME            pattern | instrument | sample | orders | arranger | grid | jam | export | help | tutorial | vis
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | songlist | audio | audiodevices | record | render | slice | sidkit | midi | analysis | masterfx | route | buses | automation | macros | notes | help | welcome | ai | aisettings
+--theme NAME             studio-slate (default) | classic-vga | green-phosphor | amber-phosphor |
+                         cobalt | royal-blue | graphite-orange | steel-teal | lagoon | high-contrast |
+                         paper-light | warm-concrete | midnight-pulse | nordic-mist
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
---scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
-                         (default 2; default 1 on Linux ARM64; freely resizable)
---integer-scale          Snap framebuffer scaling to whole integers with themed borders
+--scale 1|2|3            Initial window scale factor (default 2; default 1 on macOS and Linux ARM64; freely resizable)
+--integer-scale          Snap scaling to whole integers with themed borders
 --reduced-motion         Disable title marquee and smooth decorative motion
 ```
 
@@ -74,8 +75,8 @@ Examples:
 # Inspect a module
 ./target/release/loomtrak-studio info assets/demo.xm
 
-# Render any editor screen without opening a window
-./target/release/loomtrak-studio --screenshot jam.ppm --screen jam
+# Export a Godot seamless loop pack with group stems and manifest
+./target/release/loomtrak-studio loop-export demos/midnight_acid.ltstudio -o exports --profile godot --by-group --split-intro --engine-helpers
 
 # Compatibility check with ffmpeg/libopenmpt
 ffmpeg -i assets/demo.xm -f null -
@@ -1475,15 +1476,14 @@ effect memory, follows, jumps/breaks, mute/solo and FX Assist continue to work.
 
 ## Colour themes
 
-LoomTrak Studio ships nine built-in palette presets. The default **Classic VGA**
-bypasses remapping entirely, so its pixels, screenshots and golden hashes are
-unchanged. The other eight presets apply a fast 5-bit colour-LUT remap to the
-rendered frame while preserving relative brightness and keeping functional
-accents (EDIT yellow/amber, REC red, limiter/VU colours) distinguishable.
+LoomTrak Studio ships **14 built-in palette presets**, defaulting to
+**Studio Slate**. Every theme adapts panels, text, contrast, meters and
+functional accents (EDIT amber, REC red, limiter/VU colours) across the native
+GPU interface.
 
 | Preset | `--theme` slug | Notes |
 |---|---|---|
-| Classic VGA | `classic-vga` | Default original LoomTrak Studio palette (aliases `vga`, `classic`, `default`) |
+| Classic VGA | `classic-vga` | Classic retro VGA palette (aliases `vga`, `classic`) |
 | Green Phosphor | `green-phosphor` | Green monochrome-style ramp, warm yellow accent and red warnings (alias `green`) |
 | Amber Phosphor | `amber-phosphor` | Amber ramp, cream accents and red warnings (alias `amber`) |
 | Cobalt | `cobalt` | Bright saturated blue/cyan palette (aliases `blue`, `brightblue`) |
@@ -1492,9 +1492,14 @@ accents (EDIT yellow/amber, REC red, limiter/VU colours) distinguishable.
 | Steel Teal | `steel-teal` | Slate-blue panels with cyan/green accents (aliases `steel`, `teal`) |
 | Lagoon | `lagoon` | Teal-blue panels with aqua/green highlights (aliases `aqua`) |
 | High Contrast | `high-contrast` | High-contrast colorblind-safe palette (aliases `hc`, `contrast`, `accessible`) |
+| Paper Light | `paper-light` | Warm drafting-paper light mode (aliases `paper`, `light`) |
+| Warm Concrete | `warm-concrete` | Muted warm neutral studio theme (aliases `concrete`, `warm`) |
+| Studio Slate | `studio-slate` | Default dark slate theme with amber accents (aliases `slate`, `default`) |
+| Midnight Pulse | `midnight-pulse` | Deep indigo/midnight theme with vibrant accents (aliases `pulse`, `midnight`) |
+| Nordic Mist | `nordic-mist` | Cool muted slate/blue palette (aliases `nordic`, `mist`) |
 
 - Click the top-bar **THEME** button just before `? F1` to open a dropdown
-  listing all nine presets below the button (current preset marked `*`, hover
+  listing all 14 presets below the button (current preset marked `*`, hover
   highlight, click or `Up`/`Down` + `Enter` selects, `Esc` or clicking outside
   closes). `Ctrl+Shift+T` still cycles presets quickly from any screen; the
   status bar shows the new preset name. Interactive changes are
@@ -1502,9 +1507,7 @@ accents (EDIT yellow/amber, REC red, limiter/VU colours) distinguishable.
   `$XDG_CONFIG_HOME/loomtrak-studio/theme` or `~/.config/loomtrak-studio/theme`, macOS
   `~/Library/Application Support/loomtrak-studio/theme`, Windows
   `%APPDATA%\loomtrak-studio\theme`) and restored at the next interactive launch.
-- `--theme NAME` selects a preset for the current launch (GUI or
-  `--screenshot`); headless screenshots ignore the saved preference unless
-  `--theme` is passed, so documentation renders stay deterministic.
+- `--theme NAME` selects a preset for the current launch.
 - **Original palettes:** these presets are original colour interpretations with
   neutral descriptive names. No logos, icons, fonts, artwork or UI layouts are
   copied; LoomTrak Studio is independent of any classic hardware or tracker rights
@@ -1512,8 +1515,7 @@ accents (EDIT yellow/amber, REC red, limiter/VU colours) distinguishable.
 
 ![LoomTrak Studio colour theme presets](../assets/screenshots/themes.png)
 
-*Nine presets (3×3 grid) — top row: Classic VGA, Green Phosphor, Amber Phosphor;
-middle row: Cobalt, Royal Blue, Graphite Orange; bottom row: Steel Teal, Lagoon, High Contrast.*
+*14 built-in presets — Classic VGA, Green Phosphor, Amber Phosphor, Cobalt, Royal Blue, Graphite Orange, Steel Teal, Lagoon, High Contrast, Paper Light, Warm Concrete, Studio Slate (default), Midnight Pulse and Nordic Mist.*
 
 ## Supported effects
 
@@ -1942,12 +1944,11 @@ reconstruction of either 1990s binary:
   FT2's integer mixer.
   Effect timing and behavior follow FT2's tick model; tiny differences in
   vibrato/auto-vibrato rounding or interpolation remain possible.
-- The UI is an original 960×540 logical pixel-art layout (16:9, opened at
-  1920×1080 and freely resizable), not a pixel-identical copy of either
-  DOS/Amiga tracker UI. Eight channels × 34 rows are shown at once (plus a spanning group banner, clickable toolbar) with
-  horizontal row scrolling and a draggable channel scrollbar under the rows;
-  the pattern and Jam grids extend down to the status bar, and the deck/sidebar
-  mixer pages through 10-channel banks.
+- The UI is an original, freely resizable native GPU layout (`eframe`/`egui`),
+  not a pixel-identical copy of either DOS/Amiga tracker UI. The pattern and Jam
+  grids scale dynamically to the window size with horizontal row scrolling,
+  collapsible group banners, and a persistent right sidebar (Instruments,
+  AUDIO, Mixer paging through 10-channel banks, and Inspector).
 - File support covers XM load/save, 31-sample ProTracker-style MOD load/export,
   S3M and IT loading (converted to XM, see [S3M and IT import](#s3m-and-it-import)),
   PSID loading via the built-in 6502 player (see [SID (PSID) import](#sid-psid-import)),

@@ -48,12 +48,10 @@ cargo build --release
 ./target/release/loomtrak-studio song.ltstudio   # open a native project
 ```
 
-The default window opens at 1920×1080 from a 960×540 logical VGA-style canvas
-and is freely resizable (16:9 content scales with aspect-fit letterboxing).
-On Linux ARM64 (e.g. Raspberry Pi OS) it defaults to the 960×540 window to keep
-software scaling light (`--scale 2` for FullHD). Use `--scale 1` on any small
-display. If no audio device is available, playback and VU meters continue in
-silent clock mode.
+The window uses a crisp, freely resizable native GPU interface (`eframe`/`egui`).
+On Linux ARM64 and macOS it defaults to `--scale 1` to keep window sizing
+light (`--scale 2` for larger screens). If no audio device is available,
+playback and VU meters continue in silent clock mode.
 On X11 the window icon (a cyan L, yellow waveform and magenta playhead) is set
 automatically. To get a desktop-menu/dock launcher—and an icon under Wayland,
 where compositors read it from the installed entry—install
@@ -1763,7 +1761,7 @@ LoomTrak Studio includes nine built-in palette presets:
 
 | Preset | `--theme` value | Character |
 |---|---|---|
-| **Classic VGA** (default) | `classic-vga` | Original LoomTrak Studio VGA look, unchanged |
+| **Classic VGA** | `classic-vga` | Classic retro VGA palette |
 | **Green Phosphor** | `green-phosphor` | Green CRT-style ramp with warm accents |
 | **Amber Phosphor** | `amber-phosphor` | Amber CRT-style ramp with red warnings |
 | **Cobalt** | `cobalt` | Bright saturated blue/cyan palette |
@@ -1772,9 +1770,14 @@ LoomTrak Studio includes nine built-in palette presets:
 | **Steel Teal** | `steel-teal` | Slate panels with cyan/green accents |
 | **Lagoon** | `lagoon` | Teal-blue panels with aqua/green highlights |
 | **High Contrast** | `high-contrast` | High-contrast, colorblind-safe accessibility palette |
+| **Paper Light** | `paper-light` | Warm drafting-paper light mode |
+| **Warm Concrete** | `warm-concrete` | Muted warm neutral studio theme |
+| **Studio Slate** (default) | `studio-slate` | Default dark slate theme with amber accents |
+| **Midnight Pulse** | `midnight-pulse` | Deep indigo/midnight theme with vibrant accents |
+| **Nordic Mist** | `nordic-mist` | Cool muted slate/blue palette |
 
 - Click the top-bar **THEME** button just before **`? F1`** to open a popup
-  listing all nine presets: the current one is marked `*`, hover highlights a
+  listing all 14 presets: the current one is marked `*`, hover highlights a
   row, click or `Up`/`Down` + `Enter` selects it, and `Esc`/clicking outside
   closes without changing. **`Ctrl+Shift+T`** still cycles presets quickly from
   any screen; the status bar shows the new theme name.
@@ -1782,14 +1785,12 @@ LoomTrak Studio includes nine built-in palette presets:
   (saved on change to a small per-user config file: Linux
   `$XDG_CONFIG_HOME/loomtrak-studio/theme` or `~/.config/loomtrak-studio/theme`, macOS
   `~/Library/Application Support/loomtrak-studio/theme`, Windows
-  `%APPDATA%\loomtrak-studio\theme`). Headless `--screenshot` runs ignore the saved
-  preset unless `--theme` is given, keeping docs renders deterministic.
+  `%APPDATA%\loomtrak-studio\theme`).
 - Start with a specific preset for one launch using `--theme NAME` (for
   example `loomtrak-studio --theme amber-phosphor`); cycling afterwards saves the new
   choice as usual.
-- **Classic VGA** remains pixel-identical to the default renderer; the other
-  presets remap every rendered colour while keeping functional accents (EDIT
-  yellow/amber, REC red, limiter/VU colours) distinct.
+- Every preset adapts panels, text and meters cleanly while keeping functional
+  accents (EDIT amber, REC red, limiter/VU colours) distinct.
 - These presets are **original palette interpretations** with neutral colour
   names; no logos, fonts, artwork or UI layouts are copied, and LoomTrak Studio is
   independent of any classic hardware or tracker rights holders.
@@ -2046,13 +2047,15 @@ loomtrak-studio render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
 loomtrak-studio info <FILE>                           Print module metadata (+ S3M/IT/SID import notes)
 loomtrak-studio export-mod <FILE> [-o OUT.mod]        Export 4-channel MOD
 loomtrak-studio demo [OUT.xm]                         Write built-in demo song
+loomtrak-studio loop-export <FILE> -o DIR [OPTS]     Export seamless loop WAV, intro/stems & JSON manifest
+loomtrak-studio variations <PRESET> -o DIR [OPTS]    Export seeded Sound Lab WAV variations & JSON manifest
 loomtrak-studio help | --help                         Show CLI help
 loomtrak-studio version                               Show version
 ```
 
-GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders|arranger|grid|jam|help|tutorial|vis`,
-`--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|songlist|audio|record|render|midi|analysis|masterfx|notes|help`,
-`--theme NAME`, `--mute-audio`, `--scale 1|2`.
+GUI options: `--screen pattern|instrument|sample|orders|arranger|grid|jam|export|help|tutorial|vis`,
+`--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|songlist|audio|audiodevices|record|render|slice|sidkit|midi|analysis|masterfx|route|notes|help|welcome|ai|aisettings`,
+`--theme NAME`, `--mute-audio`, `--no-midi`, `--scale 1|2|3`, `--integer-scale`, `--reduced-motion`.
 
 ---
 

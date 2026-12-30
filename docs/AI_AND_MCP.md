@@ -9,7 +9,7 @@ GUI), a **startup Welcome dialog** with templates, and a lightweight
 
 ## 1. MCP Server (`loomtrak-studio mcp`)
 
-LoomTrak Studio exposes **84 music-semantic tools** over standard JSON-RPC 2.0 MCP
+LoomTrak Studio exposes **88 music-semantic tools** over standard JSON-RPC 2.0 MCP
 (`stdio`), letting external agents (Antigravity, Claude Desktop, Cursor, Codex,
 etc.) inspect songs, query scales/degrees/diatonic chords and write roman-numeral
 progressions, compose with readable note names (`C-3`, `F#4`, `OFF`) or scale
@@ -18,7 +18,7 @@ develop motifs, build mixed synth/drum/FX/SID/acid/audio layers, build
 `GRID`/`LOOM3 ACID` riffs, dial in `Master FX`, run deterministic
 mix/spectrum/timbre/masking/clipping/stem/arrangement analysis with audio-aware
 feedback, apply groove/humanize/arrangement/batch transforms, generate MIDI
-files, set up per-channel send buses/sidechain ducking/automation envelopes/macros, and export WAV/MOD/project files.
+files, set up per-channel send buses/sidechain ducking/automation envelopes/macros, and export WAV/MOD/project files, seamless tail-wrapped loop packs (`export_loop`) and seeded Sound Lab variation packs (`generate_sfx_pack`).
 
 ### Headless mode
 
@@ -492,7 +492,7 @@ swing/accent/ghost controls mirroring `transform_pattern`/`batch_transform`).
 
 ## 3. Startup Welcome Dialog
 
-On normal interactive launch (no song path on the CLI and not `--screenshot`),
+On normal interactive launch (when no song path is passed on the CLI),
 LoomTrak Studio opens the **Welcome** dialog (also reopenable anytime by clicking the
 **`LoomTrak Studio`** logo in the top-left corner):
 

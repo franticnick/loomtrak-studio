@@ -43,9 +43,10 @@ Commodore 64 SID/PSID files open too, converted into the XM engine on load.
 
 ## What is LoomTrak Studio?
 
-LoomTrak Studio is a from-scratch, retro-styled music tracker with a resizable FullHD
-VGA interface. It stays faithful to classic **FastTracker II (XM)** and
-**ProTracker (MOD)** workflows while making everyday composition fast and
+LoomTrak Studio is a from-scratch, retro-inspired music tracker with a crisp,
+resizable native GPU interface (`eframe`/`egui`). It stays faithful to classic
+**FastTracker II (XM)** and **ProTracker (MOD)** workflows while making
+everyday composition, arrangement, sound design and game-ready export fast and
 discoverable.
 
 <div class="grid cards" markdown>
@@ -126,7 +127,7 @@ discoverable.
     ---
 
     Drive LoomTrak Studio from external agents via **`loomtrak-studio mcp [--live | --file | --new]`**
-    (84 music-semantic tools, loopback-authenticated live bridge, starter
+    (88 music-semantic tools, loopback-authenticated live bridge, starter
     song templates, scale/roman harmony helpers, deterministic melody/bass/arp/
     chord/motif generators, atomic `write_track` with degrees/chords/lengths/
     auto-OFF, `analyze_composition`/`critique_melody` feedback, mixed-layer
@@ -203,28 +204,40 @@ discoverable.
 
     [:octicons-arrow-right-24: Mixer & engine](USER_GUIDE.md#9-mixer-engine-and-song-info)
 
--   :material-palette:{ .lg .middle } __Nine colour themes (`Ctrl+Shift+T`)__
+-   :material-palette:{ .lg .middle } __Fourteen colour themes (`Ctrl+Shift+T`)__
 
     ---
 
     Click the top-bar **THEME** button for a dropdown, press **`Ctrl+Shift+T`**
-    to cycle, or use `--theme NAME`: Classic VGA (default), Green/Amber
-    Phosphor, Cobalt, Royal Blue, Graphite Orange, Steel Teal, Lagoon and
-    **High Contrast**. Interactive choices persist for the next launch; the
-    default stays pixel-identical.
+    to cycle, or use `--theme NAME`. Defaults to **Studio Slate** and includes
+    Classic VGA, Green/Amber Phosphor, Cobalt, Royal Blue, Graphite Orange,
+    Steel Teal, Lagoon, **High Contrast**, Paper Light, Warm Concrete, Midnight
+    Pulse and Nordic Mist. Interactive choices persist for the next launch.
 
     [:octicons-arrow-right-24: Colour themes](REFERENCE.md#colour-themes)
 
--   :material-chart-line:{ .lg .middle } __Visualizer (`Ctrl+K`)__
+-   :material-chart-line:{ .lg .middle } __Visualizer Lab (`Ctrl+K`)__
 
     ---
 
-    Watch the song play: triggered oscilloscopes for every channel (click to
-    mute), a 40-band LED spectrum analyzer with falling peak caps, and a
-    mid/side stereo vectorscope with a correlation meter. Click the deck
-    **SCOPE** box on any screen to flip it to a mini spectrum.
+    Watch the song play in **3D Terrain**, **Radial 3D**, **Cyber City**, or
+    **Classic** scope/spectrum modes, with per-channel mute tiles, stereo
+    correlation and a mini deck spectrum toggle.
 
     [:octicons-arrow-right-24: Visualizer](USER_GUIDE.md#8b-visualizer-ctrlk-vis)
+
+-   :material-export:{ .lg .middle } __Export Studio & game-engine packs__
+
+    ---
+
+    One-click presets for **Master WAV**, **Seamless Loop**, **Channel / Group
+    Stems**, **Sample Pack**, **XM / MOD**, **MIDI**, and game engines
+    (**Godot**, **Unity**, **Unreal**, **Bevy**, **Web**). Includes tail-wrap
+    warmup, intro + loop splitting, live **What This Export Does** feedback,
+    pre-flight file preview, seam QA scorecard, and seeded round-robin
+    **Sound Variations** packs.
+
+    [:octicons-arrow-right-24: Building & CLI](BUILDING_AND_CLI.md)
 
 -   :material-grid:{ .lg .middle } __Arranger, Live Jam & projects__
 
@@ -294,8 +307,8 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | 3 | Press **`Ctrl+T`** for the 10-lesson **LoomTrak Studio Academy** tour. |
 | 4 | Press **`F1`** (or top-bar **`? F1`**) for visual help on the current screen, or **`?`** in any dialog. |
 | 5 | Press **`F2`**, **`Ctrl+Space`** for EDIT, then **`Enter`** on a cell for **FX Assist**. |
-| 6 | Explore **`F12` Orders**, **ARRANGER** (`Ctrl+Shift+M`), and **JAM** (`Ctrl+J`) — and try the top-bar **THEME** button or **`Ctrl+Shift+T`** for the nine colour palettes (including **High Contrast**). |
-| 7 | **`F10`** saves XM, **`F11`** exports WAV, **`Ctrl+Shift+S`** saves `.ltstudio`, **`Ctrl+M`** exports MOD — or click the song title for **Open/New/Save/Save As/Project/Export** actions and the folder picker. |
+| 6 | Explore **`F12` Orders**, **ARRANGER** (`Ctrl+Shift+M`), **JAM** (`Ctrl+J`), and **EXPORT** — and try the top-bar **THEME** button or **`Ctrl+Shift+T`** for the 14 colour palettes (defaults to **Studio Slate**). |
+| 7 | **`F10`** saves XM, **`F11`** exports WAV, **`Ctrl+Shift+S`** saves `.ltstudio`, **`Ctrl+M`** exports MOD — or open the **EXPORT** tab for loop packs, stems, game-engine presets and Sound Lab variations. |
 
 ---
 
@@ -304,10 +317,11 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | Guide | What you will find |
 |---|---|
 | [User Guide](USER_GUIDE.md) | Step-by-step workflow from first launch to composing, arranging, jamming, mixing and exporting, with recipes and key tables. |
+| [AI & MCP Server](AI_AND_MCP.md) | Built-in AI Assist panel, Ollama/llama.cpp/LM Studio discovery, and the 88-tool stdio MCP server. |
 | [MIDI & Launchkey Mini MK3](MIDI_AND_LAUNCHKEY.md) | Every MIDI message, preview/step/live-record rule, sustain and chord behavior, Launchkey buttons, pads, LED colors, knobs (including Shift mappings), Sound Lab audition and troubleshooting. |
 | [Reference](REFERENCE.md) | Complete keybindings, contextual help, 40 effects (38 XM + SID automation), MOD support/export details, WAV/streaming behavior, CLI and testing coverage. |
 | [Help & Tutorial](HELP_AND_TUTORIAL.md) | How `F1` / dialog `?` contextual help works, the in-overlay `MANUAL` reference view, and all 10 LoomTrak Studio Academy lessons. |
-| [Building & CLI](BUILDING_AND_CLI.md) | Dependencies, build commands, GUI options, every CLI command, headless screenshots, testing and publishing docs. |
+| [Building & CLI](BUILDING_AND_CLI.md) | Dependencies, build commands, GUI options, every CLI command, testing and publishing docs. |
 | [Project & License](PROJECT_AND_LICENSE.md) | MIT license, Terms of Use, third-party notices, dependencies and contributing links. |
 
 ---
@@ -317,33 +331,32 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| **Pattern editor** — centered continuous playback follow with dimmed neighbouring patterns, click-to-audition note+FX when stopped/paused, beat/bar row bands, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
+| **Pattern editor** — groups, clickable `L3`/`GR` badges, continuous follow, beat/bar bands, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix with mini density bars and inline route/pan controls |
+| ![Export Studio](assets/screenshots/export-studio.png) | ![Visualizer Lab](assets/screenshots/visualizer.png) |
+| **Export Studio** — DAW & game-engine presets, loop/stem options, live option description and pre-flight QA | **Visualizer Lab** — 3D Terrain, Radial 3D, Cyber City and Classic modes with XY vectorscope and channel mute tiles |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
-| **Instrument editor** — envelopes (click-drag, right-click delete), vibrato and framed sample map | **Sample editor** — waveform, loop/stereo tools, Record/Render, Trim/Slice |
-| ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |
-| **FX Assist** — effects by name with sliders and presets | **Live Jam** — clip grid with scale lock |
-| ![Sound Lab](assets/screenshots/soundlab.png) | ![Orders & song settings](assets/screenshots/orders.png) |
-| **Sound Lab** — rotary-knob faceplates for Synth, Drum, FX, SID and Loom3 (74 built-in + custom presets) | **Orders** — sequence, song settings, engine and export |
-| ![Contextual help](assets/screenshots/context-help.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
-| **Contextual help** — F1 annotated map, clickable pins, detail pages and shortcuts | **WAV export** — background rendering with safe cancel |
-| ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Guided tutorial](assets/screenshots/tutorial.png) |
-| **Audio Monitor & Limiter** — live DSP/peak meters, ceiling and limiter counters | **LoomTrak Studio Academy** — 10 interactive lessons from welcome to export |
-| ![Visualizer](assets/screenshots/visualizer.png) | ![Lane Source picker](assets/screenshots/lane-picker.png) |
-| **Visualizer** — per-channel scopes, 40-band spectrum and stereo vectorscope | **Arranger lane picker** — reuse a channel column from another pattern |
+| **Instrument editor** — envelopes, 16-layer rack, adaptive inspector and waveform preview | **Sample editor** — zoomable waveform, loop/stereo tools, Record/Render and Trim/Slice |
+| ![GRID editor](assets/screenshots/grid-editor.png) | ![Live Jam](assets/screenshots/jam.png) |
+| **GRID editor** — tracker-style step sequencer with colored instrument paint, velocity, Euclidean fill and FX | **Live Jam** — clip launcher grid with scale lock and live pads |
+| ![Master FX Rack](assets/screenshots/master-fx.png) | ![Routing & Automation](assets/screenshots/routing.png) |
+| **Master FX Rack** — rotary-knob Drive/Crush, tempo-synced Ping-Pong Delay & Stereo Reverb with 6 presets | **Routing & Automation** — per-channel Delay/Reverb sends, LPF, sidechain ducking, automation and macros |
+| ![Mix Analysis](assets/screenshots/mix-analysis.png) | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) |
+| **Mix Analysis** — offline LUFS, true peak, clipping, spectral balance and actionable feedback | **Audio Monitor & Limiter** — live DSP/peak meters, ceiling presets and output buffer settings |
+| ![FX Assist](assets/screenshots/fx-assist.png) | ![Sound Lab](assets/screenshots/soundlab.png) |
+| **FX Assist** — effects by name with sliders and presets | **Sound Lab** — preview, inspect and create Synth, Drum, FX, SID and Loom3 sounds |
+| ![Orders & song settings](assets/screenshots/orders.png) | ![Lane Source picker](assets/screenshots/lane-picker.png) |
+| **Orders** — sequence, song settings, engine, scale and export actions | **Arranger lane picker** — reuse a channel column from another pattern |
+| ![Contextual help](assets/screenshots/context-help.png) | ![Guided tutorial](assets/screenshots/tutorial.png) |
+| **Contextual help** — F1 annotated map, clickable pins, detail pages and shortcuts | **LoomTrak Studio Academy** — 10 interactive lessons from welcome to export |
+| ![Welcome dialog](assets/screenshots/welcome.png) | ![AI Assist](assets/screenshots/ai-assist.png) |
+| **Welcome dialog** — recent projects, 4 starter templates, demos and update checker | **AI Assist** — built-in assistant panel with local LLM discovery and MCP integration |
 | ![Songs in Folder](assets/screenshots/song-list.png) | ![Import Notes](assets/screenshots/import-notes.png) |
 | **Song / Songs in Folder** — title click: open, import SID, new, save, save as, project, export + folder songs | **Import Notes** — S3M/IT/SID conversion notes opened from Song Info |
-| ![Channel and instrument groups](assets/screenshots/groups.png) | ![Add Instrument chooser](assets/screenshots/add-instrument.png) |
-| **Channel & instrument groups** — coloured group banners, aggregate meters and collapsible sidebar groups | **Add Instrument** — Sound Lab, blank slot, audio import, Starter Kit, LOOM3 presets or five drum kits |
-| ![GRID setup](assets/screenshots/grid-setup.png) | ![GRID editor](assets/screenshots/grid-editor.png) |
-| **GRID setup** — record/slice cards, target channels, existing grids, groups, kits and **LOOM3 ACID** | **GRID editor** — tracker-style steps, colored instrument paint, note/scale picker, Loom3 ACC/SLD indicators and FX Assist |
-| ![LOOM3 ACID sequencer](assets/screenshots/loom3-acid.png) | ![Pattern GRID badges](assets/screenshots/pattern-grid-badges.png) |
-| **LOOM3 ACID** — horizontal 16-step melody sequencer with live knobs, clickable preset selector/list, four-page STEP overview, ACC/SLD LEDs and CUT/RES lock bars | **Pattern GRID badges** — clickable `L3` (orange) and `GR` (cyan) header badges jump directly to `F4 GRID` |
-| ![Master FX Rack](assets/screenshots/master-fx.png) | ![LoomTrak Studio colour themes](assets/screenshots/themes.png) |
-| **Master FX Rack** — rotary-knob Drive/Crush, tempo-synced Ping-Pong Delay & Stereo Reverb with 6 presets | **Nine colour themes** — Classic VGA through colorblind-safe High Contrast |
 
-**Nine built-in colour themes** — top row: Classic VGA, Green Phosphor, Amber
-Phosphor; middle row: Cobalt, Royal Blue, Graphite Orange; bottom row: Steel
-Teal, Lagoon, **High Contrast** (`--theme high-contrast`, colorblind-safe):
+**Fourteen built-in colour themes** — Classic VGA, Green Phosphor, Amber
+Phosphor, Cobalt, Royal Blue, Graphite Orange, Steel Teal, Lagoon, High
+Contrast, Paper Light, Warm Concrete, **Studio Slate** (default), Midnight
+Pulse and Nordic Mist:
 
 ![LoomTrak Studio colour theme presets](assets/screenshots/themes.png)
 

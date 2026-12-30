@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
 
 LoomTrak Studio fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
-workflows into one friendly, FullHD-oriented, VGA-style desktop tracker. It
+workflows into one friendly, freely resizable native GPU desktop tracker. It
 plays XM and MOD modules in real time (and opens Scream Tracker 3 **S3M**,
 Impulse Tracker **IT** and Commodore 64 **SID/PSID** files by converting them),
 lets you compose and edit patterns,
@@ -98,7 +98,7 @@ mode.
 | 3 | Press **`Ctrl+T`** to open **LoomTrak Studio Academy**, 10 interactive lessons with **OPEN …** buttons that jump to the editor being discussed. |
 | 4 | Press **`F1`** (or the top-bar **`? F1`** button) for visual contextual help on whatever is on screen; dialogs also have a **`?`** button. Click **`MANUAL`** inside `F1` for the full key reference, or open the written [User Guide](docs/USER_GUIDE.md). |
 | 5 | Press **`F2`** for Pattern, **`Ctrl+Space`** for edit mode, and **`Enter`** on a cell to open **FX Assist** — pick effects and tweak values without memorizing hex. |
-| 6 | Explore **`F12` Orders**, the **`ARRANGER`** Song Arranger (`Ctrl+Shift+M`), and **`JAM`** (`Ctrl+J`) — and try the top-bar **THEME** dropdown or **`Ctrl+Shift+T`** for the nine colour palettes (including **High Contrast**). |
+| 6 | Explore **`F12` Orders**, the **`ARRANGER`** Song Arranger (`Ctrl+Shift+M`), **`JAM`** (`Ctrl+J`), and **`EXPORT`** — and try the top-bar **THEME** dropdown or **`Ctrl+Shift+T`** for the 14 colour palettes (defaults to **Studio Slate**). |
 | 7 | Press **`F10`** to save XM, **`F11`** to export WAV (with a progress dialog and Cancel), **`Ctrl+Shift+S`** to save a native `.ltstudio` project, or **`Ctrl+M`** to export a 4-channel ProTracker MOD. |
 
 ### Format Comparison Matrix
@@ -137,8 +137,8 @@ mode.
   lookahead, 0.98 ceiling, 80 ms release, fully linear below the ceiling);
   output defaults to unity gain with 0–200% master and per-channel mixer
   faders.
-- **FullHD-ready resizable VGA UI** — a 960×540 logical 16:9 canvas that opens
-  at 1920×1080 and scales with aspect-fit letterboxing to any window size. A
+- **Crisp resizable native GPU UI** (`eframe`/`egui`) — scales smoothly to any
+  window size and DPI. A
   persistent right sidebar keeps a scrollable **INSTRUMENTS** list (all 128
   slots with names and sample counts, click/wheel to select, double-click an
   instrument or group header to rename it, plus header **+**/**-**
@@ -497,7 +497,7 @@ mode.
   line, and remote endpoints require `https://`. The same tool layer powers
   the **MCP server** — `loomtrak-studio mcp --live` attaches external agents to the
   running GUI via a loopback-only token-authenticated bridge, while `--new` /
-  `--file PATH` run headless — exposing **84 music-semantic JSON-RPC tools**
+  `--file PATH` run headless — exposing **88 music-semantic JSON-RPC tools**
   for song inspection, `create_starter` templates, scale/degree/roman-numeral
   harmony helpers (`get_scale`, `write_progression`, `set_grid_scale`),
   deterministic seeded melody/bass/arp/chord/motif generators
@@ -521,11 +521,12 @@ mode.
   MIDI file generation and WAV/MOD/stems export. Every mutating call is
   deterministic and undoable; read-only analysis never pushes undo. See
   [AI & MCP guide](docs/AI_AND_MCP.md).
-- **Colour themes** — 10 built-in palette presets: **Classic VGA** (default,
-  unchanged), **Green Phosphor**, **Amber Phosphor**, **Cobalt**, **Royal
+- **Colour themes** — 14 built-in palette presets: **Studio Slate** (default),
+  **Classic VGA**, **Green Phosphor**, **Amber Phosphor**, **Cobalt**, **Royal
   Blue**, **Graphite Orange**, **Steel Teal**, **Lagoon**, **High Contrast**
-  (colourblind-safe) and **Paper Light** (warm drafting-paper light mode).
-  Click the top-bar **THEME** button for a dropdown of all ten, or cycle with
+  (colourblind-safe), **Paper Light**, **Warm Concrete**, **Midnight Pulse**,
+  and **Nordic Mist**.
+  Click the top-bar **THEME** button for a dropdown of all 14, or cycle with
   `Ctrl+Shift+T`; interactive changes are saved and
   restored on the next launch, or start with `--theme NAME` for a single
   launch. Presets are original palette interpretations with
@@ -601,37 +602,34 @@ mode.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| Pattern editor with centered playback follow, beat/bar row bands, channel scrollbar and VU meters | Song Arranger: per-channel pattern lane matrix |
+| Pattern editor with groups, clickable `L3`/`GR` badges, continuous follow, channel scrollbar and VU meters | Song Arranger: per-channel pattern lane matrix |
+| ![Export Studio](assets/screenshots/export-studio.png) | ![Visualizer Lab](assets/screenshots/visualizer.png) |
+| **Export Studio** — DAW & game-engine presets, loop/stem options, live option summary and pre-flight QA | **Visualizer Lab** — 3D Terrain, Radial 3D, Cyber City & Classic modes with XY vectorscope |
 | ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |
 | FX Assist: effect picker, sliders, chips and presets | Live Jam clip launcher with scale lock |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
-| Instrument editor: instrument bar, envelope/map tabs, 16-layer rack and adaptive inspector | Sample editor: waveform, loop/stereo tools, Record/Render, Trim/Slice |
-| ![Guided tutorial](assets/screenshots/tutorial.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
-| LoomTrak Studio Academy interactive tutorial | Background WAV export with progress and Cancel |
+| Instrument editor: instrument bar, envelope/map tabs, 16-layer rack and adaptive inspector | Sample editor: zoomable waveform, loop/stereo tools, Record/Render, Trim/Slice |
+| ![GRID editor](assets/screenshots/grid-editor.png) | ![Guided tutorial](assets/screenshots/tutorial.png) |
+| GRID editor: steps, `PLAY` page toggle, velocity, Euclidean fill & FX | LoomTrak Studio Academy interactive tutorial |
 | ![Sound Lab](assets/screenshots/soundlab.png) | ![Contextual help](assets/screenshots/context-help.png) |
-| Sound Lab rotary-knob faceplate (Synth, Drum, FX, SID & Loom3) | Contextual F1 help: clickable map/legend pins, detail pages and shortcuts |
+| Sound Lab: inspect, preview and create Synth, Drum, FX, SID & Loom3 sounds | Contextual F1 help: clickable map/legend pins, detail pages and shortcuts |
 | ![Manual / key reference](assets/screenshots/help.png) | ![Orders and song settings](assets/screenshots/orders.png) |
 | In-overlay MANUAL: complete key reference (opened via `? F1` → `MANUAL`) | Orders, song settings, dual engine and export |
 | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Song Info](assets/screenshots/song-info.png) |
 | Audio Monitor & Limiter: DSP load, held peak, limiter ceiling and counters | Song Info: format, engine, counts and estimated length |
-| ![Visualizer](assets/screenshots/visualizer.png) | ![Lane Source picker](assets/screenshots/lane-picker.png) |
-| Visualizer: channel scopes, 40-band spectrum and stereo vectorscope | Song Arranger lane source picker |
 | ![Songs in Folder](assets/screenshots/song-list.png) | ![Import Notes](assets/screenshots/import-notes.png) |
 | Song/folder dialog: open, import SID, new, save, save as, project, export + folder picker | Import Notes: S3M/IT/SID conversion notes opened from Song Info |
-| ![Channel and instrument groups](assets/screenshots/groups.png) | ![Add Instrument chooser](assets/screenshots/add-instrument.png) |
-| Channel groups with coloured spanning banners, grouping meters and sidebar instrument groups | Add Instrument chooser: Sound Lab, blank, audio import, Starter Kit, LOOM3 presets or drum kits |
-| ![GRID setup](assets/screenshots/grid-setup.png) | ![GRID editor](assets/screenshots/grid-editor.png) |
-| GRID setup: record-audio & slice-to-GRID cards, target channels, existing grids, groups, drum kits & **LOOM3 ACID** | GRID editor: steps, `PLAY` page toggle, Loom3 `ACC`/`SLD` indicators, paint & FX Assist |
-| ![LOOM3 ACID sequencer](assets/screenshots/loom3-acid.png) | ![Pattern GRID badges](assets/screenshots/pattern-grid-badges.png) |
-| **LOOM3 ACID** — 16-step melody sequencer, live knobs, `-1`/`+1`/`-O`/`+O`, `PLAY L3` & CUT/RES locks | Pattern GRID badges — clickable `L3` (orange) and `GR` (cyan) jump straight to `F4 GRID` |
-| ![Master FX Rack](assets/screenshots/master-fx.png) | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) |
-| **Master FX Rack** — rotary-knob Drive/Crush, Ping-Pong Delay & Stereo Reverb (6 presets, `MFX1`) | Audio Monitor & Limiter: DSP load, held peak, limiter ceiling and counters (`MIXS`) |
+| ![Lane Source picker](assets/screenshots/lane-picker.png) | ![Welcome dialog](assets/screenshots/welcome.png) |
+| Song Arranger lane source picker | Welcome dialog: recent projects, 4 starter templates, demos & update checker |
+| ![Master FX Rack](assets/screenshots/master-fx.png) | ![AI Assist](assets/screenshots/ai-assist.png) |
+| **Master FX Rack** — rotary-knob Drive/Crush, Ping-Pong Delay & Stereo Reverb (6 presets, `MFX1`) | **AI Assist** — built-in assistant panel with local LLM discovery |
 | ![Routing & automation](assets/screenshots/routing.png) | ![Mix Analysis report](assets/screenshots/mix-analysis.png) |
 | **Routing & Automation** — channel sends, low-pass filter, sidechain ducking, shared send buses, song-row envelopes and 8 macros (`MIXR`) | **Mix Analysis** — loudness, spectrum, masking, clipping, stems & arrangement feedback |
 
-**Nine built-in colour themes** — top row: Classic VGA, Green Phosphor, Amber
-Phosphor; middle row: Cobalt, Royal Blue, Graphite Orange; bottom row: Steel
-Teal, Lagoon, **High Contrast** (`--theme high-contrast`, colorblind-safe):
+**14 built-in colour themes** — Classic VGA, Green Phosphor, Amber Phosphor,
+Cobalt, Royal Blue, Graphite Orange, Steel Teal, Lagoon, High Contrast, Paper
+Light, Warm Concrete, **Studio Slate** (default), Midnight Pulse and Nordic
+Mist:
 
 ![LoomTrak Studio colour theme presets](assets/screenshots/themes.png)
 
@@ -666,7 +664,7 @@ LoomTrak Studio with credit (see [Community credits](#license-terms-and-third-pa
 | [Quick start](#quick-start) | Install prerequisites, build in two commands, first 60 seconds in the app. |
 | [User Guide](docs/USER_GUIDE.md) | Friendly walkthrough from first launch to arranging, jamming and exporting, with workflow recipes and a key-reference table. |
 | [MIDI & Launchkey Mini MK3](docs/MIDI_AND_LAUNCHKEY.md) | Exhaustive MIDI keyboard + Launchkey integration guide: every message, preview/step/live-record rule, sustain, pads, LED colors, knobs, Shift modifiers and troubleshooting. |
-| [AI & MCP](docs/AI_AND_MCP.md) | In-app **AI Assist** (`AI` / `Ctrl+Shift+I`), the 84-tool **MCP server** (live GUI and headless), `create_starter` song templates, scale/roman harmony helpers (`get_scale`, `write_progression`), deterministic melody/bass/arp/chord/motif generators, atomic `write_track` with degrees/roman chords/lengths/auto-OFF, `analyze_composition`/`critique_melody` feedback, mixed-layer sound design (`add_layer`/`edit_layer`/`apply_motion_recipe`/`analyze_timbre`), role-tagged presets, drum/SID kit `create_sid_kit`/`create_grid_from_sid_presets` and `get_grid`/`generate_drums`, deterministic mix/masking/stem/arrangement analysis, groove/arrangement/batch transforms, MIDI export, routing/automation tools, the startup Welcome dialog and the update checker. |
+| [AI & MCP](docs/AI_AND_MCP.md) | In-app **AI Assist** (`AI` / `Ctrl+Shift+I`), the 88-tool **MCP server** (live GUI and headless), `create_starter` song templates, scale/roman harmony helpers (`get_scale`, `write_progression`), deterministic melody/bass/arp/chord/motif generators, atomic `write_track` with degrees/roman chords/lengths/auto-OFF, `analyze_composition`/`critique_melody` feedback, mixed-layer sound design (`add_layer`/`edit_layer`/`apply_motion_recipe`/`analyze_timbre`), role-tagged presets, drum/SID kit `create_sid_kit`/`create_grid_from_sid_presets` and `get_grid`/`generate_drums`, deterministic mix/masking/stem/arrangement analysis, groove/arrangement/batch transforms, MIDI export, routing/automation tools, the startup Welcome dialog and the update checker. |
 | [Reference](docs/REFERENCE.md) | Complete controls, 40 effects (38 XM + SID automation), MOD support/export details, CLI options, test coverage and scope/known differences. |
 | [Help & Tutorial](docs/HELP_AND_TUTORIAL.md) | How `F1` / dialog `?` contextual help works, the in-overlay `MANUAL` reference view, and all 10 LoomTrak Studio Academy lessons. |
 | [Building & CLI](docs/BUILDING_AND_CLI.md) | Platform requirements, build/run, GUI options, every CLI command, testing, release packaging and docs-site publishing. |
@@ -697,7 +695,7 @@ LoomTrak Studio with credit (see [Community credits](#license-terms-and-third-pa
   `eframe`/`winit` loads X11/Wayland and OpenGL libraries dynamically at runtime.
 - **Raspberry Pi / ARM64:** 64-bit Raspberry Pi OS (Pi 4/5 recommended) works
   with the same prerequisites; install Rust via `rustup` (the distro package may
-  be older than MSRV 1.85). ARM64 defaults to the 960×540 window (`--scale 1`);
+  be older than MSRV 1.85). ARM64 defaults to `--scale 1`;
   pass `--scale 2` for FullHD or `--scale 3` for 4K. Release packages include `linux-aarch64` `.deb`
   and `.tar.gz`.
 - **macOS / Windows:** CPAL and `eframe` support both platforms, but this project
@@ -760,24 +758,27 @@ loomtrak-studio export-mod <FILE> [-o OUT.mod]
                                              Export a module as 4-channel ProTracker MOD
 loomtrak-studio demo [OUT.xm]                Write the built-in "Neon Circuit" as XM
 loomtrak-studio samplepack [DIR]             Export Starter Kit WAV samples + starter.xm
-loomtrak-studio mcp [--live | --file PATH | --new]
+loomtrak-studio loop-export <FILE> -o DIR [OPTS]
+                                             Export seamless loop WAV, intro/stems & JSON manifest
+loomtrak-studio variations <PRESET> -o DIR [OPTS]
+                                             Export seeded Sound Lab WAV variations & JSON manifest
+loomtrak-studio mcp [--live | --file PATH | --new] [--profile core|full | --compact]
                                              Run stdio MCP server (live GUI or headless)
 loomtrak-studio help | --help                Show help
 loomtrak-studio version | --version          Show version
 ```
 
-GUI options (mainly for testing and documentation):
+GUI options:
 
 ```text
---screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | grid | jam | help | tutorial | vis
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | songlist | audio | audiodevices | record | render | midi | analysis | masterfx | route | buses | automation | macros | notes | help | welcome | ai | aisettings
---theme NAME             classic-vga | green-phosphor | amber-phosphor | cobalt |
-                         royal-blue | graphite-orange | steel-teal | lagoon | high-contrast
+--screen NAME            pattern | instrument | sample | orders | arranger | grid | jam | export | help | tutorial | vis
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | songlist | audio | audiodevices | record | render | slice | sidkit | midi | analysis | masterfx | route | buses | automation | macros | notes | help | welcome | ai | aisettings
+--theme NAME             studio-slate (default) | classic-vga | green-phosphor | amber-phosphor |
+                         cobalt | royal-blue | graphite-orange | steel-teal | lagoon | high-contrast |
+                         paper-light | warm-concrete | midnight-pulse | nordic-mist
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
---scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
-                         (default 2; the window is freely resizable)
+--scale 1|2|3            Initial window scale factor (default 2; default 1 on macOS and Linux ARM64; freely resizable)
 ```
 
 Quick examples (run from the repository root):
@@ -791,8 +792,11 @@ Quick examples (run from the repository root):
 # Inspect a module
 ./target/release/loomtrak-studio info assets/demo.xm
 
-# Render any editor screen without opening a window
-./target/release/loomtrak-studio --screenshot jam.ppm --screen jam
+# Export a seamless loop pack with group stems and Godot helpers
+./target/release/loomtrak-studio loop-export demos/midnight_acid.ltstudio -o exports --profile godot --by-group --split-intro --engine-helpers
+
+# Export 5 seeded Sound Lab WAV variations
+./target/release/loomtrak-studio variations kick -o exports --count 5 --seed 42
 
 # Expose the running GUI (or a headless song) to an MCP client
 ./target/release/loomtrak-studio mcp --live
@@ -848,14 +852,15 @@ src/
   agent_api.rs   AgentSession dispatch/undo/parsers; tests in agent_api/tests.rs
   agent_tools_{compose,compose_analysis,generators,theory,motif,layers,inspect,song,instruments,arrangement,sampling,routing,guide,gen_common}.rs
                  Music-semantic tool handlers (write_track, harmonic/seed generators, layers/timbre, mix analysis, kits, exports)
-  agent_tool_schemas.rs + agent_schemas_{core,ext,inspect,music}.rs  MCP/AI JSON schemas (84 tools)
+  agent_tool_schemas.rs + agent_schemas_{core,ext,inspect,music}.rs  MCP/AI JSON schemas (88 tools)
   music_theory.rs Scales, chords, roman numerals and harmony helpers; timbre.rs isolated timbre analysis
   preset_store.rs Per-user Sound Lab custom preset storage (`presets`)
   ai_assist.rs   OpenAI-compatible AI Assist client, tool loop and file-write safeguards
   mcp.rs / mcp_bridge.rs  Stdio MCP server and loopback-token live GUI bridge
   error.rs       Error type
   ui/
-    fb.rs          960x540 logical framebuffer, VGA palette, 8x8 bitmap font, primitives
+    fb.rs          Shared colour palette constants and 8x8 glyph helpers
+  ui_gpu/          Native eframe/egui GPU UI screens, dialogs and Visualizer Lab
     tutorial.rs    LoomTrak Studio Academy guided-tour lessons and target links
     context_help.rs Contextual F1 / ? help topics, annotated maps and overlay renderer
     fx_assist.rs   Effect catalog, semantic parameter fields, presets and modal geometry

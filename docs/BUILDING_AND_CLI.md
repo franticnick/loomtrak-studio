@@ -90,31 +90,30 @@ loomtrak-studio [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.sid|FILE.ltstu
 
 | Option | Description |
 |---|---|
-| `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
-| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `grid`, `jam`, `help`, `tutorial`, `vis` |
-| `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `songlist`, `audio` (alias `monitor`), `audiodevices`, `record`, `render`, `slice`, `sidkit` (alias `sid-kit`), `midi`, `analysis`, `masterfx`, `route` (aliases `buses`, `automation`, `macros`), `notes`, `help`, `welcome`, `ai`, `aisettings` |
-| `--theme NAME` | Built-in palette preset for this launch: `classic-vga`, `green-phosphor`, `amber-phosphor`, `cobalt`, `royal-blue`, `graphite-orange`, `steel-teal`, `lagoon`, `high-contrast`. Interactive theme changes are saved to a per-user config file and restored on the next GUI launch; headless screenshots ignore the saved value unless `--theme` is passed. |
+| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `grid`, `jam`, `export`, `help`, `tutorial`, `vis` |
+| `--dialog NAME` | Open a dialog immediately: `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `songlist`, `audio` (alias `monitor`), `audiodevices`, `record`, `render`, `slice`, `sidkit` (alias `sid-kit`), `midi`, `analysis`, `masterfx`, `route` (aliases `buses`, `automation`, `macros`), `notes`, `help`, `welcome`, `ai`, `aisettings` |
+| `--theme NAME` | Built-in palette preset for this launch (defaults to `studio-slate`): `classic-vga`, `green-phosphor`, `amber-phosphor`, `cobalt`, `royal-blue`, `graphite-orange`, `steel-teal`, `lagoon`, `high-contrast`, `paper-light`, `warm-concrete`, `studio-slate`, `midnight-pulse`, `nordic-mist`. Interactive theme changes are saved to a per-user config file and restored on the next GUI launch. |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
 | `--no-midi` | Do not connect MIDI input ports |
-| `--scale 1\|2` | Initial window scale: `1` = 960×540, `2` = 1920×1080 (default 2; default **1 on Linux ARM64**); the window is freely resizable with aspect-fit scaling |
-| `--integer-scale` | Snap framebuffer scaling to whole integers with themed letterboxing borders (toggle anytime with `Ctrl+Shift+L`) |
+| `--scale 1\|2\|3` | Initial window scale factor (default 2; default **1 on macOS and Linux ARM64**); the window is freely resizable |
+| `--integer-scale` | Snap scaling to whole integers with themed borders (toggle anytime with `Ctrl+Shift+L`) |
 | `--reduced-motion` | Disable title marquee and smooth decorative motion |
 | `--help`, `-h` | Print CLI help (depending on argument position; see `loomtrak-studio --help`) |
 
 Examples:
 
 ```bash
-# Render the Pattern contextual help screen headlessly
-./target/release/loomtrak-studio --screenshot pattern-help.ppm --screen pattern --dialog help
+# Open directly on Export Studio with audio/MIDI muted
+./target/release/loomtrak-studio --screen export --mute-audio --no-midi demos/midnight_acid.ltstudio
 
-# Render the Pattern screen headlessly
-./target/release/loomtrak-studio --screenshot pattern.ppm --screen pattern --mute-audio --no-midi
+# Open the contextual help overlay on Pattern view
+./target/release/loomtrak-studio --screen pattern --dialog help
 ```
 
-The window is a 960×540 logical 16:9 canvas that scales with aspect-fit
-letterboxing to any window size. Every scrollbar supports click-to-jump, thumb
-dragging and mouse wheel; the right sidebar keeps the Instruments list, AUDIO
-strip, Mixer and Inspector visible on every screen.
+LoomTrak Studio uses a crisp, resizable native GPU interface (`eframe`/`egui`).
+Every scrollbar supports click-to-jump, thumb dragging and mouse wheel; the
+right sidebar keeps the Instruments list, AUDIO strip, Mixer and Inspector
+visible on every screen.
 
 ---
 
@@ -127,7 +126,25 @@ loomtrak-studio info <FILE>                                  Print module metada
 loomtrak-studio export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
 loomtrak-studio demo [OUT.xm]                                Write built-in demo XM
 loomtrak-studio samplepack [DIR]                             Export Starter Kit WAVs + starter.xm
-loomtrak-studio mcp [--live | --file PATH | --new]           Run stdio MCP server (live GUI or headless)
+loomtrak-studio loop-export <FILE> -o DIR [OPTS]             Export tail-wrapped loop WAV, intro/stems & JSON manifest
+loomtrak-studio variations <PRESET> -o DIR [OPTS]            Export seeded Sound Lab WAV variations & JSON manifest
+loomtrak-studio mcp [--live | --file PATH | --new] [--profile core|full | --compact]  Run stdio MCP server
+```
+
+### `loop-export` & `variations` options
+
+```text
+loomtrak-studio loop-export <FILE> -o DIR
+    [--prefix NAME] [--rate HZ] [--profile general|godot|unity|unreal|bevy|web]
+    [--engine-helpers] [--no-warmup] [--split-intro] [--stems] [--by-group] [--no-manifest]
+
+loomtrak-studio variations <PRESET> -o DIR
+    [--prefix NAME] [--count N] [--seed S] [--rate HZ]
+    [--pitch ST] [--tone F] [--decay F] [--no-trim] [--no-norm] [--no-manifest]
+```
+
+- `loop-export` renders a seamless 16-bit stereo WAV loop (with tail-wrap warmup enabled by default), optional `_intro.wav` split, phase-aligned channel/group stems, optional engine helper scripts, seam QA metrics, and `.manifest.json`.
+- `variations` renders 1–32 deterministic round-robin WAVs from any Sound Lab preset (take `#01` unmodified; `#02+` jittered by seed), with silence trimming, peak normalization, and `.variations.json`.
 loomtrak-studio help | --help                                Show help
 loomtrak-studio version | --version                          Show version
 ```
@@ -221,7 +238,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
   WASAPI on Windows), taking the first two channels as stereo when the device
   exposes 2+ channels and otherwise mono. The stream runs only while the record
   dialog is open; no input device or a permission failure is reported inside
-  the dialog instead of failing silently. Headless `--screenshot`/test sessions
+  the dialog instead of failing silently. Headless test sessions
   do not open hardware (the dialog reports that capture needs a live audio
   session). Render-to-sample is fully offline and needs no input device.
 - **MIDI input:** all MIDI input ports are opened at startup unless
@@ -231,7 +248,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
 - **Raspberry Pi / ARM64 Linux:** build and run on 64-bit Raspberry Pi OS (Pi
   4/5 recommended) with the same prerequisites; use `rustup` for Rust 1.85+.
   Release builds include `loomtrak-studio_*_arm64.deb` and
-  `LoomTrakStudio-*-linux-aarch64.tar.gz`; the GUI defaults to `--scale 1` (960×540)
+  `LoomTrakStudio-*-linux-aarch64.tar.gz`; the GUI defaults to `--scale 1`
   on ARM64, pass `--scale 2` for FullHD.
 - **File formats:** XM 1.04 load/save, ProTracker MOD load and 4-channel export,
   S3M/IT conversion, C64 PSID (SID) import via the built-in 6502 player,
@@ -302,57 +319,30 @@ icons) into the built site after MkDocs finishes, so Markdown image links like
 
 ### Refreshing documentation screenshots
 
-The images in `assets/screenshots/` are 960×540 palette PNGs rendered from the
-current release. Most screens have a direct headless command:
+The images in `assets/screenshots/` are 1280×720 PNGs captured from the native
+GPU UI in the default **Studio Slate** theme. On Linux without a physical
+display, launch each screen or dialog under `xvfb-run` with a clean temp
+`XDG_CONFIG_HOME` (`show_welcome = false`, `check_updates = false`) and capture
+the window with ImageMagick's `import`:
 
 ```bash
-BIN=./target/release/loomtrak-studio
-OUT=/tmp/loomshots && mkdir -p "$OUT"
-$BIN --screenshot "$OUT/pattern.ppm" --screen pattern
-$BIN --screenshot "$OUT/instrument.ppm" --screen instrument
-$BIN --screenshot "$OUT/sample.ppm" --screen sample
-$BIN --screenshot "$OUT/orders.ppm" --screen orders
-$BIN --screenshot "$OUT/arranger.ppm" --screen arranger
-$BIN --screenshot "$OUT/jam.ppm" --screen jam
-$BIN --screenshot "$OUT/grid-setup.ppm" --screen grid
-$BIN --screenshot "$OUT/help.ppm" --screen help
-$BIN --screenshot "$OUT/tutorial.ppm" --screen tutorial
-$BIN --screenshot "$OUT/visualizer.ppm" --screen vis
-$BIN --screenshot "$OUT/fx-assist.ppm" --dialog fxassist
-$BIN --screenshot "$OUT/soundlab.ppm" --dialog soundlab
-$BIN --screenshot "$OUT/lane-picker.ppm" --dialog lanepicker
-$BIN --screenshot "$OUT/context-help.ppm" --screen pattern --dialog help
-$BIN --screenshot "$OUT/song-info.ppm" --dialog info
-$BIN --screenshot "$OUT/welcome.ppm" --dialog welcome
-$BIN --screenshot "$OUT/ai-assist.ppm" --dialog ai
-$BIN --screenshot "$OUT/ai-settings.ppm" --dialog aisettings
-$BIN --screenshot "$OUT/audio-monitor.ppm" --dialog monitor
-$BIN --screenshot "$OUT/midi-export.ppm" --dialog midi
-$BIN --screenshot "$OUT/mix-analysis.ppm" --dialog analysis
-$BIN --screenshot "$OUT/master-fx.ppm" --dialog masterfx
-$BIN --screenshot "$OUT/routing.ppm" --dialog route demos/firebreather.ltstudio
-$BIN --screenshot "$OUT/dialog-open.ppm" --dialog open
-$BIN --screenshot "$OUT/dialog-save.ppm" --dialog save
-# With two or more modules in the folder and one loaded:
-$BIN --screenshot "$OUT/song-list.ppm" --dialog songlist demos/midnight_acid.ltstudio
-# With a converted S3M/IT/SID module that recorded conversion notes:
-$BIN --screenshot "$OUT/import-notes.ppm" --dialog notes song.s3m
-# Convert to 960x540 palette PNGs:
-for f in "$OUT"/*.ppm; do convert "$f" -colors 256 -strip "PNG8:$OUT/$(basename "${f%.ppm}").png"; done
+BIN=./target/debug/loomtrak-studio
+CFG=/tmp/lt_shot_cfg && mkdir -p "$CFG/loomtrak-studio"
+printf 'show_welcome = false\ncheck_updates = false\nwindow = 1280x720\n' > "$CFG/loomtrak-studio/settings"
+XDG_CONFIG_HOME="$CFG" xvfb-run -a -s "-screen 0 1280x720x24" bash -c \
+  "$BIN --mute-audio --no-midi --theme studio-slate --screen export demos/midnight_acid.ltstudio & PID=\$!; sleep 2; import -window root export-studio.png; kill \$PID"
 ```
 
-Theme previews can be rendered with `--theme NAME --screen pattern` (for
-example `./target/release/loomtrak-studio --theme amber-phosphor --screenshot
-amber.ppm --screen pattern`). `assets/screenshots/themes.png` is a 3×3
-contact sheet of all nine presets in `--theme` order.
+Supported screen flags include `pattern`, `instrument`, `sample`, `orders`,
+`arranger`, `grid`, `jam`, `export`, `vis`, `help`, and `tutorial`. Dialog
+flags include `welcome`, `fxassist`, `soundlab`, `masterfx`, `audio`,
+`contexthelp`/`help`, `info`, `songlist`, `lanepicker`, `notes`, `midi`,
+`analysis`, `routing`, `ai`, `aisettings`, `open`, and `save`.
 
-Live and custom states (`playing.png`, `wav-export.png`, `groups.png`,
-`grid-editor.png`, `loom3-acid.png`, `grid-step-multipage.png`, `add-instrument.png`,
-`pattern-grid-badges.png`, `import-notes.png`, `routing.png`, and populated
-`dialog-open.png` / `dialog-save.png` / `song-list.png` fixtures) are captured
-with the app in the matching state (for example by driving `App`/`Engine` in a
-small temporary helper, or from a live window). Re-render affected images whenever UI layout, hints or dialogs change,
-and keep the PNGs in `assets/screenshots/` in sync with the docs and README.
+`assets/screenshots/themes.png` is a labeled 3×5 montage of all 14 `--theme`
+presets (with the final two centered). Re-render affected images whenever UI
+layout, hints or dialogs change, and keep the PNGs in `assets/screenshots/` in
+sync with the docs and README.
 
 ### Publishing to GitHub Pages
 
