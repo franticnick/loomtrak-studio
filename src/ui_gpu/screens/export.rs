@@ -121,7 +121,9 @@ pub fn draw_export_screen(
             .max_rect(top_inner.shrink(3.0))
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
+    let is_exporting = app.export_studio_job.is_some();
     tchild.spacing_mut().item_spacing = Vec2::new(4.0 * sc, 3.0 * sc);
+    tchild.add_enabled_ui(!is_exporting, |tchild| {
     tchild.horizontal_wrapped(|ui| {
         if toggle_pill(
             ui,
@@ -200,6 +202,7 @@ pub fn draw_export_screen(
             );
         }
     });
+    });
 
     // ── Left Options Column ─────────────────────────────────────────────
     let left_title = match app.export_studio.mode {
@@ -214,12 +217,15 @@ pub fn draw_export_screen(
     );
 
     let mut run_export = false;
+    let mut cancel_export = false;
+    let mut open_folder: Option<std::path::PathBuf> = None;
     let mut preview_sfx = false;
 
     egui::ScrollArea::vertical()
         .id_salt("lt_export_left")
         .auto_shrink([false, false])
         .show(&mut lchild, |ui| {
+            ui.add_enabled_ui(!is_exporting, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0 * sc;
 
             // Destination card (shared).
@@ -1039,9 +1045,10 @@ pub fn draw_export_screen(
                     }
                 }
             });
+            });
         });
 
-    // ── Right Column: Pre-Flight Preview, Export CTA, & QA Scorecard ───
+    // ── Right Column: Pre-Flight Preview, Live Progress, CTA, & QA ─────
     let right_inner = panel_frame(ui, right_rect, "PRE-FLIGHT & QA", pal.yellow, pal, header_h);
     let mut rchild = ui.new_child(
         egui::UiBuilder::new()
@@ -1065,6 +1072,8 @@ pub fn draw_export_screen(
             let frac = (end_o.saturating_sub(start_o) as f64 / total_orders as f64).clamp(0.0, 1.0);
             let range_secs = est_secs * frac;
             let est_mb = (range_secs * app.export_studio.sample_rate as f64 * 4.0) / 1_048_576.0;
+            let (est_passes, est_stems, est_workers) =
+                app.export_studio.estimated_passes(module, app.selected_order);
 
             card(ui, pal, "SONG SUMMARY", sc, fs, |ui| {
                 ui.label(
@@ -1082,131 +1091,350 @@ pub fn draw_export_screen(
                     .font(font_mono((mono_fs - 0.8).max(8.0)))
                     .color(pal.lgray),
                 );
+                if est_passes > 0 {
+                    let thr_note = if est_workers > 1 {
+                        format!(" · {est_workers} threads")
+                    } else {
+                        String::new()
+                    };
+                    let stem_note = if est_stems > 0 {
+                        format!(" · {est_stems} stem(s)")
+                    } else {
+                        String::new()
+                    };
+                    ui.add_space(2.0 * sc);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "WORKLOAD  ~{est_passes} pass(es){stem_note}{thr_note}"
+                        ))
+                        .font(font_mono((mono_fs - 1.2).max(8.0)))
+                        .color(if est_passes >= 12 {
+                            pal.yellow
+                        } else {
+                            pal.lcyan
+                        }),
+                    );
+                    if est_passes >= 12 && !is_exporting {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    "Runs in the background with live progress & Cancel (empty channels skipped automatically).",
+                                )
+                                .font(font_ui((fs - 1.1).max(8.0)))
+                                .color(pal.dgray),
+                            )
+                            .wrap(),
+                        );
+                    }
+                }
             });
 
-            let planned = app.export_studio.preview_files(
-                module,
-                app.selected_order,
-                app.selected_instrument,
-            );
-            card(
-                ui,
-                pal,
-                &format!("OUTPUT FILES ({})", planned.len()),
-                sc,
-                fs,
-                |ui| {
-                    if planned.is_empty() {
-                        ui.label(
-                            egui::RichText::new("Select at least one output format.")
-                                .font(font_ui(fs - 0.5))
-                                .color(pal.lred),
+            if let Some(job) = &app.export_studio_job {
+                let snap = job.snapshot();
+                let pct = (snap.fraction * 100.0).clamp(0.0, 100.0);
+                let title = if snap.cancelling {
+                    "CANCELLING EXPORT..."
+                } else {
+                    "EXPORT IN PROGRESS"
+                };
+                card(ui, pal, title, sc, fs, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&snap.stage)
+                                    .font(font_ui_bold((fs - 0.5).max(8.5)))
+                                    .color(if snap.cancelling {
+                                        pal.yellow
+                                    } else {
+                                        pal.lcyan
+                                    }),
+                            )
+                            .wrap(),
                         );
+                    });
+                    ui.add_space(4.0 * sc);
+
+                    // Custom crisp segmented progress bar.
+                    let bar_h = (16.0 * sc).round();
+                    let bar_w = ui.available_width();
+                    let (bar_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(bar_w, bar_h), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(bar_rect, 0.0, pal.scope_bg);
+                    let fill_w = (bar_rect.width() * snap.fraction.clamp(0.0, 1.0)).max(2.0);
+                    let fill_rect =
+                        Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
+                    let fill_col = if snap.cancelling {
+                        mix(pal.yellow, pal.lred, 0.35)
                     } else {
-                        for f in &planned {
-                            ui.label(
-                                egui::RichText::new(format!("• {f}"))
-                                    .font(font_mono((mono_fs - 0.8).max(8.0)))
-                                    .color(pal.white),
-                            );
-                        }
-                    }
-                },
-            );
-
-            let cta_label = match app.export_studio.mode {
-                ExportMode::Music => "EXPORT NOW",
-                ExportMode::Variations => "GENERATE VARIATIONS",
-            };
-            if bevel_button(
-                ui,
-                cta_label,
-                pal,
-                true,
-                Some(pal.yellow),
-                Some(mix(pal.scope_bg, pal.green, 0.30)),
-                Vec2::new(ui.available_width(), (30.0 * sc).round()),
-                fs + 1.0,
-            )
-            .clicked()
-            {
-                run_export = true;
-            }
-
-            if let Some(last) = &app.export_studio.last_run {
-                card(ui, pal, "LAST EXPORT / QA", sc, fs, |ui| {
-                    ui.label(
-                        egui::RichText::new(&last.headline)
-                            .font(font_ui_bold(fs - 0.2))
-                            .color(if last.ok { pal.lgreen } else { pal.lred }),
+                        mix(pal.cyan, pal.lgreen, snap.fraction.clamp(0.0, 1.0))
+                    };
+                    p.rect_filled(fill_rect, 0.0, fill_col);
+                    p.rect_stroke(bar_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+                    p.text(
+                        bar_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{pct:.0}%"),
+                        font_mono((mono_fs - 0.5).max(8.5)),
+                        pal.white,
                     );
-                    if let Some(qa) = &last.loop_qa {
-                        let seam_col = if qa.click_warning {
-                            pal.lred
-                        } else {
-                            pal.lgreen
-                        };
-                        let seam_lbl = if qa.click_warning { "CLICK?" } else { "OK" };
-                        ui.add_space(3.0 * sc);
+
+                    ui.add_space(4.0 * sc);
+                    let eta_txt = match snap.eta_secs {
+                        Some(e) if !snap.cancelling => format!("ETA ~{}", fmt_duration(e)),
+                        _ if snap.cancelling => "CLEANING UP...".to_string(),
+                        _ => "ETA calculating...".to_string(),
+                    };
+                    let step_txt = if snap.total_steps > 0 {
+                        format!(
+                            "STEP {}/{}",
+                            snap.step_index.min(snap.total_steps),
+                            snap.total_steps
+                        )
+                    } else {
+                        "WORKING".to_string()
+                    };
+                    let thr_txt = if snap.workers > 1 {
+                        format!("  ·  {}T", snap.workers)
+                    } else {
+                        String::new()
+                    };
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{step_txt}  ·  {}  ·  {eta_txt}{thr_txt}",
+                            fmt_duration(snap.elapsed_secs)
+                        ))
+                        .font(font_mono((mono_fs - 1.0).max(8.0)))
+                        .color(pal.lgray),
+                    );
+                    if !snap.current_file.is_empty() {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "LEN   {:.2}s ({} f)\nPEAK  {:.1} dB   RMS {:.1} dB\nCLIPS {}   DC {:.4}\nSEAM  {:.1} dB  [{}]  WRAP {}",
-                                qa.seconds,
-                                qa.frames,
-                                qa.peak_db,
-                                qa.rms_db,
-                                qa.clip_samples,
-                                qa.dc_offset,
-                                qa.seam_db,
-                                seam_lbl,
-                                if last.tail_wrapped { "ON" } else { "OFF" }
-                            ))
-                            .font(font_mono((mono_fs - 0.9).max(8.0)))
-                            .color(seam_col),
-                        );
-                        if last.sections > 0 || last.beats > 0 {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "META  {} sections · {} beats · {} stem(s)",
-                                    last.sections, last.beats, last.stems
-                                ))
-                                .font(font_mono((mono_fs - 1.1).max(8.0)))
-                                .color(pal.lcyan),
-                            );
-                        }
-                    }
-                    if let Some(mp) = &last.manifest_path {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "JSON  {}",
-                                mp.file_name()
-                                    .map(|s| s.to_string_lossy().into_owned())
-                                    .unwrap_or_default()
-                            ))
-                            .font(font_mono((mono_fs - 1.1).max(8.0)))
-                            .color(pal.yellow),
-                        );
-                    }
-                    for p in last.files.iter().take(10) {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "  {}",
-                                p.file_name()
-                                    .map(|s| s.to_string_lossy().into_owned())
-                                    .unwrap_or_default()
-                            ))
-                            .font(font_mono((mono_fs - 1.3).max(7.5)))
-                            .color(pal.lgray),
-                        );
-                    }
-                    if last.files.len() > 10 {
-                        ui.label(
-                            egui::RichText::new(format!("  +{} more...", last.files.len() - 10))
-                                .font(font_mono((mono_fs - 1.3).max(7.5)))
+                            egui::RichText::new(format!("FILE  {}", snap.current_file))
+                                .font(font_mono((mono_fs - 1.2).max(8.0)))
                                 .color(pal.dgray),
                         );
                     }
+
+                    if !snap.completed_files.is_empty() {
+                        ui.add_space(3.0 * sc);
+                        for f in snap.completed_files.iter().rev().take(6) {
+                            ui.label(
+                                egui::RichText::new(format!("✓ {f}"))
+                                    .font(font_mono((mono_fs - 1.3).max(7.5)))
+                                    .color(pal.lgreen),
+                            );
+                        }
+                        if snap.completed_files.len() > 6 {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "  +{} more finished",
+                                    snap.completed_files.len() - 6
+                                ))
+                                .font(font_mono((mono_fs - 1.3).max(7.5)))
+                                .color(pal.dgray),
+                            );
+                        }
+                    }
+
+                    ui.add_space(6.0 * sc);
+                    let cancel_lbl = if snap.cancelling {
+                        "CANCELLING..."
+                    } else {
+                        "CANCEL EXPORT"
+                    };
+                    if bevel_button(
+                        ui,
+                        cancel_lbl,
+                        pal,
+                        true,
+                        Some(pal.white),
+                        Some(mix(pal.scope_bg, pal.red, 0.48)),
+                        Vec2::new(ui.available_width(), (26.0 * sc).round()),
+                        fs,
+                    )
+                    .clicked()
+                        && !snap.cancelling
+                    {
+                        cancel_export = true;
+                    }
+                    ui.add_space(2.0 * sc);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(
+                                "UI stays live — you can switch tabs while exporting.",
+                            )
+                            .font(font_ui((fs - 1.1).max(8.0)))
+                            .color(pal.dgray),
+                        )
+                        .wrap(),
+                    );
                 });
+            } else {
+                let planned = app.export_studio.preview_files(
+                    module,
+                    app.selected_order,
+                    app.selected_instrument,
+                );
+                card(
+                    ui,
+                    pal,
+                    &format!("OUTPUT FILES ({})", planned.len()),
+                    sc,
+                    fs,
+                    |ui| {
+                        if planned.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Select at least one output format.")
+                                    .font(font_ui(fs - 0.5))
+                                    .color(pal.lred),
+                            );
+                        } else {
+                            for f in &planned {
+                                ui.label(
+                                    egui::RichText::new(format!("• {f}"))
+                                        .font(font_mono((mono_fs - 0.8).max(8.0)))
+                                        .color(pal.white),
+                                );
+                            }
+                        }
+                    },
+                );
+
+                let cta_label = match app.export_studio.mode {
+                    ExportMode::Music => "EXPORT NOW",
+                    ExportMode::Variations => "GENERATE VARIATIONS",
+                };
+                if bevel_button(
+                    ui,
+                    cta_label,
+                    pal,
+                    true,
+                    Some(pal.yellow),
+                    Some(mix(pal.scope_bg, pal.green, 0.30)),
+                    Vec2::new(ui.available_width(), (30.0 * sc).round()),
+                    fs + 1.0,
+                )
+                .clicked()
+                {
+                    run_export = true;
+                }
+            }
+
+            if !is_exporting {
+                if let Some(last) = &app.export_studio.last_run {
+                    let head_col = if last.ok {
+                        pal.lgreen
+                    } else if last.cancelled {
+                        pal.yellow
+                    } else {
+                        pal.lred
+                    };
+                    let head_prefix = if last.ok {
+                        "✓ "
+                    } else if last.cancelled {
+                        "! "
+                    } else {
+                        "× "
+                    };
+                    card(ui, pal, "LAST EXPORT / QA", sc, fs, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("{head_prefix}{}", last.headline))
+                                    .font(font_ui_bold(fs - 0.2))
+                                    .color(head_col),
+                            )
+                            .wrap(),
+                        );
+                        if let Some(qa) = &last.loop_qa {
+                            let seam_col = if qa.click_warning {
+                                pal.lred
+                            } else {
+                                pal.lgreen
+                            };
+                            let seam_lbl = if qa.click_warning { "CLICK?" } else { "OK" };
+                            ui.add_space(3.0 * sc);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "LEN   {:.2}s ({} f)\nPEAK  {:.1} dB   RMS {:.1} dB\nCLIPS {}   DC {:.4}\nSEAM  {:.1} dB  [{}]  WRAP {}",
+                                    qa.seconds,
+                                    qa.frames,
+                                    qa.peak_db,
+                                    qa.rms_db,
+                                    qa.clip_samples,
+                                    qa.dc_offset,
+                                    qa.seam_db,
+                                    seam_lbl,
+                                    if last.tail_wrapped { "ON" } else { "OFF" }
+                                ))
+                                .font(font_mono((mono_fs - 0.9).max(8.0)))
+                                .color(seam_col),
+                            );
+                            if last.sections > 0 || last.beats > 0 {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "META  {} sections · {} beats · {} stem(s)",
+                                        last.sections, last.beats, last.stems
+                                    ))
+                                    .font(font_mono((mono_fs - 1.1).max(8.0)))
+                                    .color(pal.lcyan),
+                                );
+                            }
+                        }
+                        if let Some(mp) = &last.manifest_path {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "JSON  {}",
+                                    mp.file_name()
+                                        .map(|s| s.to_string_lossy().into_owned())
+                                        .unwrap_or_default()
+                                ))
+                                .font(font_mono((mono_fs - 1.1).max(8.0)))
+                                .color(pal.yellow),
+                            );
+                        }
+                        for p in last.files.iter().take(10) {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "  {}",
+                                    p.file_name()
+                                        .map(|s| s.to_string_lossy().into_owned())
+                                        .unwrap_or_default()
+                                ))
+                                .font(font_mono((mono_fs - 1.3).max(7.5)))
+                                .color(pal.lgray),
+                            );
+                        }
+                        if last.files.len() > 10 {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "  +{} more...",
+                                    last.files.len() - 10
+                                ))
+                                .font(font_mono((mono_fs - 1.3).max(7.5)))
+                                .color(pal.dgray),
+                            );
+                        }
+                        if last.ok {
+                            if let Some(dir) = &last.out_dir {
+                                ui.add_space(4.0 * sc);
+                                if bevel_button(
+                                    ui,
+                                    "OPEN FOLDER",
+                                    pal,
+                                    false,
+                                    Some(pal.lcyan),
+                                    None,
+                                    Vec2::new(ui.available_width(), (22.0 * sc).round()),
+                                    (fs - 0.6).max(8.5),
+                                )
+                                .clicked()
+                                {
+                                    open_folder = Some(dir.clone());
+                                }
+                            }
+                        }
+                    });
+                }
             }
         });
 
@@ -1214,9 +1442,28 @@ pub fn draw_export_screen(
         app.export_preview_sfx_preset();
         dirty = true;
     }
+    if cancel_export {
+        app.export_cancel();
+        dirty = true;
+    }
+    if let Some(dir) = open_folder {
+        app.export_open_folder(&dir);
+    }
     if run_export {
-        app.export_run_active();
+        app.export_start_active();
         dirty = true;
     }
     dirty
+}
+
+fn fmt_duration(secs: f64) -> String {
+    let s = secs.max(0.0);
+    if s < 60.0 {
+        format!("{s:.1}s")
+    } else {
+        let total = s.round() as u64;
+        let m = total / 60;
+        let rem = total % 60;
+        format!("{m}m {rem:02}s")
+    }
 }

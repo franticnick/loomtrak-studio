@@ -229,8 +229,10 @@ impl LoomTrakStudioShell {
         self.app.update_slice_preview();
         self.app.update_playback_follow();
         self.app.poll_wav_export();
+        let studio_export_finished = self.app.poll_export_studio();
         let rec_changed = self.app.poll_recorder();
-        let export_finished = was_exporting && self.app.wav_export.is_none();
+        let export_finished =
+            (was_exporting && self.app.wav_export.is_none()) || studio_export_finished;
         let io_changed = self.app.poll_background_io();
         let upd_changed = self.app.poll_update_events();
         let mcp_changed = self.app.poll_mcp_bridge();
@@ -500,6 +502,7 @@ impl eframe::App for LoomTrakStudioShell {
         self.panel_layout = super::shell::load_panel_layout(ctx);
         let animating = playing
             || self.app.wav_export.is_some()
+            || self.app.export_studio_job.is_some()
             || self.app.preview_active
             || self.app.sample_preview_active
             || self.app.pattern_preview_active

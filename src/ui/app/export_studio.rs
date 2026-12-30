@@ -3,11 +3,17 @@
 //! seeded Sound Lab variation packs).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Instant;
 
+pub use crate::audio_pack::ExportProgressSnapshot;
 use crate::audio_pack::{
-    export_audio_pack, export_instrument_oneshots, export_sound_variations, LoopExportOptions,
-    LoopQaReport, VariationOptions,
+    export_audio_pack_with_control, export_instrument_oneshots_with_control,
+    export_sound_variations_with_control, ExportPackError, LoopExportOptions, LoopQaReport,
+    VariationOptions,
 };
+use crate::engine::MixSnapshot;
 use crate::midi_export::{export_midi, MidiExportOptions, MidiExportScope};
 use crate::model::Module;
 use crate::modfile;
@@ -158,7 +164,10 @@ fn format_sample_rate(rate: u32) -> String {
 #[derive(Clone, Debug)]
 pub struct ExportRunSummary {
     pub ok: bool,
+    pub cancelled: bool,
     pub headline: String,
+    pub out_dir: Option<PathBuf>,
+    pub elapsed_secs: f64,
     pub files: Vec<PathBuf>,
     pub manifest_path: Option<PathBuf>,
     pub loop_qa: Option<LoopQaReport>,
@@ -167,6 +176,74 @@ pub struct ExportRunSummary {
     pub beats: usize,
     pub stems: usize,
     pub tail_wrapped: bool,
+}
+
+/// Handle to a running background Export Studio worker thread.
+pub struct ExportStudioJobHandle {
+    cancel: Arc<AtomicBool>,
+    progress: Arc<Mutex<ExportProgressSnapshot>>,
+    rx: mpsc::Receiver<ExportRunSummary>,
+    out_dir: PathBuf,
+    mode: ExportMode,
+    preset_label: &'static str,
+    started: Instant,
+}
+
+impl ExportStudioJobHandle {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        p.cancelling = true;
+        p.stage = "Cancelling export & cleaning up temp files...".to_string();
+    }
+
+    pub fn is_cancelling(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn snapshot(&self) -> ExportProgressSnapshot {
+        let mut snap = self
+            .progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        snap.elapsed_secs = self.started.elapsed().as_secs_f64();
+        snap
+    }
+
+    pub fn out_dir(&self) -> &Path {
+        &self.out_dir
+    }
+
+    pub fn mode(&self) -> ExportMode {
+        self.mode
+    }
+
+    pub fn preset_label(&self) -> &'static str {
+        self.preset_label
+    }
+
+    pub fn try_take_finished(&self) -> Option<ExportRunSummary> {
+        match self.rx.try_recv() {
+            Ok(summary) => Some(summary),
+            Err(mpsc::TryRecvError::Disconnected) => Some(ExportRunSummary {
+                ok: false,
+                cancelled: false,
+                headline: "Export worker stopped unexpectedly".to_string(),
+                out_dir: Some(self.out_dir.clone()),
+                elapsed_secs: self.started.elapsed().as_secs_f64(),
+                files: Vec::new(),
+                manifest_path: None,
+                loop_qa: None,
+                intro_qa: None,
+                sections: 0,
+                beats: 0,
+                stems: 0,
+                tail_wrapped: false,
+            }),
+            Err(mpsc::TryRecvError::Empty) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -995,6 +1072,421 @@ impl ExportStudioState {
             }
         }
     }
+    /// Estimate `(total_render_passes, stem_count, parallel_workers)` for Music WAV export.
+    pub fn estimated_passes(
+        &self,
+        module: &Module,
+        selected_order: usize,
+    ) -> (usize, usize, usize) {
+        if self.mode != ExportMode::Music || !self.export_wav {
+            return (0, 0, 1);
+        }
+        let (start_o, _) = self.resolved_orders(module, selected_order);
+        let will_split = self.split_intro && start_o > 0;
+        let ch_count = module.channels.min(crate::model::MAX_CHANNELS);
+        let stem_count = match self.stem_mode {
+            ExportStemMode::None => 0,
+            ExportStemMode::Channels => ch_count,
+            ExportStemMode::Groups => {
+                if module.channel_groups.is_empty() {
+                    ch_count
+                } else {
+                    let mut covered = vec![false; ch_count];
+                    let mut count = 0usize;
+                    for g in &module.channel_groups {
+                        let g_end = g.start.saturating_add(g.count).min(ch_count);
+                        if g.start < g_end {
+                            count += 1;
+                            for c in g.start..g_end {
+                                covered[c] = true;
+                            }
+                        }
+                    }
+                    count + covered.iter().filter(|&&c| !c).count()
+                }
+            }
+        };
+        let workers = if stem_count > 1 {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(stem_count)
+                .clamp(1, 4)
+        } else {
+            1
+        };
+        let mult = if self.warmup_loop { 2 } else { 1 };
+        let passes = 1 + usize::from(will_split) * 2 + mult * (1 + stem_count);
+        (passes, stem_count, workers)
+    }
+}
+
+fn resolve_out_dir(raw: &str) -> PathBuf {
+    PathBuf::from(if raw.trim().is_empty() {
+        "exports"
+    } else {
+        raw.trim()
+    })
+}
+
+fn fail_summary(msg: String, out_dir: Option<PathBuf>, elapsed_secs: f64) -> ExportRunSummary {
+    ExportRunSummary {
+        ok: false,
+        cancelled: false,
+        headline: msg,
+        out_dir,
+        elapsed_secs,
+        files: Vec::new(),
+        manifest_path: None,
+        loop_qa: None,
+        intro_qa: None,
+        sections: 0,
+        beats: 0,
+        stems: 0,
+        tail_wrapped: false,
+    }
+}
+
+fn cancelled_summary(out_dir: Option<PathBuf>, elapsed_secs: f64) -> ExportRunSummary {
+    ExportRunSummary {
+        ok: false,
+        cancelled: true,
+        headline: "Export cancelled — temp files cleaned up.".to_string(),
+        out_dir,
+        elapsed_secs,
+        files: Vec::new(),
+        manifest_path: None,
+        loop_qa: None,
+        intro_qa: None,
+        sections: 0,
+        beats: 0,
+        stems: 0,
+        tail_wrapped: false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_music_export_core(
+    st: ExportStudioState,
+    module: Module,
+    mix: MixSnapshot,
+    limiter_enabled: bool,
+    limiter_ceiling_db: f32,
+    selected_order: usize,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(ExportProgressSnapshot) + Sync,
+) -> ExportRunSummary {
+    let started = Instant::now();
+    let out_dir = resolve_out_dir(&st.out_dir);
+    if let Err(e) = std::fs::create_dir_all(&out_dir) {
+        return fail_summary(
+            format!("Cannot create folder: {e}"),
+            Some(out_dir),
+            started.elapsed().as_secs_f64(),
+        );
+    }
+
+    let pfx = st.effective_prefix(&module);
+    let (start_order, end_order) = st.resolved_orders(&module, selected_order);
+    let mut files = Vec::new();
+    let mut manifest_path = None;
+    let mut loop_qa = None;
+    let mut intro_qa = None;
+    let mut sections = 0;
+    let mut beats = 0;
+    let mut stems = 0;
+    let mut tail_wrapped = false;
+
+    if st.export_wav {
+        let opts = LoopExportOptions {
+            sample_rate: st.sample_rate,
+            max_seconds: 600.0,
+            warmup_loop: st.warmup_loop,
+            split_intro: st.split_intro,
+            loop_start_order: Some(start_order),
+            loop_end_order: Some(end_order),
+            export_stems: st.stem_mode != ExportStemMode::None,
+            stem_by_group: st.stem_mode == ExportStemMode::Groups,
+            write_manifest: st.write_manifest,
+            profile: st.preset.target_tag().to_string(),
+            emit_engine_helpers: st.emit_engine_helpers,
+            mix,
+            limiter_enabled,
+            limiter_ceiling_db,
+        };
+        match export_audio_pack_with_control(&module, &out_dir, &pfx, &opts, cancel, &on_progress) {
+            Ok(res) => {
+                if let Some(ip) = res.intro_path {
+                    files.push(ip);
+                }
+                files.push(res.loop_path);
+                for s in &res.stems {
+                    files.push(s.path.clone());
+                }
+                for h in res.helper_files {
+                    files.push(h);
+                }
+                manifest_path = res.manifest_path;
+                loop_qa = Some(res.loop_qa);
+                intro_qa = res.intro_qa;
+                sections = res.sections.len();
+                beats = res.beat_frames.len();
+                stems = res.stems.len();
+                tail_wrapped = res.tail_wrapped;
+            }
+            Err(ExportPackError::Cancelled) => {
+                return cancelled_summary(Some(out_dir), started.elapsed().as_secs_f64());
+            }
+            Err(ExportPackError::Error(e)) => {
+                return fail_summary(
+                    e.to_string(),
+                    Some(out_dir),
+                    started.elapsed().as_secs_f64(),
+                );
+            }
+        }
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        return cancelled_summary(Some(out_dir), started.elapsed().as_secs_f64());
+    }
+
+    if st.export_project {
+        on_progress(ExportProgressSnapshot {
+            stage: "Saving .ltstudio project...".to_string(),
+            current_file: format!("{pfx}.ltstudio"),
+            fraction: 0.96,
+            elapsed_secs: started.elapsed().as_secs_f64(),
+            workers: 1,
+            ..Default::default()
+        });
+        let p = out_dir.join(format!("{pfx}.ltstudio"));
+        if let Err(e) = write_project(&p, &module) {
+            return fail_summary(
+                e.to_string(),
+                Some(out_dir),
+                started.elapsed().as_secs_f64(),
+            );
+        }
+        files.push(p);
+    }
+    if st.export_xm {
+        on_progress(ExportProgressSnapshot {
+            stage: "Saving .xm module...".to_string(),
+            current_file: format!("{pfx}.xm"),
+            fraction: 0.97,
+            elapsed_secs: started.elapsed().as_secs_f64(),
+            workers: 1,
+            ..Default::default()
+        });
+        let p = out_dir.join(format!("{pfx}.xm"));
+        if let Err(e) = crate::save_module(&p, &module) {
+            return fail_summary(
+                e.to_string(),
+                Some(out_dir),
+                started.elapsed().as_secs_f64(),
+            );
+        }
+        files.push(p);
+    }
+    if st.export_mod {
+        on_progress(ExportProgressSnapshot {
+            stage: "Saving .mod module...".to_string(),
+            current_file: format!("{pfx}.mod"),
+            fraction: 0.98,
+            elapsed_secs: started.elapsed().as_secs_f64(),
+            workers: 1,
+            ..Default::default()
+        });
+        let p = out_dir.join(format!("{pfx}.mod"));
+        if let Err(e) = modfile::save_mod(&p, &module) {
+            return fail_summary(
+                e.to_string(),
+                Some(out_dir),
+                started.elapsed().as_secs_f64(),
+            );
+        }
+        files.push(p);
+    }
+    if st.export_midi {
+        on_progress(ExportProgressSnapshot {
+            stage: "Saving .mid file...".to_string(),
+            current_file: format!("{pfx}.mid"),
+            fraction: 0.99,
+            elapsed_secs: started.elapsed().as_secs_f64(),
+            workers: 1,
+            ..Default::default()
+        });
+        let p = out_dir.join(format!("{pfx}.mid"));
+        let scope = if st.range == ExportRange::CurrentPattern {
+            MidiExportScope::Pattern {
+                pattern: module.pattern_for_order(selected_order),
+            }
+        } else {
+            MidiExportScope::Song
+        };
+        match export_midi(
+            &module,
+            &MidiExportOptions {
+                scope,
+                ..MidiExportOptions::default()
+            },
+        ) {
+            Ok(res) => {
+                if let Err(e) = write_file_atomic(&p, &res.bytes) {
+                    return fail_summary(
+                        e.to_string(),
+                        Some(out_dir),
+                        started.elapsed().as_secs_f64(),
+                    );
+                }
+                files.push(p);
+            }
+            Err(e) => {
+                return fail_summary(e, Some(out_dir), started.elapsed().as_secs_f64());
+            }
+        }
+    }
+
+    let elapsed = started.elapsed().as_secs_f64();
+    if files.is_empty() && manifest_path.is_none() {
+        return fail_summary(
+            "Select at least one output format".to_string(),
+            Some(out_dir),
+            elapsed,
+        );
+    }
+    let count = files.len() + usize::from(manifest_path.is_some());
+    let headline = format!(
+        "Exported {count} file(s) in {elapsed:.1}s ({})",
+        st.preset.label()
+    );
+    ExportRunSummary {
+        ok: true,
+        cancelled: false,
+        headline,
+        out_dir: Some(out_dir),
+        elapsed_secs: elapsed,
+        files,
+        manifest_path,
+        loop_qa,
+        intro_qa,
+        sections,
+        beats,
+        stems,
+        tail_wrapped,
+    }
+}
+
+fn run_variations_export_core(
+    st: ExportStudioState,
+    module: Option<Module>,
+    selected_instrument: u8,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(ExportProgressSnapshot),
+) -> ExportRunSummary {
+    let started = Instant::now();
+    let out_dir = resolve_out_dir(&st.out_dir);
+    let opts = VariationOptions {
+        count: st.sfx_count,
+        seed: st.sfx_seed,
+        pitch_jitter_st: st.sfx_pitch_jitter,
+        tone_jitter: st.sfx_tone_jitter,
+        decay_jitter: st.sfx_decay_jitter,
+        trim_silence: st.sfx_trim,
+        normalize_db: Some(st.sfx_norm_db),
+        write_manifest: st.sfx_manifest,
+        target_sample_rate: st.sfx_sample_rate,
+    };
+    let (result, label) = match st.sfx_source {
+        ExportSfxSource::Preset => {
+            let count = synth::preset_count();
+            if count == 0 {
+                return fail_summary(
+                    "No Sound Lab presets available".to_string(),
+                    Some(out_dir),
+                    started.elapsed().as_secs_f64(),
+                );
+            }
+            let idx = st.sfx_preset_idx % count;
+            let info = synth::preset_info(idx);
+            let params = synth::preset_params(idx);
+            let pfx = st.effective_sfx_prefix();
+            (
+                export_sound_variations_with_control(
+                    &params,
+                    &pfx,
+                    Path::new(&out_dir),
+                    &opts,
+                    cancel,
+                    &on_progress,
+                ),
+                format!("preset '{}'", info.name),
+            )
+        }
+        _ => {
+            let Some(module) = module else {
+                return fail_summary(
+                    "Missing module for instrument export".to_string(),
+                    Some(out_dir),
+                    started.elapsed().as_secs_f64(),
+                );
+            };
+            let slots = st.sfx_target_slots(&module, selected_instrument);
+            let prefix_override = if st.sfx_prefix.trim().is_empty() {
+                None
+            } else {
+                Some(st.sfx_prefix.as_str())
+            };
+            let src_label = match st.sfx_source {
+                ExportSfxSource::CurrentInstrument => "current instrument".to_string(),
+                ExportSfxSource::InstrumentGroup(gi) => module
+                    .instrument_groups
+                    .get(gi)
+                    .map(|g| format!("group '{}'", g.name))
+                    .unwrap_or_else(|| "group".to_string()),
+                ExportSfxSource::AllInstruments => format!("{} instrument(s)", slots.len()),
+                ExportSfxSource::Preset => unreachable!(),
+            };
+            (
+                export_instrument_oneshots_with_control(
+                    &module,
+                    &slots,
+                    prefix_override,
+                    Path::new(&out_dir),
+                    &opts,
+                    cancel,
+                    &on_progress,
+                ),
+                src_label,
+            )
+        }
+    };
+    let elapsed = started.elapsed().as_secs_f64();
+    match result {
+        Ok((entries, manifest_path)) => {
+            let files: Vec<PathBuf> = entries.into_iter().map(|e| e.path).collect();
+            let n = files.len();
+            let headline = format!("Exported {n} one-shot(s) in {elapsed:.1}s ({label})");
+            ExportRunSummary {
+                ok: true,
+                cancelled: false,
+                headline,
+                out_dir: Some(out_dir),
+                elapsed_secs: elapsed,
+                files,
+                manifest_path,
+                loop_qa: None,
+                intro_qa: None,
+                sections: 0,
+                beats: 0,
+                stems: 0,
+                tail_wrapped: false,
+            }
+        }
+        Err(ExportPackError::Cancelled) => cancelled_summary(Some(out_dir), elapsed),
+        Err(ExportPackError::Error(e)) => fail_summary(e.to_string(), Some(out_dir), elapsed),
+    }
 }
 
 impl App {
@@ -1012,6 +1504,148 @@ impl App {
         }
     }
 
+    /// Launch the active Export Studio job on a background thread (non-blocking,
+    /// cancellable, live progress). Used by the GUI `EXPORT NOW` button.
+    pub fn export_start_active(&mut self) {
+        if self.export_studio_job.is_some() {
+            return;
+        }
+        let st = self.export_studio.clone();
+        let out_dir = resolve_out_dir(&st.out_dir);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(Mutex::new(ExportProgressSnapshot {
+            stage: "Preparing export...".to_string(),
+            fraction: 0.0,
+            ..Default::default()
+        }));
+        let (tx, rx) = mpsc::channel();
+        let mode = st.mode;
+        let preset_label = st.preset.label();
+        let started = Instant::now();
+
+        let worker_cancel = Arc::clone(&cancel);
+        let worker_progress = Arc::clone(&progress);
+
+        match mode {
+            ExportMode::Music => {
+                let (module, mix, limiter_enabled, limiter_ceiling_db) = {
+                    let eng = self.lock();
+                    let ceiling_db = if eng.limiter_ceiling() <= 1e-5 {
+                        -24.0
+                    } else {
+                        20.0 * eng.limiter_ceiling().log10()
+                    };
+                    (
+                        eng.module.clone(),
+                        eng.mix_snapshot(),
+                        eng.limiter_enabled(),
+                        ceiling_db,
+                    )
+                };
+                let sel_order = self.selected_order;
+                std::thread::spawn(move || {
+                    let summary = run_music_export_core(
+                        st,
+                        module,
+                        mix,
+                        limiter_enabled,
+                        limiter_ceiling_db,
+                        sel_order,
+                        &worker_cancel,
+                        |snap| {
+                            *worker_progress.lock().unwrap_or_else(|e| e.into_inner()) = snap;
+                        },
+                    );
+                    let _ = tx.send(summary);
+                });
+                self.set_status(format!("Exporting ({preset_label}) in background..."));
+            }
+            ExportMode::Variations => {
+                let module = if st.sfx_source == ExportSfxSource::Preset {
+                    None
+                } else {
+                    Some(self.lock().module.clone())
+                };
+                let sel_ins = self.selected_instrument;
+                std::thread::spawn(move || {
+                    let summary =
+                        run_variations_export_core(st, module, sel_ins, &worker_cancel, |snap| {
+                            *worker_progress.lock().unwrap_or_else(|e| e.into_inner()) = snap;
+                        });
+                    let _ = tx.send(summary);
+                });
+                self.set_status("Generating variation pack in background...");
+            }
+        }
+
+        self.export_studio_job = Some(ExportStudioJobHandle {
+            cancel,
+            progress,
+            rx,
+            out_dir,
+            mode,
+            preset_label,
+            started,
+        });
+    }
+
+    pub fn export_cancel(&mut self) {
+        if let Some(job) = &self.export_studio_job {
+            job.cancel();
+            self.set_status("Cancelling export...");
+        }
+    }
+
+    /// Poll the background Export Studio job once per UI frame. Returns `true`
+    /// when the job finishes (completed, cancelled, or failed).
+    pub fn poll_export_studio(&mut self) -> bool {
+        let Some(summary) = self
+            .export_studio_job
+            .as_ref()
+            .and_then(|j| j.try_take_finished())
+        else {
+            return false;
+        };
+        self.export_studio_job = None;
+        if summary.ok {
+            if let Some(dir) = &summary.out_dir {
+                self.set_status(format!("{} -> {}", summary.headline, dir.display()));
+            } else {
+                self.set_status(summary.headline.clone());
+            }
+        } else if summary.cancelled {
+            self.set_status("Export cancelled");
+        } else {
+            self.set_status(format!("Export failed: {}", summary.headline));
+        }
+        self.export_studio.last_run = Some(summary);
+        true
+    }
+
+    /// Open the export folder in the OS file manager (best-effort, non-blocking).
+    pub fn export_open_folder(&self, path: &Path) {
+        let target = if path.is_dir() {
+            path.to_path_buf()
+        } else {
+            path.parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| path.to_path_buf())
+        };
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("explorer").arg(&target).spawn();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg(&target).spawn();
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+        }
+    }
+
+    /// Run the active Export Studio export synchronously (useful for tests/CLI).
     pub fn export_run_active(&mut self) {
         match self.export_studio.mode {
             ExportMode::Music => self.export_run_music(),
@@ -1035,272 +1669,48 @@ impl App {
                 ceiling_db,
             )
         };
-        let out_dir = PathBuf::from(if st.out_dir.trim().is_empty() {
-            "exports"
+        let summary = run_music_export_core(
+            st,
+            module,
+            mix,
+            limiter_enabled,
+            limiter_ceiling_db,
+            self.selected_order,
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        if summary.ok {
+            if let Some(dir) = &summary.out_dir {
+                self.set_status(format!("{} -> {}", summary.headline, dir.display()));
+            }
         } else {
-            st.out_dir.trim()
-        });
-        if let Err(e) = std::fs::create_dir_all(&out_dir) {
-            self.export_studio.last_run = Some(ExportRunSummary {
-                ok: false,
-                headline: format!("Cannot create folder: {e}"),
-                files: Vec::new(),
-                manifest_path: None,
-                loop_qa: None,
-                intro_qa: None,
-                sections: 0,
-                beats: 0,
-                stems: 0,
-                tail_wrapped: false,
-            });
-            self.set_status(format!("Export failed: {e}"));
-            return;
+            self.set_status(format!("Export failed: {}", summary.headline));
         }
-
-        let pfx = st.effective_prefix(&module);
-        let (start_order, end_order) = st.resolved_orders(&module, self.selected_order);
-        let mut files = Vec::new();
-        let mut manifest_path = None;
-        let mut loop_qa = None;
-        let mut intro_qa = None;
-        let mut sections = 0;
-        let mut beats = 0;
-        let mut stems = 0;
-        let mut tail_wrapped = false;
-
-        let fail = |app: &mut App, msg: String| {
-            app.export_studio.last_run = Some(ExportRunSummary {
-                ok: false,
-                headline: msg.clone(),
-                files: Vec::new(),
-                manifest_path: None,
-                loop_qa: None,
-                intro_qa: None,
-                sections: 0,
-                beats: 0,
-                stems: 0,
-                tail_wrapped: false,
-            });
-            app.set_status(format!("Export failed: {msg}"));
-        };
-
-        if st.export_wav {
-            let opts = LoopExportOptions {
-                sample_rate: st.sample_rate,
-                max_seconds: 600.0,
-                warmup_loop: st.warmup_loop,
-                split_intro: st.split_intro,
-                loop_start_order: Some(start_order),
-                loop_end_order: Some(end_order),
-                export_stems: st.stem_mode != ExportStemMode::None,
-                stem_by_group: st.stem_mode == ExportStemMode::Groups,
-                write_manifest: st.write_manifest,
-                profile: st.preset.target_tag().to_string(),
-                emit_engine_helpers: st.emit_engine_helpers,
-                mix,
-                limiter_enabled,
-                limiter_ceiling_db,
-            };
-            match export_audio_pack(&module, &out_dir, &pfx, &opts) {
-                Ok(res) => {
-                    if let Some(ip) = res.intro_path {
-                        files.push(ip);
-                    }
-                    files.push(res.loop_path);
-                    for s in &res.stems {
-                        files.push(s.path.clone());
-                    }
-                    for h in res.helper_files {
-                        files.push(h);
-                    }
-                    manifest_path = res.manifest_path;
-                    loop_qa = Some(res.loop_qa);
-                    intro_qa = res.intro_qa;
-                    sections = res.sections.len();
-                    beats = res.beat_frames.len();
-                    stems = res.stems.len();
-                    tail_wrapped = res.tail_wrapped;
-                }
-                Err(e) => {
-                    fail(self, e.to_string());
-                    return;
-                }
-            }
-        }
-        if st.export_project {
-            let p = out_dir.join(format!("{pfx}.ltstudio"));
-            if let Err(e) = write_project(&p, &module) {
-                fail(self, e.to_string());
-                return;
-            }
-            files.push(p);
-        }
-        if st.export_xm {
-            let p = out_dir.join(format!("{pfx}.xm"));
-            if let Err(e) = crate::save_module(&p, &module) {
-                fail(self, e.to_string());
-                return;
-            }
-            files.push(p);
-        }
-        if st.export_mod {
-            let p = out_dir.join(format!("{pfx}.mod"));
-            if let Err(e) = modfile::save_mod(&p, &module) {
-                fail(self, e.to_string());
-                return;
-            }
-            files.push(p);
-        }
-        if st.export_midi {
-            let p = out_dir.join(format!("{pfx}.mid"));
-            let scope = if st.range == ExportRange::CurrentPattern {
-                MidiExportScope::Pattern {
-                    pattern: module.pattern_for_order(self.selected_order),
-                }
-            } else {
-                MidiExportScope::Song
-            };
-            match export_midi(
-                &module,
-                &MidiExportOptions {
-                    scope,
-                    ..MidiExportOptions::default()
-                },
-            ) {
-                Ok(res) => {
-                    if let Err(e) = write_file_atomic(&p, &res.bytes) {
-                        fail(self, e.to_string());
-                        return;
-                    }
-                    files.push(p);
-                }
-                Err(e) => {
-                    fail(self, e);
-                    return;
-                }
-            }
-        }
-
-        if files.is_empty() && manifest_path.is_none() {
-            fail(self, "Select at least one output format".to_string());
-            return;
-        }
-        let count = files.len() + usize::from(manifest_path.is_some());
-        let headline = format!("Exported {count} file(s) ({})", st.preset.label());
-        self.set_status(format!("{headline} -> {}", out_dir.display()));
-        self.export_studio.last_run = Some(ExportRunSummary {
-            ok: true,
-            headline,
-            files,
-            manifest_path,
-            loop_qa,
-            intro_qa,
-            sections,
-            beats,
-            stems,
-            tail_wrapped,
-        });
+        self.export_studio.last_run = Some(summary);
     }
 
     pub fn export_run_variations(&mut self) {
         let st = self.export_studio.clone();
-        let out_dir = PathBuf::from(if st.out_dir.trim().is_empty() {
-            "exports"
+        let module = if st.sfx_source == ExportSfxSource::Preset {
+            None
         } else {
-            st.out_dir.trim()
-        });
-        let opts = VariationOptions {
-            count: st.sfx_count,
-            seed: st.sfx_seed,
-            pitch_jitter_st: st.sfx_pitch_jitter,
-            tone_jitter: st.sfx_tone_jitter,
-            decay_jitter: st.sfx_decay_jitter,
-            trim_silence: st.sfx_trim,
-            normalize_db: Some(st.sfx_norm_db),
-            write_manifest: st.sfx_manifest,
-            target_sample_rate: st.sfx_sample_rate,
+            Some(self.lock().module.clone())
         };
-        let (result, label) = match st.sfx_source {
-            ExportSfxSource::Preset => {
-                let count = synth::preset_count();
-                if count == 0 {
-                    return;
-                }
-                let idx = st.sfx_preset_idx % count;
-                let info = synth::preset_info(idx);
-                let params = synth::preset_params(idx);
-                let pfx = st.effective_sfx_prefix();
-                (
-                    export_sound_variations(&params, &pfx, Path::new(&out_dir), &opts),
-                    format!("preset '{}'", info.name),
-                )
+        let summary = run_variations_export_core(
+            st,
+            module,
+            self.selected_instrument,
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        if summary.ok {
+            if let Some(dir) = &summary.out_dir {
+                self.set_status(format!("{} -> {}", summary.headline, dir.display()));
             }
-            _ => {
-                let module = self.lock().module.clone();
-                let slots = st.sfx_target_slots(&module, self.selected_instrument);
-                let prefix_override = if st.sfx_prefix.trim().is_empty() {
-                    None
-                } else {
-                    Some(st.sfx_prefix.as_str())
-                };
-                let src_label = match st.sfx_source {
-                    ExportSfxSource::CurrentInstrument => "current instrument".to_string(),
-                    ExportSfxSource::InstrumentGroup(gi) => module
-                        .instrument_groups
-                        .get(gi)
-                        .map(|g| format!("group '{}'", g.name))
-                        .unwrap_or_else(|| "group".to_string()),
-                    ExportSfxSource::AllInstruments => format!("{} instrument(s)", slots.len()),
-                    ExportSfxSource::Preset => unreachable!(),
-                };
-                (
-                    export_instrument_oneshots(
-                        &module,
-                        &slots,
-                        prefix_override,
-                        Path::new(&out_dir),
-                        &opts,
-                    ),
-                    src_label,
-                )
-            }
-        };
-        match result {
-            Ok((entries, manifest_path)) => {
-                let files: Vec<PathBuf> = entries.into_iter().map(|e| e.path).collect();
-                let n = files.len();
-                let headline = format!("Exported {n} one-shot(s) ({label})");
-                self.set_status(format!("{headline} -> {}", out_dir.display()));
-                self.export_studio.last_run = Some(ExportRunSummary {
-                    ok: true,
-                    headline,
-                    files,
-                    manifest_path,
-                    loop_qa: None,
-                    intro_qa: None,
-                    sections: 0,
-                    beats: 0,
-                    stems: 0,
-                    tail_wrapped: false,
-                });
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                self.set_status(format!("One-shot export failed: {msg}"));
-                self.export_studio.last_run = Some(ExportRunSummary {
-                    ok: false,
-                    headline: msg,
-                    files: Vec::new(),
-                    manifest_path: None,
-                    loop_qa: None,
-                    intro_qa: None,
-                    sections: 0,
-                    beats: 0,
-                    stems: 0,
-                    tail_wrapped: false,
-                });
-            }
+        } else {
+            self.set_status(format!("One-shot export failed: {}", summary.headline));
         }
+        self.export_studio.last_run = Some(summary);
     }
 
     pub fn export_preview_sfx_preset(&mut self) {

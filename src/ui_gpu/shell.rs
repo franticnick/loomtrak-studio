@@ -2650,6 +2650,14 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     );
     child_ui.spacing_mut().item_spacing.x = 3.0;
     child_ui.add_space(2.0);
+    let exp_tab_lbl;
+    let export_label = if let Some(job) = &app.export_studio_job {
+        let pct = (job.snapshot().fraction * 100.0).round().clamp(0.0, 99.0) as u32;
+        exp_tab_lbl = format!("EXPORT {pct}%");
+        exp_tab_lbl.as_str()
+    } else {
+        "EXPORT"
+    };
     let tabs: [(&str, Screen); 9] = [
         ("F2 PATTERN", Screen::Pattern),
         ("F3 INST", Screen::Instrument),
@@ -2657,7 +2665,7 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         ("F12 SONG", Screen::Orders),
         ("ARRANGER", Screen::Arranger),
         ("JAM", Screen::Jam),
-        ("EXPORT", Screen::Export),
+        (export_label, Screen::Export),
         ("VIS", Screen::Visualizer),
         ("HELP", Screen::Help),
     ];
@@ -2665,16 +2673,19 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         let active =
             app.screen == *scr || (*scr == Screen::Instrument && app.screen == Screen::Sample);
         let action = Action::Tab(*scr);
+        let fg = if *scr == Screen::Export && app.export_studio_job.is_some() {
+            Some(pal.lgreen)
+        } else if active {
+            Some(pal.yellow)
+        } else {
+            Some(pal.lgray)
+        };
         let resp = bevel_button(
             &mut child_ui,
             label,
             pal,
             active,
-            if active {
-                Some(pal.yellow)
-            } else {
-                Some(pal.lgray)
-            },
+            fg,
             None,
             Vec2::new(40.0 * sc, btn_h),
             fs - 0.5,

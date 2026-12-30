@@ -5,14 +5,241 @@
 //! editors, and game-audio pipelines without cluttering the desktop DAW UI.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::engine::{Engine, MixSnapshot};
-use crate::error::{format_err, Result};
+use crate::error::{format_err, Ft2Error, Result};
 use crate::json::Json;
 use crate::model::{Module, Pcm, Sample, Storage, JAM_ROOT_NAMES, MAX_CHANNELS};
 use crate::project::write_file_atomic;
 use crate::synth::{self, SoundModel, SoundParams};
 use crate::wav::{write_sample_wav, WavStreamWriter};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Error returned by cancellable audio-pack / variation export functions.
+#[derive(Debug)]
+pub enum ExportPackError {
+    Cancelled,
+    Error(Ft2Error),
+}
+
+impl From<Ft2Error> for ExportPackError {
+    fn from(e: Ft2Error) -> Self {
+        Self::Error(e)
+    }
+}
+
+impl From<std::io::Error> for ExportPackError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Error(Ft2Error::Io(e))
+    }
+}
+
+impl std::fmt::Display for ExportPackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => write!(f, "export cancelled"),
+            Self::Error(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for ExportPackError {}
+
+/// Live progress snapshot emitted during background audio-pack or variation export.
+#[derive(Clone, Debug, Default)]
+pub struct ExportProgressSnapshot {
+    pub stage: String,
+    pub current_file: String,
+    pub fraction: f32,
+    pub step_index: usize,
+    pub total_steps: usize,
+    pub frames_done: u64,
+    pub frames_total: u64,
+    pub elapsed_secs: f64,
+    pub eta_secs: Option<f64>,
+    pub completed_files: Vec<String>,
+    pub workers: usize,
+    pub cancelling: bool,
+}
+
+impl ExportProgressSnapshot {
+    fn with_eta(mut self, started: Instant) -> Self {
+        let elapsed = started.elapsed().as_secs_f64();
+        self.elapsed_secs = elapsed;
+        let f = self.fraction.clamp(0.0, 1.0) as f64;
+        self.eta_secs = if f >= 0.03 && elapsed >= 0.4 && f < 0.999 {
+            Some((elapsed * (1.0 - f) / f).max(0.0))
+        } else {
+            None
+        };
+        self
+    }
+}
+
+/// Streaming O(1)-memory accumulator matching [`LoopQaReport::analyze_stereo`].
+struct LoopQaAccumulator {
+    rate: u32,
+    frames: u64,
+    peak: f32,
+    sum_sq: f64,
+    sum: f64,
+    clip_samples: u64,
+    first_active: Option<u64>,
+    last_active: u64,
+    first_l: f32,
+    first_r: f32,
+    last_l: f32,
+    last_r: f32,
+}
+
+impl LoopQaAccumulator {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            rate: sample_rate.max(1),
+            frames: 0,
+            peak: 0.0,
+            sum_sq: 0.0,
+            sum: 0.0,
+            clip_samples: 0,
+            first_active: None,
+            last_active: 0,
+            first_l: 0.0,
+            first_r: 0.0,
+            last_l: 0.0,
+            last_r: 0.0,
+        }
+    }
+
+    fn push_interleaved(&mut self, pcm: &[f32]) {
+        for frame in pcm.chunks_exact(2) {
+            let l = frame[0];
+            let r = frame[1];
+            if self.frames == 0 {
+                self.first_l = l;
+                self.first_r = r;
+            }
+            self.last_l = l;
+            self.last_r = r;
+            let f_peak = l.abs().max(r.abs());
+            if f_peak > self.peak {
+                self.peak = f_peak;
+            }
+            if l.abs() >= 0.9999 {
+                self.clip_samples += 1;
+            }
+            if r.abs() >= 0.9999 {
+                self.clip_samples += 1;
+            }
+            self.sum_sq += (l as f64) * (l as f64) + (r as f64) * (r as f64);
+            self.sum += l as f64 + r as f64;
+            if f_peak > SILENCE_THRESH {
+                if self.first_active.is_none() {
+                    self.first_active = Some(self.frames);
+                }
+                self.last_active = self.frames;
+            }
+            self.frames += 1;
+        }
+    }
+
+    fn finish(self) -> LoopQaReport {
+        if self.frames == 0 {
+            return LoopQaReport {
+                frames: 0,
+                seconds: 0.0,
+                sample_rate: self.rate,
+                peak_db: -120.0,
+                rms_db: -120.0,
+                dc_offset: 0.0,
+                clip_samples: 0,
+                seam_delta: 0.0,
+                seam_db: -120.0,
+                click_warning: false,
+                leading_silence_frames: 0,
+                trailing_silence_frames: 0,
+            };
+        }
+        let n_samples = (self.frames * 2) as f64;
+        let rms = (self.sum_sq / n_samples).sqrt() as f32;
+        let dc_offset = (self.sum / n_samples) as f32;
+        let seam_delta = (self.last_l - self.first_l)
+            .abs()
+            .max((self.last_r - self.first_r).abs());
+        let seam_db = amp_to_db(seam_delta);
+        let (leading_silence_frames, trailing_silence_frames) = match self.first_active {
+            Some(first) => (first, self.frames.saturating_sub(self.last_active + 1)),
+            None => (self.frames, 0),
+        };
+        LoopQaReport {
+            frames: self.frames,
+            seconds: self.frames as f64 / self.rate as f64,
+            sample_rate: self.rate,
+            peak_db: amp_to_db(self.peak),
+            rms_db: amp_to_db(rms),
+            dc_offset,
+            clip_samples: self.clip_samples,
+            seam_delta,
+            seam_db,
+            click_warning: seam_db > CLICK_SEAM_THRESH_DB,
+            leading_silence_frames,
+            trailing_silence_frames,
+        }
+    }
+}
+
+/// Guard that deletes a temporary export file unless explicitly disarmed after rename.
+struct TempFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl TempFileGuard {
+    fn for_target(target: &Path) -> PathBuf {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "export.wav".to_string());
+        target.with_file_name(format!(".{name}.lt_tmp_{pid}_{seq}"))
+    }
+
+    fn new(path: PathBuf) -> Self {
+        Self { path, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn channel_has_events(module: &Module, ch: usize) -> bool {
+    if ch >= module.channels {
+        return false;
+    }
+    for slot in 0..module.orders.len() {
+        let pat_idx = module.pattern_for_order(slot);
+        let rows = module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
+        for row in 0..rows {
+            if !module.arranger_cell(slot, ch, row).is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 const CHUNK_FRAMES: usize = 1024;
 const SILENCE_THRESH: f32 = 1e-4;
@@ -435,7 +662,7 @@ fn configure_engine(
 
 /// Measure the exact frame count of one pass of `scoped_module` plus exact
 /// per-order section markers and beat positions.
-fn measure_pass(
+fn measure_pass_with_control(
     module: &Module,
     start_order: usize,
     rate: u32,
@@ -443,7 +670,9 @@ fn measure_pass(
     mix: &MixSnapshot,
     limiter_enabled: bool,
     limiter_ceiling_db: f32,
-) -> (usize, Vec<SectionMarker>, Vec<u64>) {
+    cancel: &AtomicBool,
+    mut on_chunk: impl FnMut(usize),
+) -> std::result::Result<(usize, Vec<SectionMarker>, Vec<u64>), ExportPackError> {
     let mut eng = configure_engine(
         module.clone(),
         rate,
@@ -466,7 +695,11 @@ fn measure_pass(
     // Step in small chunks (exact order/beat boundaries within 1 row accuracy).
     const STEP: usize = 64;
     let mut step_buf = [0.0f32; STEP * 2];
+    let mut since_report = 0usize;
     while eng.playing && frame < max_frames {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportPackError::Cancelled);
+        }
         let take = (max_frames - frame).min(STEP);
         if take == STEP {
             eng.render(&mut step_buf);
@@ -494,6 +727,14 @@ fn measure_pass(
             last_beat_row = Some((eng.song_pos, eng.row));
         }
         frame += take;
+        since_report += take;
+        if since_report >= CHUNK_FRAMES * 4 {
+            on_chunk(since_report);
+            since_report = 0;
+        }
+    }
+    if since_report > 0 {
+        on_chunk(since_report);
     }
     let frames_len = (frame as u64).saturating_sub(sec_start);
     if frames_len > 0 || sections.is_empty() {
@@ -507,12 +748,14 @@ fn measure_pass(
             seconds: frames_len as f64 / rate as f64,
         });
     }
-    (frame.max(1), sections, beat_frames)
+    Ok((frame.max(1), sections, beat_frames))
 }
 
-/// Render `frames` stereo frames of `module` with optional tail-wrapping
-/// warm-up pass (keeps reverb/delay/filter/limiter state intact across the seam!).
-fn render_loop_pcm(
+/// Stream a rendered loop directly to `out_path` via a temp file + atomic rename,
+/// computing [`LoopQaReport`] in O(1) memory with chunk-level cancellation.
+/// Returns `Ok(None)` when `skip_if_silent` is set and the render peak is `<= -80 dBFS`.
+#[allow(clippy::too_many_arguments)]
+fn render_loop_to_wav_with_control(
     module: &Module,
     rate: u32,
     loop_frames: usize,
@@ -521,7 +764,14 @@ fn render_loop_pcm(
     limiter_enabled: bool,
     limiter_ceiling_db: f32,
     solo_channels: Option<&[usize]>,
-) -> Vec<f32> {
+    out_path: &Path,
+    skip_if_silent: bool,
+    cancel: &AtomicBool,
+    on_frames: impl Fn(u64, bool),
+) -> std::result::Result<Option<LoopQaReport>, ExportPackError> {
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut eng = configure_engine(
         module.clone(),
         rate,
@@ -537,31 +787,58 @@ fn render_loop_pcm(
     if warmup {
         let mut left = loop_frames;
         while left > 0 {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ExportPackError::Cancelled);
+            }
             let take = left.min(CHUNK_FRAMES);
             eng.render(&mut chunk[..take * 2]);
             left -= take;
+            on_frames(take as u64, true);
         }
     }
 
-    let mut out = Vec::with_capacity(loop_frames * 2);
+    let tmp_path = TempFileGuard::for_target(out_path);
+    let mut guard = TempFileGuard::new(tmp_path.clone());
+    let mut writer = WavStreamWriter::create_new(&tmp_path, rate)?;
+    let mut qa_acc = LoopQaAccumulator::new(rate);
+
     let mut left = loop_frames;
     while left > 0 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportPackError::Cancelled);
+        }
         let take = left.min(CHUNK_FRAMES);
-        eng.render(&mut chunk[..take * 2]);
-        out.extend_from_slice(&chunk[..take * 2]);
+        let slice = &mut chunk[..take * 2];
+        eng.render(slice);
+        qa_acc.push_interleaved(slice);
+        writer.write_interleaved(slice)?;
         left -= take;
+        on_frames(take as u64, false);
     }
-    out
-}
-
-fn write_stereo_wav(path: &Path, rate: u32, pcm: &[f32]) -> Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut writer = WavStreamWriter::create(path, rate)?;
-    writer.write_interleaved(pcm)?;
     writer.finish()?;
-    Ok(())
+
+    let qa = qa_acc.finish();
+    if skip_if_silent && qa.peak_db <= -80.0 {
+        // TempFileGuard drops and deletes the temp file cleanly.
+        return Ok(None);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(ExportPackError::Cancelled);
+    }
+    // Atomic replacement (on Windows remove existing first if rename won't overwrite).
+    if let Err(err) = std::fs::rename(&tmp_path, out_path) {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::fs::remove_file(out_path);
+            std::fs::rename(&tmp_path, out_path)?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return Err(ExportPackError::Error(Ft2Error::Io(err)));
+        }
+    }
+    guard.disarm();
+    Ok(Some(qa))
 }
 
 /// Export a seamless (optionally tail-wrapped) WAV loop with optional intro
@@ -572,8 +849,35 @@ pub fn export_audio_pack(
     prefix: &str,
     opts: &LoopExportOptions,
 ) -> Result<LoopExportResult> {
+    match export_audio_pack_with_control(
+        module,
+        out_dir,
+        prefix,
+        opts,
+        &AtomicBool::new(false),
+        |_| {},
+    ) {
+        Ok(res) => Ok(res),
+        Err(ExportPackError::Cancelled) => format_err("export cancelled"),
+        Err(ExportPackError::Error(e)) => Err(e),
+    }
+}
+
+/// Cancellable, streaming, parallel-stem variant of [`export_audio_pack`].
+/// Reports live progress snapshots including stage, ETA, and completed files.
+pub fn export_audio_pack_with_control(
+    module: &Module,
+    out_dir: &Path,
+    prefix: &str,
+    opts: &LoopExportOptions,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(ExportProgressSnapshot) + Sync,
+) -> std::result::Result<LoopExportResult, ExportPackError> {
+    let started = Instant::now();
     if module.orders.is_empty() {
-        return format_err("module has no orders to export");
+        return Err(ExportPackError::Error(Ft2Error::Format(
+            "module has no orders to export".into(),
+        )));
     }
     let rate = opts.sample_rate.clamp(8_000, 192_000);
     let max_frames = (opts.max_seconds.clamp(0.1, 7200.0) * rate as f64) as usize;
@@ -590,71 +894,13 @@ pub fn export_audio_pack(
     let safe_prefix = sanitize_stem_name(prefix);
     std::fs::create_dir_all(out_dir)?;
 
-    // Optional intro WAV (`0..start_order`).
-    let (intro_path, intro_qa) = if opts.split_intro && start_order > 0 {
-        let intro_mod = build_scoped_module(module, 0, start_order);
-        let (intro_frames, _, _) = measure_pass(
-            &intro_mod,
-            0,
-            rate,
-            max_frames,
-            &opts.mix,
-            opts.limiter_enabled,
-            opts.limiter_ceiling_db,
-        );
-        let intro_pcm = render_loop_pcm(
-            &intro_mod,
-            rate,
-            intro_frames,
-            false,
-            &opts.mix,
-            opts.limiter_enabled,
-            opts.limiter_ceiling_db,
-            None,
-        );
-        let p = out_dir.join(format!("{safe_prefix}_intro.wav"));
-        write_stereo_wav(&p, rate, &intro_pcm)?;
-        let qa = LoopQaReport::analyze_stereo(&intro_pcm, rate);
-        (Some(p), Some(qa))
-    } else {
-        (None, None)
-    };
-
-    // Main loop pass (`start_order..end_order`).
+    let will_split = opts.split_intro && start_order > 0;
     let loop_mod = build_scoped_module(module, start_order, end_order);
-    let (loop_frames, sections, beat_frames) = measure_pass(
-        &loop_mod,
-        start_order,
-        rate,
-        max_frames,
-        &opts.mix,
-        opts.limiter_enabled,
-        opts.limiter_ceiling_db,
-    );
-    let loop_pcm = render_loop_pcm(
-        &loop_mod,
-        rate,
-        loop_frames,
-        opts.warmup_loop,
-        &opts.mix,
-        opts.limiter_enabled,
-        opts.limiter_ceiling_db,
-        None,
-    );
-    let loop_name = if intro_path.is_some() {
-        format!("{safe_prefix}_loop.wav")
-    } else {
-        format!("{safe_prefix}.wav")
-    };
-    let loop_path = out_dir.join(loop_name);
-    write_stereo_wav(&loop_path, rate, &loop_pcm)?;
-    let loop_qa = LoopQaReport::analyze_stereo(&loop_pcm, rate);
 
-    // Optional phase-aligned seamless stems.
-    let mut stems = Vec::new();
-    if opts.export_stems {
+    // Build stem specs up front and skip completely empty channels immediately.
+    let stem_specs: Vec<(String, &'static str, Vec<usize>)> = if opts.export_stems {
         let ch_count = module.channels.min(MAX_CHANNELS);
-        let stem_specs: Vec<(String, &'static str, Vec<usize>)> =
+        let raw_specs: Vec<(String, &'static str, Vec<usize>)> =
             if opts.stem_by_group && !module.channel_groups.is_empty() {
                 let mut specs = Vec::new();
                 let mut covered = vec![false; ch_count];
@@ -685,32 +931,315 @@ pub fn export_audio_pack(
                     .map(|c| (format!("ch{:02}", c + 1), "channel", vec![c]))
                     .collect()
             };
+        raw_specs
+            .into_iter()
+            .filter(|(_, _, chs)| chs.iter().any(|&c| channel_has_events(&loop_mod, c)))
+            .collect()
+    } else {
+        Vec::new()
+    };
 
-        for (name, kind, chs) in stem_specs {
-            let pcm = render_loop_pcm(
-                &loop_mod,
-                rate,
-                loop_frames,
-                opts.warmup_loop,
-                &opts.mix,
-                opts.limiter_enabled,
-                opts.limiter_ceiling_db,
-                Some(&chs),
-            );
-            let qa = LoopQaReport::analyze_stereo(&pcm, rate);
-            if qa.peak_db <= -80.0 {
-                continue;
+    let workers = if stem_specs.len() > 1 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .min(stem_specs.len())
+            .clamp(1, 4)
+    } else {
+        1
+    };
+
+    let loop_filename = if will_split {
+        format!("{safe_prefix}_loop.wav")
+    } else {
+        format!("{safe_prefix}.wav")
+    };
+    let total_steps =
+        1 + usize::from(will_split) + 1 + stem_specs.len() + usize::from(opts.write_manifest);
+    let completed = Mutex::new(Vec::<String>::new());
+
+    // Estimate total frames up front (updated accurately once measure finishes).
+    let rough_secs = module.rough_duration_secs().max(0.5) as f64;
+    let loop_frac = (end_order.saturating_sub(start_order) as f64 / total_orders as f64).max(0.05);
+    let intro_frac = if will_split {
+        (start_order as f64 / total_orders as f64).max(0.01)
+    } else {
+        0.0
+    };
+    let est_loop_f = (rough_secs * loop_frac * rate as f64) as u64;
+    let est_intro_f = (rough_secs * intro_frac * rate as f64) as u64;
+    let mult = if opts.warmup_loop { 2u64 } else { 1u64 };
+    let frames_total_atom = AtomicU64::new(
+        (est_loop_f + est_intro_f * 2 + est_loop_f * mult * (1 + stem_specs.len() as u64)).max(1),
+    );
+    let frames_done_atom = AtomicU64::new(0);
+
+    let emit = |stage: String, current_file: String, step_index: usize| {
+        let done = frames_done_atom.load(Ordering::Relaxed);
+        let tot = frames_total_atom.load(Ordering::Relaxed).max(1);
+        let frac = (done as f64 / tot as f64).clamp(0.0, 0.995) as f32;
+        let files_done = completed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        on_progress(
+            ExportProgressSnapshot {
+                stage,
+                current_file,
+                fraction: frac,
+                step_index,
+                total_steps,
+                frames_done: done,
+                frames_total: tot,
+                completed_files: files_done,
+                workers,
+                cancelling: cancel.load(Ordering::Relaxed),
+                ..Default::default()
             }
-            let p = out_dir.join(format!("{safe_prefix}_stem_{name}.wav"));
-            write_stereo_wav(&p, rate, &pcm)?;
-            stems.push(ExportedStem {
-                name,
-                kind,
-                channels: chs,
-                path: p,
-                qa,
-            });
+            .with_eta(started),
+        );
+    };
+
+    // Optional intro WAV (`0..start_order`).
+    let mut step_idx = 0usize;
+    let (intro_path, intro_qa) = if will_split {
+        let intro_name = format!("{safe_prefix}_intro.wav");
+        let intro_mod = build_scoped_module(module, 0, start_order);
+        emit(
+            format!("Measuring intro (orders 00..{start_order:02X})..."),
+            intro_name.clone(),
+            step_idx,
+        );
+        let (intro_frames, _, _) = measure_pass_with_control(
+            &intro_mod,
+            0,
+            rate,
+            max_frames,
+            &opts.mix,
+            opts.limiter_enabled,
+            opts.limiter_ceiling_db,
+            cancel,
+            |d| {
+                frames_done_atom.fetch_add(d as u64, Ordering::Relaxed);
+                emit(
+                    format!("Measuring intro (orders 00..{start_order:02X})..."),
+                    intro_name.clone(),
+                    step_idx,
+                );
+            },
+        )?;
+        let p = out_dir.join(&intro_name);
+        let qa = render_loop_to_wav_with_control(
+            &intro_mod,
+            rate,
+            intro_frames,
+            false,
+            &opts.mix,
+            opts.limiter_enabled,
+            opts.limiter_ceiling_db,
+            None,
+            &p,
+            false,
+            cancel,
+            |d, _| {
+                let prev = frames_done_atom.fetch_add(d, Ordering::Relaxed);
+                if (prev / (CHUNK_FRAMES as u64 * 4)) != ((prev + d) / (CHUNK_FRAMES as u64 * 4)) {
+                    emit(
+                        format!("Rendering intro ({intro_name})..."),
+                        intro_name.clone(),
+                        step_idx,
+                    );
+                }
+            },
+        )?
+        .expect("intro render never skips silent");
+        completed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(intro_name);
+        step_idx += 1;
+        (Some(p), Some(qa))
+    } else {
+        (None, None)
+    };
+
+    // Main loop pass measurement (`start_order..end_order`).
+    emit(
+        format!("Measuring loop & beat grid (orders {start_order:02X}..{end_order:02X})..."),
+        loop_filename.clone(),
+        step_idx,
+    );
+    let (loop_frames, sections, beat_frames) = measure_pass_with_control(
+        &loop_mod,
+        start_order,
+        rate,
+        max_frames,
+        &opts.mix,
+        opts.limiter_enabled,
+        opts.limiter_ceiling_db,
+        cancel,
+        |d| {
+            frames_done_atom.fetch_add(d as u64, Ordering::Relaxed);
+            emit(
+                format!(
+                    "Measuring loop & beat grid (orders {start_order:02X}..{end_order:02X})..."
+                ),
+                loop_filename.clone(),
+                step_idx,
+            );
+        },
+    )?;
+
+    // Now we know the EXACT remaining frame count across master + stems!
+    let done_so_far = frames_done_atom.load(Ordering::Relaxed);
+    let exact_remaining = (loop_frames as u64) * mult * (1 + stem_specs.len() as u64);
+    frames_total_atom.store((done_so_far + exact_remaining).max(1), Ordering::Relaxed);
+    step_idx += 1;
+
+    // Master loop render.
+    let loop_path = out_dir.join(&loop_filename);
+    let loop_qa = render_loop_to_wav_with_control(
+        &loop_mod,
+        rate,
+        loop_frames,
+        opts.warmup_loop,
+        &opts.mix,
+        opts.limiter_enabled,
+        opts.limiter_ceiling_db,
+        None,
+        &loop_path,
+        false,
+        cancel,
+        |d, warming| {
+            let prev = frames_done_atom.fetch_add(d, Ordering::Relaxed);
+            if (prev / (CHUNK_FRAMES as u64 * 4)) != ((prev + d) / (CHUNK_FRAMES as u64 * 4)) {
+                let stage = if warming {
+                    format!("Warming up master loop ({loop_filename})...")
+                } else {
+                    format!("Rendering master loop ({loop_filename})...")
+                };
+                emit(stage, loop_filename.clone(), step_idx);
+            }
+        },
+    )?
+    .expect("master loop never skips silent");
+    completed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(loop_filename.clone());
+    step_idx += 1;
+
+    // Optional phase-aligned seamless stems (rendered in parallel when workers > 1!).
+    let mut stems = Vec::new();
+    if !stem_specs.is_empty() {
+        let total_stems = stem_specs.len();
+        let next_spec = AtomicU64::new(0);
+        let stems_finished = AtomicU64::new(0);
+        let results_slot: Mutex<Vec<(usize, Option<ExportedStem>)>> =
+            Mutex::new(Vec::with_capacity(total_stems));
+        let first_err: Mutex<Option<ExportPackError>> = Mutex::new(None);
+        let abort_flag = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    if cancel.load(Ordering::Relaxed) || abort_flag.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let idx = next_spec.fetch_add(1, Ordering::Relaxed) as usize;
+                    if idx >= total_stems {
+                        return;
+                    }
+                    let (ref name, kind, ref chs) = stem_specs[idx];
+                    let stem_file = format!("{safe_prefix}_stem_{name}.wav");
+                    let p = out_dir.join(&stem_file);
+                    let res = render_loop_to_wav_with_control(
+                        &loop_mod,
+                        rate,
+                        loop_frames,
+                        opts.warmup_loop,
+                        &opts.mix,
+                        opts.limiter_enabled,
+                        opts.limiter_ceiling_db,
+                        Some(chs),
+                        &p,
+                        true,
+                        cancel,
+                        |d, warming| {
+                            if abort_flag.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            let prev = frames_done_atom.fetch_add(d, Ordering::Relaxed);
+                            if (prev / (CHUNK_FRAMES as u64 * 8))
+                                != ((prev + d) / (CHUNK_FRAMES as u64 * 8))
+                            {
+                                let done_stems = stems_finished.load(Ordering::Relaxed) as usize;
+                                let verb = if warming { "Warming up" } else { "Rendering" };
+                                let stage = if workers > 1 {
+                                    format!(
+                                        "{verb} stems ({done_stems}/{total_stems} done · {workers} threads)..."
+                                    )
+                                } else {
+                                    format!("{verb} stem {}/{total_stems} ({name})...", idx + 1)
+                                };
+                                emit(
+                                    stage,
+                                    stem_file.clone(),
+                                    step_idx + done_stems.min(total_stems),
+                                );
+                            }
+                        },
+                    );
+                    match res {
+                        Ok(Some(qa)) => {
+                            let done_stems = stems_finished.fetch_add(1, Ordering::Relaxed) + 1;
+                            completed
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push(stem_file.clone());
+                            results_slot.lock().unwrap_or_else(|e| e.into_inner()).push((
+                                idx,
+                                Some(ExportedStem {
+                                    name: name.clone(),
+                                    kind,
+                                    channels: chs.clone(),
+                                    path: p,
+                                    qa,
+                                }),
+                            ));
+                            emit(
+                                format!("Finished stem {done_stems}/{total_stems} ({name})"),
+                                stem_file,
+                                step_idx + (done_stems as usize).min(total_stems),
+                            );
+                        }
+                        Ok(None) => {
+                            stems_finished.fetch_add(1, Ordering::Relaxed);
+                            results_slot
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push((idx, None));
+                        }
+                        Err(e) => {
+                            let mut slot = first_err.lock().unwrap_or_else(|e| e.into_inner());
+                            if slot.is_none() {
+                                *slot = Some(e);
+                            }
+                            abort_flag.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some(err) = first_err.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            return Err(err);
         }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportPackError::Cancelled);
+        }
+        let mut collected = results_slot.into_inner().unwrap_or_else(|e| e.into_inner());
+        collected.sort_by_key(|(idx, _)| *idx);
+        stems = collected.into_iter().filter_map(|(_, s)| s).collect();
+        step_idx += total_stems;
     }
 
     let profile = normalize_profile(&opts.profile);
@@ -731,15 +1260,50 @@ pub fn export_audio_pack(
     };
 
     if opts.emit_engine_helpers {
+        emit(
+            "Writing engine helper files...".to_string(),
+            String::new(),
+            step_idx,
+        );
         result.helper_files = write_engine_helpers(&result, module, out_dir, &safe_prefix, rate)?;
+        let mut c = completed.lock().unwrap_or_else(|e| e.into_inner());
+        for h in &result.helper_files {
+            c.push(file_name_or_full(h));
+        }
     }
 
     if opts.write_manifest {
-        let mp = out_dir.join(format!("{safe_prefix}.manifest.json"));
+        let mname = format!("{safe_prefix}.manifest.json");
+        emit(
+            "Writing manifest JSON...".to_string(),
+            mname.clone(),
+            step_idx,
+        );
+        let mp = out_dir.join(&mname);
         let json_str = result.to_manifest_json(module, rate).to_json_string();
         write_file_atomic(&mp, json_str.as_bytes())?;
+        completed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(mname);
         result.manifest_path = Some(mp);
     }
+
+    let tot = frames_total_atom.load(Ordering::Relaxed).max(1);
+    on_progress(ExportProgressSnapshot {
+        stage: "Export complete".to_string(),
+        current_file: String::new(),
+        fraction: 1.0,
+        step_index: total_steps,
+        total_steps,
+        frames_done: tot,
+        frames_total: tot,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        eta_secs: Some(0.0),
+        completed_files: completed.into_inner().unwrap_or_else(|e| e.into_inner()),
+        workers,
+        cancelling: false,
+    });
 
     Ok(result)
 }
@@ -1418,13 +1982,57 @@ pub fn export_sound_variations(
     out_dir: &Path,
     opts: &VariationOptions,
 ) -> Result<(Vec<VariationEntry>, Option<PathBuf>)> {
+    match export_sound_variations_with_control(
+        base_params,
+        prefix,
+        out_dir,
+        opts,
+        &AtomicBool::new(false),
+        |_| {},
+    ) {
+        Ok(res) => Ok(res),
+        Err(ExportPackError::Cancelled) => format_err("export cancelled"),
+        Err(ExportPackError::Error(e)) => Err(e),
+    }
+}
+
+/// Cancellable, progress-reporting variant of [`export_sound_variations`].
+pub fn export_sound_variations_with_control(
+    base_params: &SoundParams,
+    prefix: &str,
+    out_dir: &Path,
+    opts: &VariationOptions,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(ExportProgressSnapshot),
+) -> std::result::Result<(Vec<VariationEntry>, Option<PathBuf>), ExportPackError> {
+    let started = Instant::now();
     let count = opts.count.clamp(1, 32);
+    let total_steps = count + usize::from(opts.write_manifest);
     let safe_prefix = sanitize_stem_name(prefix);
     std::fs::create_dir_all(out_dir)?;
 
     let mut rng = Rng64::new(opts.seed);
     let mut entries = Vec::with_capacity(count);
+    let mut completed = Vec::new();
     for i in 0..count {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportPackError::Cancelled);
+        }
+        let fname = format!("{safe_prefix}_{:02}.wav", i + 1);
+        on_progress(
+            ExportProgressSnapshot {
+                stage: format!("Rendering variation {}/{count}...", i + 1),
+                current_file: fname.clone(),
+                fraction: (i as f32 / total_steps.max(1) as f32).clamp(0.0, 0.99),
+                step_index: i,
+                total_steps,
+                completed_files: completed.clone(),
+                workers: 1,
+                cancelling: cancel.load(Ordering::Relaxed),
+                ..Default::default()
+            }
+            .with_eta(started),
+        );
         let v_seed = rng.next_u64();
         let mut vrng = Rng64::new(v_seed);
         let params = if i == 0 {
@@ -1434,8 +2042,9 @@ pub fn export_sound_variations(
         };
         let mut sample = synth::generate_sound(&params, &format!("{safe_prefix}_{:02}", i + 1));
         let rate = post_process_variation(&mut sample, opts);
-        let out_path = out_dir.join(format!("{safe_prefix}_{:02}.wav", i + 1));
+        let out_path = out_dir.join(&fname);
         write_sample_wav(&out_path, rate, &sample.data)?;
+        completed.push(fname);
         let peak = sample.data.raw().iter().fold(0.0f32, |m, s| m.max(s.abs()));
         let frames = sample.frames();
         entries.push(VariationEntry {
@@ -1450,15 +2059,41 @@ pub fn export_sound_variations(
     }
 
     let manifest_path = if opts.write_manifest {
-        Some(write_variations_manifest(
-            out_dir,
-            &safe_prefix,
-            opts.seed,
-            &entries,
-        )?)
+        let mname = format!("{safe_prefix}.variations.json");
+        on_progress(
+            ExportProgressSnapshot {
+                stage: "Writing variations manifest...".to_string(),
+                current_file: mname.clone(),
+                fraction: (count as f32 / total_steps.max(1) as f32).clamp(0.0, 0.99),
+                step_index: count,
+                total_steps,
+                completed_files: completed.clone(),
+                workers: 1,
+                cancelling: cancel.load(Ordering::Relaxed),
+                ..Default::default()
+            }
+            .with_eta(started),
+        );
+        let mp = write_variations_manifest(out_dir, &safe_prefix, opts.seed, &entries)?;
+        completed.push(mname);
+        Some(mp)
     } else {
         None
     };
+
+    on_progress(ExportProgressSnapshot {
+        stage: "Export complete".to_string(),
+        current_file: String::new(),
+        fraction: 1.0,
+        step_index: total_steps,
+        total_steps,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        eta_secs: Some(0.0),
+        completed_files: completed,
+        workers: 1,
+        cancelling: false,
+        ..Default::default()
+    });
 
     Ok((entries, manifest_path))
 }
@@ -1476,18 +2111,61 @@ pub fn export_instrument_oneshots(
     out_dir: &Path,
     opts: &VariationOptions,
 ) -> Result<(Vec<VariationEntry>, Option<PathBuf>)> {
+    match export_instrument_oneshots_with_control(
+        module,
+        slots,
+        prefix_override,
+        out_dir,
+        opts,
+        &AtomicBool::new(false),
+        |_| {},
+    ) {
+        Ok(res) => Ok(res),
+        Err(ExportPackError::Cancelled) => format_err("export cancelled"),
+        Err(ExportPackError::Error(e)) => Err(e),
+    }
+}
+
+/// Cancellable, progress-reporting variant of [`export_instrument_oneshots`].
+pub fn export_instrument_oneshots_with_control(
+    module: &Module,
+    slots: &[usize],
+    prefix_override: Option<&str>,
+    out_dir: &Path,
+    opts: &VariationOptions,
+    cancel: &AtomicBool,
+    on_progress: impl Fn(ExportProgressSnapshot),
+) -> std::result::Result<(Vec<VariationEntry>, Option<PathBuf>), ExportPackError> {
+    let started = Instant::now();
     let count = opts.count.clamp(1, 32);
     std::fs::create_dir_all(out_dir)?;
 
+    let valid_slots: Vec<usize> = slots
+        .iter()
+        .copied()
+        .filter(|&slot| {
+            module
+                .instruments
+                .get(slot)
+                .and_then(|ins| ins.samples.first())
+                .map(|s| !s.data.is_empty())
+                .unwrap_or(false)
+        })
+        .collect();
+    let total_files = valid_slots.len() * count;
+    let total_steps = total_files + usize::from(opts.write_manifest);
+
     let mut rng = Rng64::new(opts.seed);
-    let mut entries = Vec::new();
-    let single_slot = slots.len() == 1;
+    let mut entries = Vec::with_capacity(total_files);
+    let mut completed = Vec::new();
+    let single_slot = valid_slots.len() == 1;
     let override_clean = prefix_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(sanitize_stem_name);
 
-    for &slot in slots {
+    let mut done_idx = 0usize;
+    for &slot in &valid_slots {
         let Some(ins) = module.instruments.get(slot) else {
             continue;
         };
@@ -1513,6 +2191,28 @@ pub fn export_instrument_oneshots(
         };
 
         for i in 0..count {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ExportPackError::Cancelled);
+            }
+            let filename = if count == 1 {
+                format!("{base_name}.wav")
+            } else {
+                format!("{base_name}_{:02}.wav", i + 1)
+            };
+            on_progress(
+                ExportProgressSnapshot {
+                    stage: format!("Rendering one-shot {}/{total_files}...", done_idx + 1),
+                    current_file: filename.clone(),
+                    fraction: (done_idx as f32 / total_steps.max(1) as f32).clamp(0.0, 0.99),
+                    step_index: done_idx,
+                    total_steps,
+                    completed_files: completed.clone(),
+                    workers: 1,
+                    cancelling: cancel.load(Ordering::Relaxed),
+                    ..Default::default()
+                }
+                .with_eta(started),
+            );
             let v_seed = rng.next_u64();
             let mut vrng = Rng64::new(v_seed);
             let mut sample = if let Some(gen_params) = primary.generator.as_deref() {
@@ -1536,13 +2236,9 @@ pub fn export_instrument_oneshots(
             };
 
             let rate = post_process_variation(&mut sample, opts);
-            let filename = if count == 1 {
-                format!("{base_name}.wav")
-            } else {
-                format!("{base_name}_{:02}.wav", i + 1)
-            };
-            let out_path = out_dir.join(filename);
+            let out_path = out_dir.join(&filename);
             write_sample_wav(&out_path, rate, &sample.data)?;
+            completed.push(filename);
             let peak = sample.data.raw().iter().fold(0.0f32, |m, s| m.max(s.abs()));
             let frames = sample.frames();
             entries.push(VariationEntry {
@@ -1554,24 +2250,53 @@ pub fn export_instrument_oneshots(
                 seconds: frames as f64 / rate as f64,
                 peak_db: amp_to_db(peak),
             });
+            done_idx += 1;
         }
     }
 
     if entries.is_empty() {
-        return format_err("no non-empty instruments found to export");
+        return Err(ExportPackError::Error(Ft2Error::Format(
+            "no non-empty instruments found to export".into(),
+        )));
     }
 
     let manifest_prefix = override_clean.unwrap_or_else(|| "oneshots".to_string());
     let manifest_path = if opts.write_manifest {
-        Some(write_variations_manifest(
-            out_dir,
-            &manifest_prefix,
-            opts.seed,
-            &entries,
-        )?)
+        let mname = format!("{manifest_prefix}.variations.json");
+        on_progress(
+            ExportProgressSnapshot {
+                stage: "Writing variations manifest...".to_string(),
+                current_file: mname.clone(),
+                fraction: (done_idx as f32 / total_steps.max(1) as f32).clamp(0.0, 0.99),
+                step_index: done_idx,
+                total_steps,
+                completed_files: completed.clone(),
+                workers: 1,
+                cancelling: cancel.load(Ordering::Relaxed),
+                ..Default::default()
+            }
+            .with_eta(started),
+        );
+        let mp = write_variations_manifest(out_dir, &manifest_prefix, opts.seed, &entries)?;
+        completed.push(mname);
+        Some(mp)
     } else {
         None
     };
+
+    on_progress(ExportProgressSnapshot {
+        stage: "Export complete".to_string(),
+        current_file: String::new(),
+        fraction: 1.0,
+        step_index: total_steps,
+        total_steps,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        eta_secs: Some(0.0),
+        completed_files: completed,
+        workers: 1,
+        cancelling: false,
+        ..Default::default()
+    });
 
     Ok((entries, manifest_path))
 }
@@ -1830,5 +2555,33 @@ mod tests {
             assert_eq!(helpers.len(), expected.len());
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn streaming_qa_accumulator_matches_batch_analysis() {
+        let mut pcm = Vec::new();
+        for i in 0..2500usize {
+            let l = if !(12..=2480).contains(&i) {
+                0.0
+            } else if i == 500 {
+                1.0
+            } else {
+                ((i as f32) * 0.037).sin() * 0.65
+            };
+            let r = if !(12..=2480).contains(&i) {
+                0.0
+            } else {
+                ((i as f32) * 0.053).cos() * 0.55
+            };
+            pcm.push(l);
+            pcm.push(r);
+        }
+        let batch = LoopQaReport::analyze_stereo(&pcm, 44_100);
+        let mut acc = LoopQaAccumulator::new(44_100);
+        for chunk in pcm.chunks(256) {
+            acc.push_interleaved(chunk);
+        }
+        let streamed = acc.finish();
+        assert_eq!(streamed, batch);
     }
 }

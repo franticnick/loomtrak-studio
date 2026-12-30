@@ -41,8 +41,9 @@ mod background;
 mod editing;
 mod export_studio;
 pub use export_studio::{
-    sanitize_export_prefix, ExportDescription, ExportMode, ExportPreset, ExportRange,
-    ExportRunSummary, ExportSfxSource, ExportStemMode, ExportStudioState,
+    sanitize_export_prefix, ExportDescription, ExportMode, ExportPreset, ExportProgressSnapshot,
+    ExportRange, ExportRunSummary, ExportSfxSource, ExportStemMode, ExportStudioJobHandle,
+    ExportStudioState,
 };
 mod files;
 mod fx_assist_ops;
@@ -302,6 +303,8 @@ pub struct App {
 
     // Background WAV export job (while Dialog::WavExport is open)
     pub wav_export: Option<WavExportHandle>,
+    /// Background Export Studio job (non-blocking, cancellable, live progress).
+    pub export_studio_job: Option<ExportStudioJobHandle>,
     /// Last MIDI export options chosen in the scope dialog.
     pub midi_export: MidiExportState,
 
@@ -710,6 +713,7 @@ impl App {
             autosave_clear_when_done: false,
             vis: VisState::new(),
             export_studio: ExportStudioState::default(),
+            export_studio_job: None,
             deck_spectrum: false,
             song_folder_nav: None,
             folder_nav_anchor: None,

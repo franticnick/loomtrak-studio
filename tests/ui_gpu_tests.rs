@@ -1685,5 +1685,68 @@ fn export_studio_tab_renders_presets_and_exports_pack() {
     let wav_bytes = std::fs::read(&wav_path).unwrap();
     let wav_rate = u32::from_le_bytes([wav_bytes[24], wav_bytes[25], wav_bytes[26], wav_bytes[27]]);
     assert_eq!(wav_rate, 48_000);
+
+    // Non-blocking background export reports progress, completes cleanly, and
+    // leaves no stray temporary files behind.
+    app.export_studio.mode = ExportMode::Music;
+    app.export_studio.apply_preset(ExportPreset::SeamlessLoop);
+    app.export_studio.out_dir = dir.to_string_lossy().into_owned();
+    app.export_studio.prefix = "bg_loop".into();
+    app.export_studio.range = loomtrak_studio::ui::app::ExportRange::CurrentPattern;
+    app.export_studio.last_run = None;
+    app.export_start_active();
+    assert!(app.export_studio_job.is_some());
+    // UI keeps rendering cleanly while exporting.
+    let out_busy = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    assert!(!out_busy.shapes.is_empty());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.export_studio_job.is_some() && std::time::Instant::now() < deadline {
+        app.poll_export_studio();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        app.export_studio_job.is_none(),
+        "background export timed out"
+    );
+    let bg_summary = app.export_studio.last_run.as_ref().expect("bg summary");
+    assert!(bg_summary.ok, "bg export failed: {}", bg_summary.headline);
+    assert!(dir.join("bg_loop.wav").is_file());
+    assert!(dir.join("bg_loop.manifest.json").is_file());
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".lt_tmp_"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+
+    // Cancellation cleanly stops a multi-stem background export and cleans up temps.
+    app.export_studio.apply_preset(ExportPreset::ChannelStems);
+    app.export_studio.out_dir = dir.to_string_lossy().into_owned();
+    app.export_studio.prefix = "cancel_me".into();
+    app.export_studio.range = loomtrak_studio::ui::app::ExportRange::FullSong;
+    app.export_studio.last_run = None;
+    app.export_start_active();
+    app.export_cancel();
+    let cancel_deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while app.export_studio_job.is_some() && std::time::Instant::now() < cancel_deadline {
+        app.poll_export_studio();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.export_studio_job.is_none(), "cancelled export hung");
+    let csum = app.export_studio.last_run.as_ref().expect("cancel summary");
+    assert!(
+        csum.cancelled || csum.ok,
+        "unexpected failure: {}",
+        csum.headline
+    );
+    let cancel_leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".lt_tmp_"))
+        .collect();
+    assert!(
+        cancel_leftovers.is_empty(),
+        "leftover temp files after cancel: {cancel_leftovers:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
