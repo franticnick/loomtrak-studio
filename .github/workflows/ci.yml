@@ -43,6 +43,9 @@ jobs:
 
       - name: Build Windows release binary
         if: runner.os == 'Windows'
+        # Disable ThinLTO on the Windows runner: rustc-LLVM runs out of memory
+        # optimizing this binary with LTO enabled.
         env:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo build --release --locked

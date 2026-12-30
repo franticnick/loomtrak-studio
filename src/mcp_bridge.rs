@@ -387,7 +387,13 @@ mod tests {
         });
         let req = bridge.rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(req.method, "ping");
-        assert!(woke.load(Ordering::Relaxed));
+        // The handler wakes the GUI just after queueing the request, so the
+        // wake can race ahead of receiving from the channel on slow runners.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !woke.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(woke.load(Ordering::Relaxed), "bridge did not wake the UI");
         req.reply
             .send(Ok(Json::obj(vec![("pong", Json::Bool(true))])))
             .unwrap();

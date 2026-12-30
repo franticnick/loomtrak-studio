@@ -321,10 +321,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build release binary
-        # Try splitting code generation for the reported Windows rustc crash
-        # while retaining the release profile's opt-level 3 and ThinLTO.
+        # ThinLTO makes rustc-LLVM run out of memory on the Windows runner;
+        # split codegen units and disable LTO to stay within its memory budget
+        # while keeping opt-level 3 for the rest of the release profile.
         env:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo build --release --locked
 
       - name: Build portable zip
