@@ -1,0 +1,34 @@
+# Build and packaging artifacts
+/target/
+/dist/
+**/*.rs.bk
+*.pdb
+
+# Generated exports and temporary files (README examples write these at repo root)
+*.ppm
+*.wav
+*.part
+*.tmp
+/demo.xm
+/demo.mod
+/starter-kit/
+
+# Optional local SID test fixtures
+tests/*.sid
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Documentation site build output and local docs virtualenv
+/site/
+/.venv-docs/
+
+# Python bytecode (MkDocs hook)
+__pycache__/
+*.pyc

@@ -1,0 +1,82 @@
+[package]
+name = "loomtrak-studio"
+version = "1.1.3"
+edition = "2021"
+rust-version = "1.85"
+authors = ["LoomTrak Studio contributors"]
+license = "MIT"
+description = "LoomTrak Studio - a dual-engine retro tracker (XM + ProTracker MOD) in Rust"
+repository = "https://github.com/franticnick/loomtrak-studio"
+documentation = "https://franticnick.github.io/loomtrak-studio/"
+readme = "README.md"
+keywords = ["tracker", "xm", "protracker", "mod", "music"]
+categories = ["multimedia::audio", "command-line-utilities", "gui"]
+
+[[bin]]
+name = "loomtrak-studio"
+path = "src/main.rs"
+
+[lib]
+name = "loomtrak_studio"
+path = "src/lib.rs"
+
+[dependencies]
+ab_glyph = "0.2.33"
+claxon = "0.4.3"
+cpal = "0.18.2"
+eframe = { version = "0.29.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui = "0.29.1"
+libc = "0.2"
+midir = "0.11.2"
+sori-mp3-dec = "0.1.2"
+sidera = "1.1.1"
+
+
+[package.metadata.deb]
+maintainer = "franticnick <franticnick@users.noreply.github.com>"
+copyright = "2026 franticnick and LoomTrak Studio contributors"
+license-file = ["LICENSE", "1"]
+extended-description = """LoomTrak Studio is a dual-engine retro music tracker for FastTracker II XM and ProTracker MOD modules, written in Rust with a native GPU interface, pattern/instrument/sample editors, a non-destructive Song Arranger, Live Jam clip launcher and XM/MOD/WAV export."""
+section = "sound"
+priority = "optional"
+depends = "$auto"
+maintainer-scripts = "packaging/linux/debian"
+assets = [
+    ["target/release/loomtrak-studio", "usr/bin/", "755"],
+    ["packaging/linux/loomtrak-studio.desktop", "usr/share/applications/loomtrak-studio.desktop", "644"],
+    ["assets/icons/loomtrak-256.png", "usr/share/pixmaps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-16.png", "usr/share/icons/hicolor/16x16/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-32.png", "usr/share/icons/hicolor/32x32/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-48.png", "usr/share/icons/hicolor/48x48/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-64.png", "usr/share/icons/hicolor/64x64/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-128.png", "usr/share/icons/hicolor/128x128/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-256.png", "usr/share/icons/hicolor/256x256/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak-512.png", "usr/share/icons/hicolor/512x512/apps/loomtrak-studio.png", "644"],
+    ["assets/icons/loomtrak.svg", "usr/share/icons/hicolor/scalable/apps/loomtrak-studio.svg", "644"],
+    ["README.md", "usr/share/doc/loomtrak-studio/README.md", "644"],
+    ["docs/USER_GUIDE.md", "usr/share/doc/loomtrak-studio/USER_GUIDE.md", "644"],
+    ["docs/REFERENCE.md", "usr/share/doc/loomtrak-studio/REFERENCE.md", "644"],
+    ["TERMS_OF_USE.md", "usr/share/doc/loomtrak-studio/TERMS_OF_USE.md", "644"],
+    ["THIRD_PARTY.md", "usr/share/doc/loomtrak-studio/THIRD_PARTY.md", "644"],
+    ["THIRD_PARTY_LICENSES.md", "usr/share/doc/loomtrak-studio/THIRD_PARTY_LICENSES.md", "644"],
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[lints.clippy]
+# Style lints whose fixes would churn large parts of the existing UI/engine
+# code without changing behaviour. Kept off for CI `clippy -D warnings`.
+too_many_arguments = "allow"
+manual_clamp = "allow"
+needless_range_loop = "allow"
+field_reassign_with_default = "allow"
+if_same_then_else = "allow"
+type_complexity = "allow"
+manual_unwrap_or_default = "allow"
+manual_memcpy = "allow"
+redundant_locals = "allow"

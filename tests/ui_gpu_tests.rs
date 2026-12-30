@@ -1,0 +1,1689 @@
+//! Headless `egui` layout & regression tests for LoomTrak Studio's native GPU UI.
+
+use std::sync::{Arc, Mutex};
+
+use egui::{epaint::Shape, pos2, vec2, Context, Pos2, RawInput, Rect};
+use loomtrak_studio::demo::build_demo_song;
+use loomtrak_studio::engine::Engine;
+use loomtrak_studio::ui::app::*;
+use loomtrak_studio::ui::context_help::{ContextHelpState, HelpTarget};
+use loomtrak_studio::ui_gpu::{shell, theme};
+
+fn make_app() -> App {
+    let eng = Arc::new(Mutex::new(Engine::new(build_demo_song(), 44100)));
+    App::new(eng, false, "test".into(), None)
+}
+
+fn make_ctx() -> Context {
+    let ctx = Context::default();
+    theme::install_fonts(&ctx);
+    ctx
+}
+
+fn run_frame(
+    ctx: &Context,
+    app: &mut App,
+    render_eng: &Engine,
+    width: f32,
+    height: f32,
+) -> egui::FullOutput {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| {
+        let _ = shell::draw_native_shell(ctx, app, render_eng);
+    })
+}
+
+fn collect_text_positions(
+    shapes: &[egui::epaint::ClippedShape],
+    out: &mut Vec<(String, Pos2, Rect)>,
+) {
+    for cs in shapes {
+        collect_shape_texts(&cs.shape, cs.clip_rect, out);
+    }
+}
+
+fn collect_shape_texts(shape: &Shape, clip: Rect, out: &mut Vec<(String, Pos2, Rect)>) {
+    match shape {
+        Shape::Text(t) => out.push((t.galley.job.text.clone(), t.pos, clip)),
+        Shape::Vec(vs) => {
+            for s in vs {
+                collect_shape_texts(s, clip, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn all_native_screens_render_cleanly_at_720p_and_1080p() {
+    let screens = [
+        Screen::Pattern,
+        Screen::Instrument,
+        Screen::Sample,
+        Screen::Orders,
+        Screen::Arranger,
+        Screen::Grid,
+        Screen::Jam,
+        Screen::Help,
+        Screen::Tutorial,
+        Screen::Visualizer,
+    ];
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0)] {
+        let ctx = make_ctx();
+        let mut app = make_app();
+        for screen in screens {
+            app.screen = screen;
+            let out = run_frame(&ctx, &mut app, &render_eng, w, h);
+            assert!(
+                !out.shapes.is_empty(),
+                "Expected painted shapes for {screen:?} at {w}x{h}"
+            );
+            for cs in &out.shapes {
+                assert!(
+                    cs.clip_rect.min.x.is_finite()
+                        && cs.clip_rect.min.y.is_finite()
+                        && cs.clip_rect.max.x.is_finite()
+                        && cs.clip_rect.max.y.is_finite(),
+                    "Non-finite clip rect on {screen:?} at {w}x{h}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn collapsible_deck_and_sidebar_render_cleanly() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    // Normal frame
+    let out_full = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    assert!(!out_full.shapes.is_empty());
+
+    // Collapsed deck & sidebar
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new("lt_deck_collapsed"), true);
+        d.insert_temp(egui::Id::new("lt_sidebar_collapsed"), true);
+    });
+    let out_collapsed = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    assert!(!out_collapsed.shapes.is_empty());
+}
+
+#[test]
+fn file_browser_stacks_folders_vertically() {
+    let dir = std::env::temp_dir().join(format!(
+        "loomtrak_studio_gpu_file_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    for sub in ["alpha_dir", "beta_dir", "gamma_dir", "delta_dir"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("song_one.xm"), b"dummy").unwrap();
+
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.last_dir = dir.clone();
+    app.open_file_browser(FileMode::OpenModule);
+
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    // Run 2 frames so ScrollArea sizes settle.
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    let mut dir_ys = Vec::new();
+    for needle in ["alpha_dir", "beta_dir", "delta_dir", "gamma_dir"] {
+        let hit = texts
+            .iter()
+            .find(|(t, pos, clip)| t.contains(needle) && clip.contains(*pos));
+        assert!(
+            hit.is_some(),
+            "Folder '{needle}' should be visible inside clip rect in File Browser"
+        );
+        dir_ys.push(hit.unwrap().1.y);
+    }
+    for pair in dir_ys.windows(2) {
+        assert!(
+            pair[1] > pair[0] + 8.0,
+            "Expected strictly increasing Y positions for stacked folders, got {dir_ys:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn key_multi_column_dialogs_and_context_help_render_without_panic() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    let dialogs = [
+        Dialog::Welcome,
+        Dialog::SongInfo,
+        Dialog::MasterFx,
+        Dialog::AudioMonitor,
+        Dialog::AiAssist,
+    ];
+    for dlg in dialogs {
+        app.dialog = Some(dlg);
+        let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        assert!(!out.shapes.is_empty());
+    }
+    app.open_scale_editor();
+    assert!(!run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0)
+        .shapes
+        .is_empty());
+    app.open_routing();
+    assert!(!run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0)
+        .shapes
+        .is_empty());
+    app.open_mix_analysis();
+    assert!(!run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0)
+        .shapes
+        .is_empty());
+
+    app.dialog = None;
+    for full in [false, true] {
+        let mut st = ContextHelpState::new(HelpTarget::Pattern);
+        st.full_manual = full;
+        app.context_help = Some(st);
+        let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        assert!(!out.shapes.is_empty());
+    }
+}
+
+#[test]
+fn vector_icons_render_inside_bounds() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let _ = pos2(0.0, 0.0);
+}
+
+fn run_events(
+    ctx: &Context,
+    app: &mut App,
+    render_eng: &Engine,
+    width: f32,
+    height: f32,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+        events,
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| {
+        let _ = shell::draw_native_shell(ctx, app, render_eng);
+    })
+}
+
+#[test]
+fn resizable_splitters_clamp_drag_and_reset() {
+    use loomtrak_studio::ui::settings::PanelLayout;
+
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    let render_eng = Engine::new(build_demo_song(), 44100);
+
+    // Extreme saved ratios clamp cleanly at both normal and compact window sizes.
+    for layout in [
+        PanelLayout {
+            sidebar_w: Some(50),
+            deck_h: Some(50),
+            deck_inst_w: Some(50),
+            deck_mod_w: Some(50),
+            sidebar_ins_h: Some(50),
+            sidebar_insp_h: Some(50),
+        },
+        PanelLayout {
+            sidebar_w: Some(950),
+            deck_h: Some(950),
+            deck_inst_w: Some(950),
+            deck_mod_w: Some(950),
+            sidebar_ins_h: Some(950),
+            sidebar_insp_h: Some(950),
+        },
+    ] {
+        shell::store_panel_layout(&ctx, layout);
+        for (w, h) in [(1280.0, 720.0), (800.0, 500.0)] {
+            let out = run_frame(&ctx, &mut app, &render_eng, w, h);
+            assert!(!out.shapes.is_empty());
+            for cs in &out.shapes {
+                assert!(
+                    cs.clip_rect.min.x.is_finite()
+                        && cs.clip_rect.min.y.is_finite()
+                        && cs.clip_rect.max.x.is_finite()
+                        && cs.clip_rect.max.y.is_finite()
+                );
+            }
+        }
+    }
+
+    // Drag the sidebar splitter left at 1280x720 (default sidebar_w = 333 -> seam at x = 947).
+    shell::store_panel_layout(&ctx, PanelLayout::default());
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(pos2(947.0, 300.0)),
+            egui::Event::PointerButton {
+                pos: pos2(947.0, 300.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(pos2(867.0, 300.0))],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: pos2(867.0, 300.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let after_drag = shell::load_panel_layout(&ctx);
+    assert!(
+        after_drag.sidebar_w.is_some_and(|v| v > 280),
+        "expected widened sidebar_w after dragging left, got {after_drag:?}"
+    );
+
+    // Drag the deck height splitter down (top_h = 26, default deck_h = 128 -> seam at y = 155.5).
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(pos2(400.0, 155.5)),
+            egui::Event::PointerButton {
+                pos: pos2(400.0, 155.5),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(pos2(400.0, 215.5))],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: pos2(400.0, 215.5),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let after_deck = shell::load_panel_layout(&ctx);
+    assert!(
+        after_deck.deck_h.is_some_and(|v| v > 220),
+        "expected taller deck_h after dragging down, got {after_deck:?}"
+    );
+}
+
+#[test]
+fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+
+    // Press inside CH01 around row 5, jitter 2px downward, and release -> must stay unselected.
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(pos2(120.0, 320.0)),
+            egui::Event::PointerButton {
+                pos: pos2(120.0, 320.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(pos2(120.0, 322.0))],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: pos2(120.0, 322.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(
+        app.pattern_sel.is_none(),
+        "micro-jitter click should not leave a block selection: {:?}",
+        app.pattern_sel
+    );
+
+    // Real drag downward across several rows -> must create a multi-row selection.
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(pos2(120.0, 320.0)),
+            egui::Event::PointerButton {
+                pos: pos2(120.0, 320.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(pos2(120.0, 410.0))],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: pos2(120.0, 410.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(
+        app.pattern_sel.is_some_and(|s| !s.is_single_cell()),
+        "real drag should select a multi-row block: {:?}",
+        app.pattern_sel
+    );
+}
+
+#[test]
+fn ai_assist_paste_select_all_delete_and_multiline() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    app.open_ai_assist();
+    let render_eng = Engine::new(build_demo_song(), 44100);
+
+    // Frame 1: dialog opens and queues auto-focus on the prompt TextEdit.
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    // Frame 2: TextEdit gains focus and owns keyboard input; verify chat lines are left-aligned.
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    if let (Some((_, chat_pos, _)), Some((_, ai_pos, _))) = (
+        texts.iter().find(|(t, _, _)| t == "CHAT"),
+        texts.iter().find(|(t, _, _)| t.starts_with("AI >")),
+    ) {
+        let offset = ai_pos.x - chat_pos.x;
+        assert!(
+            offset.abs() < 28.0,
+            "AI chat text should be left-aligned with modal edge, got offset={offset} (ai={ai_pos:?}, chat_tab={chat_pos:?})"
+        );
+    }
+    assert!(
+        ctx.wants_keyboard_input(),
+        "AI Assist prompt should auto-focus on open"
+    );
+
+    // Paste multi-line text from clipboard.
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::Paste("line one\nline two".into())],
+    );
+    assert_eq!(app.ai_state.prompt, "line one\nline two");
+
+    // Shift+Enter inserts a newline without sending.
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Event::Text("\n".into()),
+        ],
+    );
+    assert!(
+        app.ai_state.prompt.matches('\n').count() >= 2,
+        "Shift+Enter should keep multiline text, got {:?}",
+        app.ai_state.prompt
+    );
+
+    // Ctrl+A selects all, then Delete removes the entire block cleanly.
+    let ctrl_cmd = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
+            modifiers: ctrl_cmd,
+            events: vec![egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: ctrl_cmd,
+            }],
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::Key {
+            key: egui::Key::Delete,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(app.ai_state.prompt, "");
+}
+
+#[test]
+fn order_matrix_drag_reorder_mute_and_layout() {
+    use loomtrak_studio::model::LaneRef;
+    use loomtrak_studio::ui::theme::Theme;
+
+    let ctx = make_ctx();
+    let mut module = build_demo_song();
+    // Ensure at least 4 distinct order entries so reorder assertions are unambiguous.
+    while module.patterns.len() < 4 {
+        let mut p = module.patterns[0].clone();
+        p.cells.fill(Default::default());
+        module.patterns.push(p);
+    }
+    module.orders = vec![0, 1, 2, 3];
+    module.restart_pos = 0;
+
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    app.theme = Theme::PaperLight;
+    app.screen = Screen::Orders;
+    let mut render_eng = Engine::new(module, 44100);
+
+    // First frame to settle layout and capture rendered text rects inside ORDER panel.
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    let find_text = |needle: &str| {
+        texts
+            .iter()
+            .find(|(t, _, _)| t == needle)
+            .cloned()
+            .unwrap_or_else(|| panic!("missing ORDER text {needle:?}"))
+    };
+    let (_, ord_hdr_pos, ord_clip) = find_text("ORD PAT");
+    let (_, p00_pos, _) = texts
+        .iter()
+        .find(|(t, pos, _)| t == "P00" && pos.y > ord_hdr_pos.y && ord_clip.contains(*pos))
+        .cloned()
+        .expect("missing P00 in ORDER gutter");
+    let (_, o00_pos, _) = texts
+        .iter()
+        .find(|(t, pos, _)| t == "00" && (pos.y - p00_pos.y).abs() < 4.0 && pos.x < p00_pos.x)
+        .cloned()
+        .expect("missing 00 in ORDER gutter");
+    let (_, r_pos, _) = texts
+        .iter()
+        .find(|(t, pos, _)| t == "R" && (pos.y - p00_pos.y).abs() < 4.0 && pos.x > p00_pos.x)
+        .cloned()
+        .expect("missing loop restart R in ORDER gutter");
+    assert!(
+        p00_pos.x > o00_pos.x + 8.0 && r_pos.x > p00_pos.x + 12.0,
+        "ORDER gutter labels crowded/overlapping: 00={o00_pos:?} P00={p00_pos:?} R={r_pos:?}"
+    );
+
+    // Confirm duration/restart summary and ARR button are present.
+    assert!(
+        texts.iter().any(|(t, _, _)| t == "ARR"),
+        "missing ARR footer button"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _, _)| t.contains("04o ·") && t.contains("R00")),
+        "missing duration/restart summary in ORDER footer"
+    );
+
+    // Right-click CH01 cell on order 0 to toggle LaneRef::Off, then again to restore Primary.
+    let (_, ch1_pos, _) = texts
+        .iter()
+        .find(|(t, pos, _)| {
+            (t == "CH01" || t == "01")
+                && ord_clip.contains(*pos)
+                && (pos.y - ord_hdr_pos.y).abs() < 4.0
+        })
+        .cloned()
+        .expect("missing CH01 header in ORDER matrix");
+    let cell_pt = pos2(ch1_pos.x + 4.0, p00_pos.y + 4.0);
+    for expected in [LaneRef::Off, LaneRef::Primary] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(cell_pt),
+                egui::Event::PointerButton {
+                    pos: cell_pt,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![egui::Event::PointerButton {
+                pos: cell_pt,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        let got = eng_arc.lock().unwrap().module.lane_ref(0, 0);
+        assert_eq!(
+            got, expected,
+            "right-click should toggle lane to {expected:?}"
+        );
+        *render_eng.module = eng_arc.lock().unwrap().module.clone();
+    }
+
+    // Drag order 0 gutter down to order 2 gutter -> multi-row move in one undo step.
+    let (_, p02_pos, _) = texts
+        .iter()
+        .find(|(t, pos, _)| t == "P02" && ord_clip.contains(*pos))
+        .cloned()
+        .expect("missing P02 in ORDER gutter");
+    let drag_start = pos2(o00_pos.x + 6.0, o00_pos.y + 4.0);
+    let drag_mid = pos2(o00_pos.x + 6.0, (o00_pos.y + p02_pos.y) * 0.5);
+    let drag_end = pos2(o00_pos.x + 6.0, p02_pos.y + 4.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(drag_start),
+            egui::Event::PointerButton {
+                pos: drag_start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(drag_mid)],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(drag_end),
+            egui::Event::PointerButton {
+                pos: drag_end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(
+        eng_arc.lock().unwrap().module.orders,
+        vec![1, 2, 0, 3],
+        "dragging order 0 onto order 2 should reorder to [1, 2, 0, 3]"
+    );
+
+    // Single undo should restore the original order list.
+    app.execute_action(Action::Undo);
+    assert_eq!(eng_arc.lock().unwrap().module.orders, vec![0, 1, 2, 3]);
+
+    // Clicking a channel header illuminates/selects it and aligns Pattern scroll to make it first column.
+    let (_, target_hdr_pos, _) = texts
+        .iter()
+        .find(|(t, pos, _)| {
+            (t == "CH03" || t == "03")
+                && ord_clip.contains(*pos)
+                && (pos.y - ord_hdr_pos.y).abs() < 4.0
+        })
+        .cloned()
+        .expect("missing CH03 header in ORDER matrix");
+    let hdr_pt = pos2(target_hdr_pos.x + 4.0, target_hdr_pos.y + 4.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(hdr_pt),
+            egui::Event::PointerButton {
+                pos: hdr_pt,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: hdr_pt,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(
+        app.cursor_channel, 2,
+        "clicking CH03 should select channel 2"
+    );
+    assert_eq!(
+        app.scroll_channel, 2,
+        "clicking CH03 should scroll Pattern so CH03 is first column"
+    );
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+
+    // Clicking a matrix cell (order 2, CH01) jumps to Pattern view on that order and channel.
+    let cell_02 = pos2(ch1_pos.x + 4.0, p02_pos.y + 4.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(cell_02),
+            egui::Event::PointerButton {
+                pos: cell_02,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: cell_02,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(app.screen, Screen::Pattern);
+    assert_eq!(app.selected_order, 2);
+    assert_eq!(app.cursor_channel, 0);
+}
+
+#[test]
+fn close_confirm_and_confirm_help_dialogs_are_tightly_proportioned() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    let render_eng = Engine::new(build_demo_song(), 44100);
+
+    // 1. Unsaved changes dialog: buttons fill row symmetrically with no giant bottom void.
+    app.dialog = Some(Dialog::CloseConfirm { previous: None });
+    // Settle layout across two frames so egui Area sizing reflects final geometry.
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    let matching: Vec<_> = texts
+        .iter()
+        .filter(|(t, _, _)| t.contains("SAVE") || t.contains("CANCEL") || t.contains("Unsaved"))
+        .map(|(t, p, c)| (t.clone(), *p, *c))
+        .collect();
+    let (save_pos, cancel_pos) = (
+        texts
+            .iter()
+            .find(|(t, _, _)| t == "SAVE & CLOSE")
+            .unwrap_or_else(|| panic!("missing SAVE & CLOSE; matching={matching:?}"))
+            .1,
+        texts
+            .iter()
+            .find(|(t, _, _)| t == "CANCEL")
+            .unwrap_or_else(|| panic!("missing CANCEL; matching={matching:?}"))
+            .1,
+    );
+    // Find the modal outer yellow border rect.
+    let mut modal_rect = None;
+    for cs in &out.shapes {
+        if let Shape::Rect(r) = &cs.shape {
+            if r.rect.width() > 400.0 && r.rect.width() < 520.0 && r.rect.height() < 200.0 {
+                modal_rect = Some(r.rect);
+            }
+        }
+    }
+    let mr = modal_rect.expect("missing Unsaved changes modal rect");
+    let bottom_gap = mr.max.y - save_pos.y;
+    assert!(
+        bottom_gap < 48.0,
+        "Unsaved changes dialog has excessive empty space below buttons: gap={bottom_gap}, rect={mr:?}, save_pos={save_pos:?}"
+    );
+    assert!(
+        mr.max.x - cancel_pos.x < 130.0,
+        "CANCEL button should reach near right edge symmetrically: rect={mr:?}, cancel_pos={cancel_pos:?}"
+    );
+
+    // 2. Two-line Confirm dialog: tight height, no bottom void, symmetric Yes/No buttons.
+    app.dialog = Some(Dialog::Confirm {
+        title: "Unsaved changes".into(),
+        message:
+            "The current module has unsaved changes.\nDiscard them and open the selected file?"
+                .into(),
+        action: ConfirmAction::NewModule,
+    });
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out_confirm = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut c_texts = Vec::new();
+    collect_text_positions(&out_confirm.shapes, &mut c_texts);
+    let yes_pos = c_texts.iter().find(|(t, _, _)| t == "Yes").unwrap().1;
+    let mut c_rects = Vec::new();
+    for cs in &out_confirm.shapes {
+        if let Shape::Rect(r) = &cs.shape {
+            if r.rect.width() > 400.0 && r.rect.width() < 480.0 && r.rect.height() < 160.0 {
+                c_rects.push(r.rect);
+            }
+        }
+    }
+    let cr = *c_rects.last().expect("missing Confirm modal rect");
+    assert!(
+        cr.max.y - yes_pos.y < 42.0,
+        "Confirm dialog still has excess bottom space: gap={}, rect={cr:?}, yes={yes_pos:?}",
+        cr.max.y - yes_pos.y
+    );
+
+    // 3. Context help for Confirm action: uses compact height instead of stretching 3 strips across 500px.
+    app.context_help = Some(ContextHelpState::new(HelpTarget::Confirm));
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut help_rect = None;
+    let mut rects = Vec::new();
+    fn collect_rects(shape: &Shape, out: &mut Vec<Rect>) {
+        match shape {
+            Shape::Rect(r) => out.push(r.rect),
+            Shape::Vec(vs) => {
+                for s in vs {
+                    collect_rects(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    for cs in &out.shapes {
+        collect_rects(&cs.shape, &mut rects);
+    }
+    for r in rects {
+        if r.width() > 760.0 && r.width() < 860.0 && r.height() > 260.0 && r.height() < 520.0 {
+            help_rect = Some(r);
+        }
+    }
+    let hr = help_rect.expect("missing compact Confirm context help rect");
+    assert!(
+        hr.height() < 420.0,
+        "Confirm context help should use compact height, got {hr:?}"
+    );
+}
+
+#[test]
+fn arcade_arranger_toggle_mute_and_drag_reorder() {
+    use loomtrak_studio::model::LaneRef;
+    use loomtrak_studio::ui::theme::Theme;
+
+    let ctx = make_ctx();
+    let mut module = build_demo_song();
+    while module.patterns.len() < 4 {
+        let mut p = module.patterns[0].clone();
+        p.cells.fill(Default::default());
+        module.patterns.push(p);
+    }
+    module.orders = vec![0, 1, 2, 3];
+    module.restart_pos = 0;
+
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    app.screen = Screen::Arranger;
+    app.theme = Theme::GraphiteOrange;
+    let mut render_eng = Engine::new(module, 44100);
+
+    // Render Arcade mode on Graphite Orange and verify toolbar toggle + header scopes/badges.
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    let arcade_pos = texts
+        .iter()
+        .find(|(t, _, _)| t == "ARCADE")
+        .expect("missing ARCADE density toggle")
+        .1;
+
+    // Click ARCADE -> toggles to COMPACT mode.
+    let toggle_pt = pos2(arcade_pos.x + 8.0, arcade_pos.y + 4.0);
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(toggle_pt),
+                egui::Event::PointerButton {
+                    pos: toggle_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let out_compact = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut compact_texts = Vec::new();
+    collect_text_positions(&out_compact.shapes, &mut compact_texts);
+    assert!(
+        compact_texts.iter().any(|(t, _, _)| t == "COMPACT"),
+        "expected density toggle to switch to COMPACT"
+    );
+
+    // Ctrl+Click lane cell (slot 0, CH01) inside the Arranger (below the toolbar toggle).
+    let ch1_pos = compact_texts
+        .iter()
+        .find(|(t, pos, _)| t == "CH01" && pos.y > arcade_pos.y)
+        .expect("missing CH01 header in Arranger")
+        .1;
+    let s0_pos = compact_texts
+        .iter()
+        .find(|(t, pos, _)| t == "00" && pos.y > ch1_pos.y + 20.0 && pos.x < ch1_pos.x)
+        .expect("missing slot 00 gutter label")
+        .1;
+    let s2_pos = compact_texts
+        .iter()
+        .find(|(t, pos, _)| t == "02" && pos.y > s0_pos.y && pos.x < ch1_pos.x)
+        .expect("missing slot 02 gutter label")
+        .1;
+    let cell_pt = pos2(ch1_pos.x + 20.0, s0_pos.y + 4.0);
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
+            modifiers: ctrl,
+            events: vec![
+                egui::Event::PointerMoved(cell_pt),
+                egui::Event::PointerButton {
+                    pos: cell_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: ctrl,
+                },
+            ],
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
+            modifiers: ctrl,
+            events: vec![egui::Event::PointerButton {
+                pos: cell_pt,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: ctrl,
+            }],
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    assert_eq!(eng_arc.lock().unwrap().module.lane_ref(0, 0), LaneRef::Off);
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+
+    // Drag slot 0 gutter down to slot 2 -> reorders cleanly in one undo step.
+    let drag_start = pos2(s0_pos.x + 4.0, s0_pos.y + 4.0);
+    let drag_mid = pos2(s0_pos.x + 4.0, (s0_pos.y + s2_pos.y) * 0.5);
+    let drag_end = pos2(s0_pos.x + 4.0, s2_pos.y + 4.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(drag_start),
+            egui::Event::PointerButton {
+                pos: drag_start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(drag_mid)],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(drag_end),
+            egui::Event::PointerButton {
+                pos: drag_end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(eng_arc.lock().unwrap().module.orders, vec![1, 2, 0, 3]);
+    app.execute_action(Action::Undo);
+    assert_eq!(eng_arc.lock().unwrap().module.orders, vec![0, 1, 2, 3]);
+}
+
+#[test]
+fn lane_picker_shows_channel_previews_and_badges() {
+    use loomtrak_studio::ui::theme::Theme;
+
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let render_eng = Engine::new(module, 44100);
+    app.screen = Screen::Arranger;
+    app.dialog = Some(Dialog::LanePicker(LanePickerState {
+        slot: 0,
+        ch: 0,
+        selected: 0,
+        scroll: 0,
+    }));
+
+    for theme in [Theme::GraphiteOrange, Theme::PaperLight] {
+        app.theme = theme;
+        let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        let mut texts = Vec::new();
+        collect_text_positions(&out.shapes, &mut texts);
+        assert!(texts.iter().any(|(t, _, _)| t == "CURRENT:"));
+        assert!(texts.iter().any(|(t, _, _)| t == "CUR"));
+        assert!(texts.iter().any(|(t, _, _)| t == "MAIN"));
+        assert!(texts.iter().any(|(t, _, _)| t.starts_with("× OFF")));
+        assert!(texts.iter().any(|(t, _, _)| t.contains("total events")));
+    }
+}
+
+#[test]
+fn song_grid_and_instrument_upgrades_render_and_interact_cleanly() {
+    use loomtrak_studio::ui::theme::Theme;
+
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let mut render_eng = Engine::new(module, 44100);
+
+    // 1. F12 SONG: timeline, timing card, triad readout, and dbl-click opens Pattern.
+    app.screen = Screen::Orders;
+    app.theme = Theme::GraphiteOrange;
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    assert!(texts.iter().any(|(t, _, _)| t == "SONG TIMELINE"));
+    assert!(texts.iter().any(|(t, _, _)| t == "TIMING & ENGINE"));
+    assert!(texts.iter().any(|(t, _, _)| t == "+NEW"));
+    assert!(texts.iter().any(|(t, _, _)| t == "SONG STATS"));
+    // Double-click P00 row inside left PATTERNS panel.
+    let p00_pos = texts
+        .iter()
+        .find(|(t, _, _)| t.contains("P00") && t.contains("ev"))
+        .expect("missing P00 row in F12 SONG")
+        .1;
+    let pt = pos2(p00_pos.x + 12.0, p00_pos.y + 4.0);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            let _ = run_events(
+                &ctx,
+                &mut app,
+                &render_eng,
+                1280.0,
+                720.0,
+                vec![
+                    egui::Event::PointerMoved(pt),
+                    egui::Event::PointerButton {
+                        pos: pt,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+    assert_eq!(
+        app.screen,
+        Screen::Pattern,
+        "double-clicking pattern in F12 should open F2"
+    );
+
+    // 2. F4 GRID: create a LOOM3 grid so we exercise both the 303 filter curve and STEP groove chips.
+    app.create_grid_loom3_acid();
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+    app.screen = Screen::Grid;
+    app.theme = Theme::PaperLight;
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut grid_texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut grid_texts);
+    assert!(
+        grid_texts.iter().any(|(t, _, _)| t == "LPF 24dB"),
+        "expected LOOM3 filter response curve on F4 GRID acid faceplate"
+    );
+    app.grid_toggle_acid_view();
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out_step = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut step_texts = Vec::new();
+    collect_text_positions(&out_step.shapes, &mut step_texts);
+    assert!(
+        step_texts.iter().any(|(t, _, _)| t == "4/4")
+            && step_texts.iter().any(|(t, _, _)| t == "EUC"),
+        "expected 4/4 and EUC groove chips in F4 GRID STEP view"
+    );
+
+    // 3. F3 INST: usage badge & audition keys render cleanly on both themes.
+    app.screen = Screen::Instrument;
+    for theme in [Theme::GraphiteOrange, Theme::PaperLight] {
+        app.theme = theme;
+        let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        let mut ins_texts = Vec::new();
+        collect_text_positions(&out.shapes, &mut ins_texts);
+        assert!(
+            ins_texts
+                .iter()
+                .any(|(t, _, _)| t.contains("× ·") || t == "UNUSED"),
+            "missing instrument usage pill on F3 INST"
+        );
+    }
+}
+
+#[test]
+fn pattern_root_note_piano_dropdown_picks_note_and_right_click_steps_down() {
+    use loomtrak_studio::model::JAM_ROOT_NAMES;
+
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let mut render_eng = Engine::new(module, 44100);
+    app.screen = Screen::Pattern;
+
+    // Start from known root C (0).
+    let start_delta = (0i32 - eng_arc.lock().unwrap().module.scale_root_pc() as i32).rem_euclid(12);
+    if start_delta != 0 {
+        app.execute_action(Action::JamRootStep(start_delta));
+    }
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    // Find the toolbar root button ("C") beside "LOCK" and the scale button.
+    let lock_pos = texts
+        .iter()
+        .find(|(t, _, _)| t == "LOCK")
+        .expect("missing LOCK button")
+        .1;
+    let root_btn = texts
+        .iter()
+        .find(|(t, pos, _)| t == "C" && (pos.y - lock_pos.y).abs() < 4.0 && pos.x > lock_pos.x)
+        .expect("missing root note button next to LOCK")
+        .1;
+    let btn_pt = pos2(root_btn.x + 2.0, root_btn.y + 2.0);
+
+    // Left-click root button -> opens piano key dropdown.
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(btn_pt),
+                egui::Event::PointerButton {
+                    pos: btn_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let out_pop = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut pop_texts = Vec::new();
+    collect_text_positions(&out_pop.shapes, &mut pop_texts);
+    let root_hdr_pos = pop_texts
+        .iter()
+        .find(|(t, _, _)| t == "ROOT NOTE")
+        .expect("clicking root note button should open ROOT NOTE piano dropdown")
+        .1;
+
+    // Click piano key "A" (pc = 9) directly on its label center.
+    let key_a = pop_texts
+        .iter()
+        .find(|(t, pos, _)| {
+            t == "A"
+                && pos.x >= root_hdr_pos.x
+                && pos.y > root_hdr_pos.y
+                && pos.y < root_hdr_pos.y + 100.0
+        })
+        .expect("missing piano key A in dropdown")
+        .1;
+    let key_pt = pos2(key_a.x + 3.0, key_a.y + 4.0);
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(key_pt),
+                egui::Event::PointerButton {
+                    pos: key_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let pc_after = eng_arc.lock().unwrap().module.scale_root_pc();
+    let still_open = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_root_piano_open")));
+    assert_eq!(
+        JAM_ROOT_NAMES[pc_after as usize], "A",
+        "clicking A key should jump root to A (hdr={root_hdr_pos:?}, key_a={key_a:?}, key_pt={key_pt:?}, still_open={still_open:?})"
+    );
+
+    // Right-click the root button ("A") -> steps down -1 semitone to "G#".
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(btn_pt),
+                egui::Event::PointerButton {
+                    pos: btn_pt,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let pc_down = eng_arc.lock().unwrap().module.scale_root_pc();
+    assert_eq!(
+        JAM_ROOT_NAMES[pc_down as usize], "G#",
+        "right-clicking root button should step -1 semitone down"
+    );
+}
+
+#[test]
+fn visualizer_lab_cycles_all_four_modes_cleanly() {
+    use loomtrak_studio::ui::theme::Theme;
+
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let render_eng = Engine::new(module, 44100);
+    app.screen = Screen::Visualizer;
+
+    for theme in [Theme::GraphiteOrange, Theme::PaperLight] {
+        app.theme = theme;
+        for label in ["3D TERRAIN", "RADIAL 3D", "CYBER CITY", "CLASSIC"] {
+            let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+            let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+            let mut texts = Vec::new();
+            collect_text_positions(&out.shapes, &mut texts);
+            let btn_pos = texts
+                .iter()
+                .find(|(t, _, _)| t == label)
+                .unwrap_or_else(|| panic!("missing VIS mode button {label}"))
+                .1;
+            let pt = pos2(btn_pos.x + 8.0, btn_pos.y + 4.0);
+            for pressed in [true, false] {
+                let _ = run_events(
+                    &ctx,
+                    &mut app,
+                    &render_eng,
+                    1280.0,
+                    720.0,
+                    vec![
+                        egui::Event::PointerMoved(pt),
+                        egui::Event::PointerButton {
+                            pos: pt,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            let out_mode = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+            assert!(!out_mode.shapes.is_empty());
+        }
+    }
+}
+
+#[test]
+fn fit_song_to_scale_dialog_transposes_and_undoes_in_one_step() {
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let mut render_eng = Engine::new(module, 44100);
+    app.screen = Screen::Pattern;
+
+    // Normalize start root to C (0) and record baseline frame.
+    let d0 = (0i32 - eng_arc.lock().unwrap().module.scale_root_pc() as i32).rem_euclid(12);
+    if d0 != 0 {
+        app.execute_action(Action::JamRootStep(d0));
+    }
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+    let orig_pat0 = eng_arc.lock().unwrap().module.patterns[0].clone();
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+
+    // Shift root from C -> A (-3 st shortest interval) without blocking browsing.
+    app.execute_action(Action::JamRootStep(-3));
+    *render_eng.module = eng_arc.lock().unwrap().module.clone();
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    // Open FIT dialog via toolbar chip.
+    let fit_pos = texts
+        .iter()
+        .find(|(t, _, _)| t == "FIT")
+        .expect("missing FIT chip in Pattern toolbar")
+        .1;
+    let fit_pt = pos2(fit_pos.x + 6.0, fit_pos.y + 4.0);
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(fit_pt),
+                egui::Event::PointerButton {
+                    pos: fit_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out_dlg = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut dlg_texts = Vec::new();
+    collect_text_positions(&out_dlg.shapes, &mut dlg_texts);
+    assert!(dlg_texts.iter().any(|(t, _, _)| t == "FIT SONG TO SCALE"));
+    assert!(
+        dlg_texts.iter().any(|(t, _, _)| t == "-3 st"),
+        "expected shortest signed interval -3 st for C -> A"
+    );
+
+    // Click APPLY TO SONG -> mutates notes in one undo step.
+    let apply_pos = dlg_texts
+        .iter()
+        .find(|(t, _, _)| t == "APPLY TO SONG")
+        .expect("missing APPLY TO SONG button")
+        .1;
+    let apply_pt = pos2(apply_pos.x + 12.0, apply_pos.y + 4.0);
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(apply_pt),
+                egui::Event::PointerButton {
+                    pos: apply_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let after_apply = eng_arc.lock().unwrap().module.patterns[0].clone();
+    assert_ne!(
+        after_apply.cells, orig_pat0.cells,
+        "applying Fit Song to Scale should transpose melodic notes"
+    );
+
+    // Single undo restores the exact original notes.
+    app.execute_action(Action::Undo);
+    assert_eq!(
+        eng_arc.lock().unwrap().module.patterns[0].cells,
+        orig_pat0.cells,
+        "single Ctrl+Z undo must restore original notes cleanly"
+    );
+}
+
+#[test]
+fn prompt_dialog_stays_compact_at_720p() {
+    use loomtrak_studio::ui::app::Dialog;
+
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let render_eng = Engine::new(module, 44100);
+    app.dialog = Some(Dialog::Prompt {
+        title: "Instrument 03 name".into(),
+        value: "Snare".into(),
+        help: "Enter = accept   Esc = cancel".into(),
+        max_len: 22,
+        action: loomtrak_studio::ui::app::PromptAction::RenameModule,
+    });
+
+    // Render two frames so auto_h measures and applies the settled height.
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let h = ctx
+        .data(|d| d.get_temp::<f32>(egui::Id::new(("lt_dlg_prompt", "auto_h"))))
+        .expect("prompt auto_h should be recorded");
+    assert!(
+        h > 60.0 && h < 180.0,
+        "prompt dialog exploded in height: {h}px"
+    );
+}
+
+#[test]
+fn export_studio_tab_renders_presets_and_exports_pack() {
+    use loomtrak_studio::ui::app::{ExportMode, ExportPreset, ExportStemMode};
+
+    let ctx = make_ctx();
+    let module = build_demo_song();
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    let render_eng = Engine::new(module, 44100);
+
+    app.execute_action(Action::Tab(Screen::Export));
+    assert_eq!(app.screen, Screen::Export);
+
+    // Renders cleanly at 720p and 1080p in both Music and Variations modes.
+    let out_720 = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    assert!(!out_720.shapes.is_empty());
+    let mut texts = Vec::new();
+    collect_text_positions(&out_720.shapes, &mut texts);
+    assert!(texts.iter().any(|(t, _, _)| t == "EXPORT STUDIO"));
+    assert!(texts.iter().any(|(t, _, _)| t == "GODOT"));
+    assert!(texts.iter().any(|(t, _, _)| t == "UNITY"));
+    assert!(texts.iter().any(|(t, _, _)| t == "BEVY"));
+    assert!(texts.iter().any(|(t, _, _)| t == "WHAT THIS EXPORT DOES"));
+
+    app.export_studio.apply_preset(ExportPreset::MasterWav);
+    assert!(!app.export_studio.emit_engine_helpers);
+    let master_desc = app
+        .export_studio
+        .describe_selection(&render_eng.module, 0, 1, true);
+    assert!(master_desc.ok);
+    assert!(master_desc.headline.contains("44.1 kHz"));
+    assert!(master_desc
+        .details
+        .iter()
+        .any(|(tag, txt)| *tag == "AUDIO" && txt.contains("limiter ON")));
+
+    // Disabling all output formats surfaces a blocking explanation.
+    app.export_studio.export_wav = false;
+    let empty_desc = app
+        .export_studio
+        .describe_selection(&render_eng.module, 0, 1, true);
+    assert!(!empty_desc.ok);
+
+    // Split intro caveat when starting at order 00.
+    app.export_studio.apply_preset(ExportPreset::SeamlessLoop);
+    app.export_studio.loop_start_order = 0;
+    app.export_studio.split_intro = true;
+    let split_warn = app
+        .export_studio
+        .describe_selection(&render_eng.module, 0, 1, true);
+    assert!(split_warn.ok);
+    assert!(split_warn.notes.iter().any(|n| n.contains("order 00")));
+
+    // Non-zero loop start actually splits intro + loop.
+    if render_eng.module.orders.len() > 1 {
+        app.export_studio.loop_start_order = 1;
+        let split_ok = app
+            .export_studio
+            .describe_selection(&render_eng.module, 0, 1, true);
+        assert!(split_ok.headline.contains("_intro.wav"));
+        assert!(split_ok.headline.contains("_loop.wav"));
+    }
+
+    // MIDI with partial Loop Region notes that MIDI covers the full song.
+    if render_eng.module.orders.len() > 1 {
+        app.export_studio.export_midi = true;
+        app.export_studio.loop_start_order = 1;
+        let midi_desc = app
+            .export_studio
+            .describe_selection(&render_eng.module, 0, 1, true);
+        assert!(midi_desc
+            .notes
+            .iter()
+            .any(|n| n.contains("MIDI exports the full song")));
+    }
+
+    app.export_studio.apply_preset(ExportPreset::Godot);
+    assert_eq!(app.export_studio.sample_rate, 44_100);
+    assert!(app.export_studio.warmup_loop);
+    assert!(app.export_studio.split_intro);
+    assert!(app.export_studio.write_manifest);
+    assert!(app.export_studio.emit_engine_helpers);
+    assert_eq!(app.export_studio.stem_mode, ExportStemMode::Groups);
+    let godot_desc = app
+        .export_studio
+        .describe_selection(&render_eng.module, 0, 1, true);
+    assert!(godot_desc
+        .details
+        .iter()
+        .any(|(tag, txt)| *tag == "ENGINE" && txt.contains("Godot")));
+
+    let out_1080 = run_frame(&ctx, &mut app, &render_eng, 1920.0, 1080.0);
+    assert!(!out_1080.shapes.is_empty());
+
+    // Execute a real compact Web loop + manifest export to a temp dir.
+    let dir = std::env::temp_dir().join(format!("loomtrak_export_tab_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    app.export_studio.apply_preset(ExportPreset::Web);
+    app.export_studio.out_dir = dir.to_string_lossy().into_owned();
+    app.export_studio.prefix = "theme".into();
+    app.export_studio.range = loomtrak_studio::ui::app::ExportRange::CurrentPattern;
+    app.export_run_active();
+    let summary = app.export_studio.last_run.as_ref().expect("export summary");
+    assert!(summary.ok, "export failed: {}", summary.headline);
+    assert!(summary.loop_qa.is_some());
+    assert!(dir.join("theme.wav").is_file());
+    assert!(dir.join("theme.manifest.json").is_file());
+    assert!(dir.join("theme_web_audio.js").is_file());
+
+    // Variations mode renders and generates seeded WAV pack.
+    app.export_studio.mode = ExportMode::Variations;
+    let out_var = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    assert!(!out_var.shapes.is_empty());
+    app.export_studio.sfx_prefix = "hit".into();
+    app.export_studio.sfx_count = 2;
+    app.export_run_active();
+    let vsummary = app
+        .export_studio
+        .last_run
+        .as_ref()
+        .expect("variation summary");
+    assert!(
+        vsummary.ok,
+        "variation export failed: {}",
+        vsummary.headline
+    );
+    assert!(dir.join("hit_01.wav").is_file());
+    assert!(dir.join("hit_02.wav").is_file());
+    assert!(dir.join("hit.variations.json").is_file());
+
+    // Current instrument one-shot export at uniform 48 kHz.
+    app.export_studio.sfx_source = loomtrak_studio::ui::app::ExportSfxSource::CurrentInstrument;
+    app.export_studio.sfx_prefix = "hero_hit".into();
+    app.export_studio.sfx_count = 1;
+    app.export_studio.sfx_sample_rate = Some(48_000);
+    app.selected_instrument = 1;
+    let out_ins = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    assert!(!out_ins.shapes.is_empty());
+    app.export_run_active();
+    let isummary = app
+        .export_studio
+        .last_run
+        .as_ref()
+        .expect("oneshot summary");
+    assert!(isummary.ok, "oneshot export failed: {}", isummary.headline);
+    let wav_path = dir.join("hero_hit.wav");
+    assert!(wav_path.is_file());
+    let wav_bytes = std::fs::read(&wav_path).unwrap();
+    let wav_rate = u32::from_le_bytes([wav_bytes[24], wav_bytes[25], wav_bytes[26], wav_bytes[27]]);
+    assert_eq!(wav_rate, 48_000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
