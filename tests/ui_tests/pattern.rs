@@ -1028,6 +1028,83 @@ fn numeric_field_edit_is_one_undo_step() {
 }
 
 #[test]
+fn pattern_row_preview_plays_all_channels_in_row() {
+    let mut m = Module::new(2);
+    m.orders = vec![0];
+    m.patterns[0] = Pattern::new(4, 2);
+    for i in 0..2 {
+        m.instruments[i] = Instrument {
+            name: format!("I{}", i + 1),
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                name: "Wave".into(),
+                data: vec![0.5; 64].into(),
+                volume: 64,
+                panning: 128,
+                loop_start: 0,
+                loop_length: 64,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+    }
+    m.patterns[0].set(
+        0,
+        0,
+        2,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        0,
+        1,
+        2,
+        Cell {
+            note: 61,
+            instrument: 2,
+            ..Cell::default()
+        },
+    );
+    let mut app = make_app(m);
+    app.screen = Screen::Pattern;
+
+    assert!(app.preview_pattern_row(0, 0));
+    assert!(app.pattern_preview_active);
+    {
+        let eng = app.lock();
+        assert!(eng.row_preview_active());
+        assert_eq!(eng.row, 0);
+        assert_eq!(eng.channel_note(0), 49);
+        assert_eq!(eng.channel_note(1), 61);
+        assert_eq!(eng.preview_channels, Some((0, 2)));
+    }
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Preview row 00 (2 channels)"));
+
+    // An empty row stops the current audition and does not start a new one.
+    assert!(!app.preview_pattern_row(0, 2));
+    assert!(!app.pattern_preview_active);
+    assert!(!app.lock().row_preview_active());
+
+    // Active playback is never interrupted by a row preview request.
+    app.lock().play_pattern(0, 0);
+    assert!(!app.preview_pattern_row(0, 0));
+    {
+        let eng = app.lock();
+        assert!(eng.transport_playing());
+        assert!(!eng.row_preview_active());
+    }
+    app.execute_action(Action::Stop);
+}
+
+#[test]
 fn pattern_arrow_cursor_movement_previews_cells() {
     let mut m = Module::new(2);
     m.orders = vec![0];

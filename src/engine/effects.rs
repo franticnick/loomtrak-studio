@@ -1215,9 +1215,10 @@ impl Engine {
     /// (pattern delay repeat), only non-zero-style effects run.
     pub(super) fn run_tick_zero(&mut self, read_new_notes: bool) {
         let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
-        // A row preview isolates its clicked channel: notes/effects/global
-        // commands on other channels must not colour the audition.
-        let only_ch = self.row_preview.map(|rp| rp.ch);
+        // A row preview processes only its selected channel(s): notes/effects/
+        // global commands on other channels must not colour the audition.
+        let preview_mask = self.row_preview.map(|rp| rp.channels);
+        let preview_channel = |c: usize| preview_mask.is_none_or(|mask| (mask & (1u32 << c)) != 0);
         if read_new_notes {
             let pattern_idx = self.pattern_index;
             let row = self.row;
@@ -1234,20 +1235,23 @@ impl Engine {
                     *slot = pat.get(row, c, ch_count);
                 }
             }
+            if let Some(preview_cells) = self.row_preview_cells {
+                cells = preview_cells;
+            }
             if let Some(fp) = self.fx_preview {
                 if fp.pattern == pattern_idx && fp.row == row && fp.ch < ch_count {
                     cells[fp.ch] = fp.cell;
                 }
             }
             for c in 0..ch_count {
-                if only_ch.is_some_and(|only| only != c) {
+                if !preview_channel(c) {
                     continue;
                 }
                 self.process_row_channel(c, cells[c]);
             }
         } else {
             for c in 0..ch_count {
-                if only_ch.is_some_and(|only| only != c) {
+                if !preview_channel(c) {
                     continue;
                 }
                 let mut ch = self.channels[c];
@@ -1256,7 +1260,7 @@ impl Engine {
             }
         }
         for c in 0..ch_count {
-            if only_ch.is_some_and(|only| only != c) {
+            if !preview_channel(c) {
                 continue;
             }
             self.update_channel(c);
@@ -1431,21 +1435,25 @@ impl Engine {
         self.tick += 1;
         if let Some(rp) = self.row_preview {
             // Hold the clicked row: wrap the tick timeline without reading new
-            // notes, so the note sustains and its effect state keeps evolving.
+            // notes, so the notes sustain and their effect state keeps evolving.
             let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
             if self.tick >= self.speed.max(1) {
                 self.tick = 0;
-                if rp.ch < ch_count {
-                    self.update_channel(rp.ch);
+                for c in 0..ch_count {
+                    if rp.channels & (1u32 << c) != 0 {
+                        self.update_channel(c);
+                    }
                 }
                 self.total_ticks = self.total_ticks.wrapping_add(1);
             } else {
                 let tick = self.tick;
-                if rp.ch < ch_count {
-                    let mut ch = self.channels[rp.ch];
-                    self.handle_effects_tick_nonzero_ch(&mut ch, tick);
-                    self.channels[rp.ch] = ch;
-                    self.update_channel(rp.ch);
+                for c in 0..ch_count {
+                    if rp.channels & (1u32 << c) != 0 {
+                        let mut ch = self.channels[c];
+                        self.handle_effects_tick_nonzero_ch(&mut ch, tick);
+                        self.channels[c] = ch;
+                        self.update_channel(c);
+                    }
                 }
             }
             return;

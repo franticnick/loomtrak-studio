@@ -4543,7 +4543,7 @@ fn draw_sidebar_inspector(
         }
         Screen::Help => {
             info.push(format!("LoomTrak Studio {}", env!("CARGO_PKG_VERSION")));
-            info.push("Dual-engine retro tracker".into());
+            info.push("Modern music tracker studio".into());
             info.push(format!("UI logical canvas {SCREEN_W}x{SCREEN_H}"));
             info.push("Default window 1920x1080".into());
             &[

@@ -1,6 +1,9 @@
-//! LoomTrak Studio: a dual-engine retro tracker (XM + ProTracker MOD) written in Rust.
-//! It also opens Scream Tracker 3 (S3M) and Impulse Tracker (IT) modules by
-//! converting them into the XM-shaped song model.
+//! LoomTrak Studio: a modern music tracker studio with legacy tracker support
+//! — built from scratch in Rust.
+//!
+//! Compose and arrange native `.ltstudio` songs in a native GPU editor, with
+//! FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import,
+//! Sound Lab, Live Jam, and XM/MOD/WAV/MIDI export.
 
 pub mod acid;
 pub mod agent_api;

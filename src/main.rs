@@ -13,7 +13,7 @@ use loomtrak_studio::wav::WavStreamWriter;
 use loomtrak_studio::{load_module, load_module_with_notes, save_module};
 
 const HELP: &str = "\
-LoomTrak Studio — a dual-engine retro tracker in Rust (XM + ProTracker MOD)
+LoomTrak Studio — a modern music tracker studio with legacy tracker support in Rust
 Opens XM, MOD, S3M (Scream Tracker 3), IT (Impulse Tracker), C64 SID (PSID) and
 .ltstudio files; S3M/IT/SID are converted to the XM engine on load and save as XM.
 
@@ -163,7 +163,7 @@ fn run(args: Vec<String>) -> loomtrak_studio::error::Result<ExitCode> {
         }
         "version" | "--version" | "-V" => {
             println!(
-                "loomtrak-studio {} (dual-engine retro tracker)",
+                "loomtrak-studio {} (modern music tracker studio)",
                 env!("CARGO_PKG_VERSION")
             );
             Ok(ExitCode::SUCCESS)

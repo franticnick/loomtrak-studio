@@ -2,7 +2,7 @@
 
 <img src="assets/icons/loomtrak-128.png" alt="LoomTrak Studio icon: a cyan L, yellow waveform and magenta playhead on a dark rounded tile" width="128" align="right">
 
-**A dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules — built from scratch in Rust.**
+**A modern music tracker studio with legacy tracker support — built from scratch in Rust.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak--studio-blue.svg)](https://franticnick.github.io/loomtrak-studio/)
@@ -13,14 +13,10 @@
 [![CI](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml)
 [![Security](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml)
 
-LoomTrak Studio fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
-workflows into one friendly, freely resizable native GPU desktop tracker. It
-plays XM and MOD modules in real time (and opens Scream Tracker 3 **S3M**,
-Impulse Tracker **IT** and Commodore 64 **SID/PSID** files by converting them),
-lets you compose and edit patterns,
-instruments and samples, arranges songs with a non-destructive per-channel
-**Song Arranger**, launches clips in **Live Jam**, and exports to XM, MOD and
-WAV — all in a native binary with a small, permissive dependency set.
+Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import, Sound Lab, Live Jam, and XM/MOD/WAV/MIDI export.
+
+LoomTrak Studio is a native binary with a small, permissive dependency set,
+freely resizable GPU UI and a non-destructive per-channel **Song Arranger**.
 
 New to trackers? You do not need a manual to get started: press **`Ctrl+T`** in
 the app for the interactive **LoomTrak Studio Academy** tutorial, or follow the
@@ -1039,4 +1035,4 @@ Issues, bug reports and pull requests are welcome on
   was chosen after checking web/trademark searches, package registries and
   domain/DNS availability.
 
-<p align="center"><sub>Built with Rust · XM + MOD · dual-engine retro tracker</sub></p>
+<p align="center"><sub>Built with Rust · native .ltstudio · modern music tracker studio with legacy support</sub></p>

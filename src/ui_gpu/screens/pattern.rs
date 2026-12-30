@@ -1967,7 +1967,26 @@ fn draw_pattern_grid(
             if app.pattern_row_drag {
                 if let Some(sel) = app.pattern_sel {
                     let (r0, r1, _, _) = sel.bounds();
-                    if r0 == r1 {
+                    if r0 == r1 && !app.pattern_drag_moved {
+                        // A plain click on a row number auditions every
+                        // channel's note on that line unless real playback is
+                        // already running.
+                        let can_preview = {
+                            let eng = app.lock();
+                            !eng.playing || eng.paused || eng.row_preview_active()
+                        };
+                        if !can_preview {
+                            app.set_status(format!(
+                                "Selected row {:02X} (all channels) - Loop? + F5 previews",
+                                r0
+                            ));
+                        } else if !app.preview_pattern_row(pat_idx, r0) {
+                            app.set_status(format!(
+                                "Selected row {:02X} (all channels) - no playable notes",
+                                r0
+                            ));
+                        }
+                    } else if r0 == r1 {
                         app.set_status(format!(
                             "Selected row {:02X} (all channels) - Loop? + F5 previews",
                             r0

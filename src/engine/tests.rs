@@ -750,6 +750,167 @@ fn row_preview_inherits_instrument_and_rejects_empty_cells() {
 }
 
 #[test]
+fn row_preview_all_channels_plays_row_notes_on_every_channel() {
+    let mut m = row_preview_module();
+    m.patterns[0].set(
+        0,
+        0,
+        2,
+        Cell {
+            note: 49,
+            instrument: 1,
+            effect: FX_SET_PANNING,
+            param: 0x00,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        0,
+        1,
+        2,
+        Cell {
+            note: 61,
+            instrument: 2,
+            effect: FX_SET_PANNING,
+            param: 0xFF,
+            ..Cell::default()
+        },
+    );
+    // A later row must not be triggered while the preview holds the clicked row.
+    m.patterns[0].set(
+        1,
+        0,
+        2,
+        Cell {
+            note: 73,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    let count = e
+        .play_row_preview_all_channels(0, 0, 1)
+        .expect("playable row");
+    assert_eq!(count, 2);
+    assert!(e.row_preview_active());
+    assert!(!e.transport_playing());
+    assert_eq!(e.preview_channels, Some((0, 2)));
+    assert_eq!(e.channel_note(0), 49);
+    assert_eq!(e.channel_note(1), 61);
+    let mut buf = vec![0.0f32; 2 * 1024];
+    e.render(&mut buf);
+    assert!(e.vu_l[0] > 0.001, "channel 0 should sound: {}", e.vu_l[0]);
+    assert!(e.vu_r[1] > 0.001, "channel 1 should sound: {}", e.vu_r[1]);
+    assert_eq!(e.row, 0);
+    assert_eq!(e.channel_note(0), 49, "row must not advance or retrigger");
+    let more = ((ROW_PREVIEW_SECONDS + 0.1) * 44100.0) as usize;
+    e.render(&mut vec![0.0f32; 2 * more]);
+    assert!(!e.row_preview_active());
+    assert!(!e.playing);
+}
+
+#[test]
+fn row_preview_all_channels_skips_empty_channels_and_inherits_instruments() {
+    let mut m = row_preview_module();
+    m.channels = 3;
+    m.patterns[0] = Pattern::new(4, 3);
+    m.patterns[0].set(
+        0,
+        0,
+        3,
+        Cell {
+            instrument: 2,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        1,
+        0,
+        3,
+        Cell {
+            note: 49,
+            instrument: 0,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        1,
+        2,
+        3,
+        Cell {
+            note: 49,
+            instrument: 0,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    let count = e
+        .play_row_preview_all_channels(0, 1, 1)
+        .expect("two playable channels");
+    assert_eq!(count, 2);
+    assert_eq!(e.channel_instrument(0), 2, "inherits above instrument");
+    assert_eq!(
+        e.channel_instrument(2),
+        1,
+        "falls back to sidebar instrument"
+    );
+    assert_eq!(e.channel_note(0), 49);
+    assert_eq!(e.channel_note(1), 0, "empty channel stays silent");
+    assert_eq!(e.channel_note(2), 49);
+    let mut buf = vec![0.0f32; 2 * 1024];
+    e.render(&mut buf);
+    assert!(e.vu_l[0] > 0.001 || e.vu_r[0] > 0.001);
+    assert!(e.vu_l[2] > 0.001 || e.vu_r[2] > 0.001);
+
+    let mut empty = Engine::new(row_preview_module(), 44100);
+    assert!(empty.play_row_preview_all_channels(0, 2, 1).is_none());
+    assert!(!empty.playing);
+}
+
+#[test]
+fn row_preview_all_channels_while_paused_restores_paused_transport() {
+    let mut m = row_preview_module();
+    m.patterns[0].set(
+        0,
+        0,
+        2,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    m.patterns[0].set(
+        1,
+        0,
+        2,
+        Cell {
+            note: 61,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    let mut e = Engine::new(m, 44100);
+    e.play_song(0, 0);
+    e.render(&mut vec![0.0f32; 2 * 3000]);
+    assert_eq!(e.row, 1);
+    assert_eq!(e.toggle_pause(), Some(true));
+    let saved_row = e.row;
+    let saved_note = e.channel_note(0);
+
+    assert_eq!(e.play_row_preview_all_channels(0, 0, 1), Some(1));
+    assert!(e.row_preview_active());
+    e.render(&mut vec![0.0f32; 2 * 4410]);
+    assert_eq!(e.row, 0, "the audition holds its row");
+    let more = ((ROW_PREVIEW_SECONDS + 0.1) * 44100.0) as usize;
+    e.render(&mut vec![0.0f32; 2 * more]);
+    assert!(!e.row_preview_active());
+    assert!(e.playing && e.paused, "paused transport should be restored");
+    assert_eq!(e.row, saved_row);
+    assert_eq!(e.channel_note(0), saved_note);
+}
+
+#[test]
 fn preview_applies_volume_and_pan_envelopes() {
     let mut m = Module::new(2);
     m.instruments[0] = Instrument {

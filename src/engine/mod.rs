@@ -494,14 +494,16 @@ struct FxPreview {
     cell: Cell,
 }
 
-/// Pattern-editor click audition: plays one clicked row's channel cell with
-/// its volume column, effect/param and instrument envelopes/auto-vibrato.
-/// The row is held (its timing/ticks continue, but the note is not
-/// retriggered and the pattern does not advance) until the short preview
-/// timer expires. Only the clicked channel is audible.
+/// Pattern-editor click audition: plays the clicked row through the normal
+/// channel pipeline (volume column, effect/param, envelopes and auto-vibrato).
+/// The row is held (its timing/ticks continue, but notes are not retriggered
+/// and the pattern does not advance) until the short preview timer expires.
+/// `channels` is the bitmask of channels processed and held: one bit for a
+/// clicked cell, or every channel with a playable note for a clicked row
+/// number.
 #[derive(Clone, Copy, Debug)]
 struct RowPreview {
-    ch: usize,
+    channels: u32,
     frames_left: f64,
 }
 
@@ -695,6 +697,9 @@ pub struct Engine {
     fx_preview: Option<FxPreview>,
     /// Click-audition of one pattern cell; holds the row and auto-stops.
     row_preview: Option<RowPreview>,
+    /// Effective cells (resolved/inherited instruments) fed to the single
+    /// tick-zero pass that starts a row preview.
+    row_preview_cells: Option<[Cell; INTERNAL_CHANNELS]>,
     /// Paused song/pattern transport held aside while a click audition plays.
     paused_transport: Option<Box<PausedTransport>>,
     // Metering / UI data
@@ -905,12 +910,13 @@ impl Engine {
         };
         self.row_preview = if s.row_preview_active {
             Some(RowPreview {
-                ch: 0,
+                channels: 1,
                 frames_left: 0.0,
             })
         } else {
             None
         };
+        self.row_preview_cells = None;
         self.paused_transport = None;
         for i in 0..MAX_CHANNELS {
             self.channels[i].active = s.ch_active[i];
@@ -993,6 +999,7 @@ impl Engine {
                 .collect(),
             fx_preview: None,
             row_preview: None,
+            row_preview_cells: None,
             paused_transport: None,
             vu_l: [0.0; MAX_CHANNELS],
             vu_r: [0.0; MAX_CHANNELS],
@@ -1310,6 +1317,7 @@ impl Engine {
         self.loop_rows = None;
         self.fx_preview = None;
         self.row_preview = None;
+        self.row_preview_cells = None;
         self.paused_transport = None;
         for v in self.sid_voices.iter_mut() {
             *v = None;
@@ -1479,52 +1487,7 @@ impl Engine {
             if row >= pat.rows || ch >= channels {
                 return None;
             }
-            let mut cell = pat.get(row, ch, channels);
-            if cell.note == 0 || cell.note >= NOTE_OFF {
-                return None;
-            }
-            let mut prior_instrument = 0u8;
-            let mut prev_note = None;
-            for r in (0..row).rev() {
-                let prev = pat.get(r, ch, channels);
-                if prior_instrument == 0
-                    && prev.instrument > 0
-                    && prev.instrument as usize <= MAX_INSTRUMENTS
-                {
-                    prior_instrument = prev.instrument;
-                }
-                if prev_note.is_none() && prev.note > 0 && prev.note < NOTE_OFF {
-                    prev_note = Some(prev.note);
-                }
-                if prior_instrument != 0 && prev_note.is_some() {
-                    break;
-                }
-            }
-            if cell.instrument == 0 || cell.instrument as usize > MAX_INSTRUMENTS {
-                cell.instrument = if prior_instrument != 0 {
-                    prior_instrument
-                } else {
-                    fallback_instrument.clamp(1, MAX_INSTRUMENTS as u8)
-                };
-            }
-            let playable = self.module.instrument(cell.instrument).is_some_and(|ins| {
-                // Live CHIPTUNE/SID instruments and SID layers use the SID
-                // engine; ordinary layers need PCM data.
-                if ins.sid.is_some() {
-                    return true;
-                }
-                ins.sample_for_note(cell.note)
-                    .and_then(|idx| ins.samples.get(idx))
-                    .is_some_and(|smp| !smp.data.is_empty() || sample_sid_patch(smp).is_some())
-            });
-            if !playable {
-                return None;
-            }
-            let tone_porta = cell.effect == FX_TONE_PORTA
-                || cell.effect == FX_TONE_PORTA_VOL_SLIDE
-                || (cell.volume & 0xF0) == 0xF0;
-            let seed_note = tone_porta.then(|| prev_note.unwrap_or(cell.note));
-            (cell, seed_note)
+            self.preview_cell_for_channel(pat, row, ch, channels, fallback_instrument)?
         };
         let paused_snapshot = if let Some(existing) = self.paused_transport.take() {
             Some(existing)
@@ -1544,7 +1507,7 @@ impl Engine {
         self.preview_channels = Some((ch, ch + 1));
         self.active_preview = None;
         self.row_preview = Some(RowPreview {
-            ch,
+            channels: 1u32 << ch,
             frames_left: ROW_PREVIEW_SECONDS * self.mix_rate.max(8000) as f64,
         });
         if let Some(seed) = seed_note {
@@ -1556,9 +1519,155 @@ impl Engine {
             self.channels[ch] = st;
             self.update_channel(ch);
         }
+        let mut preview_cells = [Cell::default(); INTERNAL_CHANNELS];
+        preview_cells[ch] = cell;
+        self.row_preview_cells = Some(preview_cells);
         self.run_tick_zero(true);
+        self.row_preview_cells = None;
         self.frames_left = self.tick_duration_frames();
         Some(cell)
+    }
+
+    /// Audition every playable note in one pattern row across all channels at
+    /// once, using the same pipeline and hold/auto-stop rules as
+    /// [`Engine::play_row_preview`]. Missing instrument numbers inherit each
+    /// channel's last instrument above the row (or `fallback_instrument`);
+    /// tone portamento cells glide from that channel's previous note. Channels
+    /// without a playable note on the row are skipped. Returns the number of
+    /// channels started, or `None` when the row has no playable notes.
+    pub fn play_row_preview_all_channels(
+        &mut self,
+        pattern: usize,
+        row: usize,
+        fallback_instrument: u8,
+    ) -> Option<usize> {
+        let channels = self.module.channels.clamp(1, INTERNAL_CHANNELS);
+        let (cells, mask, count) = {
+            let pat = self.module.patterns.get(pattern)?;
+            if row >= pat.rows {
+                return None;
+            }
+            let mut cells: [Option<(Cell, Option<u8>)>; INTERNAL_CHANNELS] =
+                [None; INTERNAL_CHANNELS];
+            let mut mask = 0u32;
+            let mut count = 0usize;
+            for c in 0..channels {
+                if let Some(found) =
+                    self.preview_cell_for_channel(pat, row, c, channels, fallback_instrument)
+                {
+                    cells[c] = Some(found);
+                    mask |= 1u32 << c;
+                    count += 1;
+                }
+            }
+            (cells, mask, count)
+        };
+        if count == 0 {
+            return None;
+        }
+        let paused_snapshot = if let Some(existing) = self.paused_transport.take() {
+            Some(existing)
+        } else if self.playing && self.paused && self.row_preview.is_none() {
+            Some(Box::new(self.capture_paused_transport()))
+        } else {
+            None
+        };
+        self.reset_song_state();
+        self.paused_transport = paused_snapshot;
+        self.mode = PlayMode::Pattern;
+        self.pattern_index = pattern;
+        self.auto_base_row = self.module.first_song_row_of_pattern(pattern);
+        self.row = row;
+        self.playing = true;
+        self.tick = 0;
+        self.preview_channels = Some((0, channels));
+        self.active_preview = None;
+        self.row_preview = Some(RowPreview {
+            channels: mask,
+            frames_left: ROW_PREVIEW_SECONDS * self.mix_rate.max(8000) as f64,
+        });
+        let mut preview_cells = [Cell::default(); INTERNAL_CHANNELS];
+        for c in 0..channels {
+            let Some((cell, seed_note)) = cells[c] else {
+                continue;
+            };
+            preview_cells[c] = cell;
+            if let Some(seed) = seed_note {
+                let mut st = Channel::silent();
+                st.instrument = cell.instrument;
+                self.trigger_note(&mut st, seed, 0, 0);
+                Self::reset_volumes(&mut st);
+                self.trigger_instrument(&mut st);
+                self.channels[c] = st;
+                self.update_channel(c);
+            }
+        }
+        self.row_preview_cells = Some(preview_cells);
+        self.run_tick_zero(true);
+        self.row_preview_cells = None;
+        self.frames_left = self.tick_duration_frames();
+        Some(count)
+    }
+
+    /// Resolve a row-preview cell for one channel: reject empty/key-off
+    /// cells, inherit a missing instrument from above (or the fallback),
+    /// verify the mapped sample/SID is playable, and compute the
+    /// tone-portamento seed note. Shared by single-cell and whole-row click
+    /// auditions.
+    fn preview_cell_for_channel(
+        &self,
+        pat: &Pattern,
+        row: usize,
+        ch: usize,
+        channels: usize,
+        fallback_instrument: u8,
+    ) -> Option<(Cell, Option<u8>)> {
+        let mut cell = pat.get(row, ch, channels);
+        if cell.note == 0 || cell.note >= NOTE_OFF {
+            return None;
+        }
+        let mut prior_instrument = 0u8;
+        let mut prev_note = None;
+        for r in (0..row).rev() {
+            let prev = pat.get(r, ch, channels);
+            if prior_instrument == 0
+                && prev.instrument > 0
+                && prev.instrument as usize <= MAX_INSTRUMENTS
+            {
+                prior_instrument = prev.instrument;
+            }
+            if prev_note.is_none() && prev.note > 0 && prev.note < NOTE_OFF {
+                prev_note = Some(prev.note);
+            }
+            if prior_instrument != 0 && prev_note.is_some() {
+                break;
+            }
+        }
+        if cell.instrument == 0 || cell.instrument as usize > MAX_INSTRUMENTS {
+            cell.instrument = if prior_instrument != 0 {
+                prior_instrument
+            } else {
+                fallback_instrument.clamp(1, MAX_INSTRUMENTS as u8)
+            };
+        }
+        let playable = self.module.instrument(cell.instrument).is_some_and(|ins| {
+            // Live CHIPTUNE/SID instruments and SID layers use the SID
+            // engine; ordinary layers need PCM data.
+            if ins.sid.is_some() {
+                return true;
+            }
+            ins.sample_for_note(cell.note)
+                .and_then(|idx| ins.samples.get(idx))
+                .is_some_and(|smp| !smp.data.is_empty() || sample_sid_patch(smp).is_some())
+        });
+        if !playable {
+            return None;
+        }
+        let tone_porta = cell.effect == FX_TONE_PORTA
+            || cell.effect == FX_TONE_PORTA_VOL_SLIDE
+            || (cell.volume & 0xF0) == 0xF0;
+        let seed_note = tone_porta.then(|| prev_note.unwrap_or(cell.note));
+        Some((cell, seed_note))
     }
 
     /// Start playing the song from an order index and row.
@@ -1792,6 +1901,7 @@ impl Engine {
         self.auto_base_row = snap.auto_base_row;
         self.active_preview = None;
         self.row_preview = None;
+        self.row_preview_cells = None;
         self.playing = true;
         self.paused = true;
     }

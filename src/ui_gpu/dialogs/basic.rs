@@ -1999,7 +1999,7 @@ pub(super) fn draw_welcome(
                             });
                             ui.label(
                                 egui::RichText::new(
-                                    "Dual-engine retro tracker (XM + MOD + SID + LOOM3)",
+                                    "Modern music tracker studio (XM + MOD + SID + LOOM3)",
                                 )
                                 .font(font_ui(fs - 0.2))
                                 .color(pal.lgray),

@@ -1,8 +1,11 @@
 # LoomTrak Studio User Guide
 
-Welcome to **LoomTrak Studio**, a dual-engine retro tracker for FastTracker II XM and
-ProTracker MOD modules. This guide teaches the workflow from first launch to
-arranging and exporting a song.
+Welcome to **LoomTrak Studio**, a modern music tracker studio with legacy tracker
+support, built from scratch in Rust. Compose and arrange native `.ltstudio`
+songs in a native GPU editor, with FastTracker II XM and ProTracker MOD
+editing/playback, S3M/IT/SID import, Sound Lab, Live Jam, and XM/MOD/WAV/MIDI
+export. This guide teaches the workflow from first launch to arranging and
+exporting a song.
 
 There are four ways to learn:
 
@@ -297,8 +300,11 @@ column, effect/parameter (arpeggio, vibrato, slides, panning, retrigger,
 delayed notes, sample offset, ...), instrument volume/panning envelopes,
 auto-vibrato and mixer levels all apply. The clicked row is held so its
 effects keep evolving without retriggering the note or advancing the pattern,
-and only the clicked channel is audible. The preview stops itself after about
-1.3 seconds; clicking another note switches to it, clicking an empty or
+and only the clicked channel is audible. Clicking a **row number** in the
+left gutter previews every channel's notes in that row at once through the
+same pipeline (channels without a playable note are skipped; the whole row is
+still selected for editing and loop preview). The preview stops itself after
+about 1.3 seconds; clicking another note switches to it, clicking an empty or
 effect-only cell stops it, and switching tabs or starting playback ends it.
 Auditioning while a song or pattern is paused is temporary, but while paused
 the selected row becomes the resume position: clicking another row (or moving

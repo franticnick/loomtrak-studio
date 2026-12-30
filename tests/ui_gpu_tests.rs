@@ -364,6 +364,80 @@ fn resizable_splitters_clamp_drag_and_reset() {
 }
 
 #[test]
+fn clicking_row_number_previews_all_channels_in_row() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+
+    // Find the row-0 gutter label ("000") drawn on the left edge.
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    let row0 = texts
+        .iter()
+        .find(|(t, pos, clip)| t == "000" && pos.x < 100.0 && clip.contains(*pos))
+        .expect("missing 000 row label in pattern gutter");
+    let click = pos2(row0.1.x + 2.0, row0.1.y);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(click),
+            egui::Event::PointerButton {
+                pos: click,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: click,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+
+    assert!(
+        app.pattern_sel
+            .is_some_and(|s| s.anchor_row == 0 && s.row == 0 && s.anchor_ch == 0),
+        "row-number click should select the whole row: {:?}",
+        app.pattern_sel
+    );
+    assert!(
+        app.pattern_preview_active,
+        "row-number click should audition"
+    );
+    assert!(
+        app.status_message()
+            .unwrap_or("")
+            .contains("Preview row 00 (5 channels)"),
+        "unexpected status: {:?}",
+        app.status_message()
+    );
+    let eng = app.lock();
+    assert!(eng.row_preview_active());
+    assert_eq!(eng.row, 0);
+    assert_eq!(eng.preview_channels, Some((0, eng.module.channels)));
+    assert_ne!(eng.channel_note(2), 0, "hat channel should sound");
+    assert_ne!(eng.channel_note(3), 0, "bass channel should sound");
+    assert_ne!(eng.channel_note(4), 0, "arp channel should sound");
+    assert_ne!(eng.channel_note(5), 0, "lead channel should sound");
+    assert_ne!(eng.channel_note(7), 0, "chime channel should sound");
+}
+
+#[test]
 fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
     let ctx = make_ctx();
     let mut app = make_app();

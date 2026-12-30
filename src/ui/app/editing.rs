@@ -700,6 +700,67 @@ impl App {
         }
     }
 
+    /// Click-audition every playable note in one pattern row across all
+    /// channels at once. Mirrors [`App::preview_pattern_cell`] but plays the
+    /// whole row; only available while transport is stopped or paused (or
+    /// while replacing another click preview). Returns true when a preview
+    /// started.
+    pub fn preview_pattern_row(&mut self, pat_idx: usize, row: usize) -> bool {
+        let (was_row_preview, can_preview) = {
+            let eng = self.lock();
+            let row_preview = eng.row_preview_active();
+            (row_preview, !eng.playing || eng.paused || row_preview)
+        };
+        if !can_preview {
+            return false;
+        }
+        let retargeted = {
+            let mut eng = self.lock();
+            // A row-gutter click already retargeted the paused transport on
+            // mouse press; avoid re-running tick zero for the same paused row.
+            let already_there = eng.playing
+                && eng.paused
+                && !eng.row_preview_active()
+                && eng.pattern_index == pat_idx
+                && eng.row == row;
+            if already_there {
+                false
+            } else {
+                eng.retarget_paused_row(pat_idx, row)
+            }
+        };
+        let fallback = self.current_instrument_number();
+        let started = {
+            let mut eng = self.lock();
+            eng.play_row_preview_all_channels(pat_idx, row, fallback)
+        };
+        if let Some(count) = started {
+            self.pattern_preview_active = true;
+            self.preview_active = false;
+            self.sample_preview_active = false;
+            self.preview_note = None;
+            self.midi_preview_owned = false;
+            self.midi_active_note = None;
+            self.midi_keys_down.clear();
+            self.midi_sustained.clear();
+            self.set_status(format!(
+                "Preview row {:02X} ({} channel{}) - stops automatically",
+                row,
+                count,
+                if count == 1 { "" } else { "s" }
+            ));
+            true
+        } else {
+            if was_row_preview {
+                self.stop_pattern_preview();
+            }
+            if retargeted {
+                self.set_status(format!("Paused at row {:02X} - Space resumes there", row));
+            }
+            false
+        }
+    }
+
     /// Preview the pattern cell under the cursor through the same one-shot
     /// pipeline as a mouse click (used while moving the cursor with arrows).
     pub fn preview_cursor_pattern_cell(&mut self) {

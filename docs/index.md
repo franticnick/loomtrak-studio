@@ -1,6 +1,6 @@
 ---
 title: LoomTrak Studio Documentation
-description: LoomTrak Studio is a dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules, built from scratch in Rust.
+description: LoomTrak Studio is a modern music tracker studio with legacy tracker support, built from scratch in Rust.
 ---
 
 <div class="lt-hero" markdown>
@@ -8,12 +8,9 @@ description: LoomTrak Studio is a dual-engine retro tracker for FastTracker II X
 
 # LoomTrak Studio
 
-**A dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules — built from scratch in Rust.**
+**A modern music tracker studio with legacy tracker support — built from scratch in Rust.**
 
-Play and edit XM and MOD songs in real time, design instruments and samples,
-arrange with a non-destructive Song Arranger, launch clips in Live Jam, and
-export to XM, MOD and WAV. Scream Tracker 3 (S3M), Impulse Tracker (IT) and
-Commodore 64 SID/PSID files open too, converted into the XM engine on load.
+Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import, Sound Lab, Live Jam, and XM/MOD/WAV/MIDI export.
 
 <div class="lt-buttons">
 <a class="md-button md-button--primary" href="BUILDING_AND_CLI/#quick-start">Get started</a>
@@ -43,11 +40,12 @@ Commodore 64 SID/PSID files open too, converted into the XM engine on load.
 
 ## What is LoomTrak Studio?
 
-LoomTrak Studio is a from-scratch, retro-inspired music tracker with a crisp,
-resizable native GPU interface (`eframe`/`egui`). It stays faithful to classic
-**FastTracker II (XM)** and **ProTracker (MOD)** workflows while making
-everyday composition, arrangement, sound design and game-ready export fast and
-discoverable.
+LoomTrak Studio is a modern music tracker studio built from scratch in Rust with
+a crisp, resizable native GPU interface (`eframe`/`egui`). It combines a native
+`.ltstudio` workflow with legacy **FastTracker II (XM)**, **ProTracker (MOD)**,
+**Scream Tracker 3 (S3M)**, **Impulse Tracker (IT)** and **Commodore 64
+SID/PSID** support, while making everyday composition, arrangement, sound
+design and game-ready export fast and discoverable.
 
 <div class="grid cards" markdown>
 
@@ -76,8 +74,9 @@ discoverable.
     notes (one scale step while `LOCK` is on, else ±1 semitone; **Shift+click**
     transposes a full octave). Click or drag the hexadecimal row numbers to
     select whole lines across all channels for the same framed **Loop?** +
-    **F5** preview. `Space` toggles play/pause and `Shift+Space` restarts the
-    current pattern from row 0.
+    **F5** preview; a plain click on a row number also auditions every note in
+    that row across all channels. `Space` toggles play/pause and
+    `Shift+Space` restarts the current pattern from row 0.
     Group contiguous channels into
     collapsible groups with `Ctrl+G` — expanded groups show a coloured banner
     spanning their member channels instead of an extra column — and organize
