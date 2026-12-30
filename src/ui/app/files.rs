@@ -1105,6 +1105,8 @@ impl App {
                             }
                         }
                         self.refresh_song_folder_nav();
+                        self.autosave_clear();
+                        self.record_recent_project(&path);
                         self.set_status(format!("Saved project {}", path.display()));
                         self.finish_close_after_save(false);
                     }

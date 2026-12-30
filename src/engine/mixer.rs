@@ -36,6 +36,7 @@ impl Engine {
                 duck_seen_src,
                 chan_filter,
                 chan_hpf,
+                chan_eq,
                 bus_send_l,
                 bus_send_r,
                 ..
@@ -89,7 +90,7 @@ impl Engine {
 
             // Song-timeline automation: interpolate each lane at the current
             // fractional song row and cache the values per channel/param.
-            let mut auto_vals = [[None::<f32>; 4]; MAX_CHANNELS];
+            let mut auto_vals = [[None::<f32>; 5]; MAX_CHANNELS];
             if !module.automation.is_empty() {
                 for lane in &module.automation {
                     let ch = lane.channel as usize;
@@ -102,12 +103,20 @@ impl Engine {
                 }
             }
             let mut filter_cut = [None::<f32>; MAX_CHANNELS];
+            let mut hpf_cut = [None::<f32>; MAX_CHANNELS];
             for i in 0..ch_count {
                 let base = module.channel_filter[i].min(100) as f32;
                 let auto = auto_vals[i][2].unwrap_or(100.0);
                 let cut = (base * auto.clamp(0.0, 100.0) / 100.0).clamp(0.0, 100.0);
                 if cut < 99.5 {
                     filter_cut[i] = Some(cut);
+                }
+                let hbase = module.channel_hpf[i].min(100) as f32;
+                let hval = auto_vals[i][4]
+                    .map(|a| hbase.max(a.clamp(0.0, 100.0)))
+                    .unwrap_or(hbase);
+                if hval > 0.5 {
+                    hpf_cut[i] = Some(hval);
                 }
             }
 
@@ -423,13 +432,22 @@ impl Engine {
                 } else {
                     chan_filter[i] = ChannelFilterState::default();
                 }
-                let hpf = module.channel_hpf[i].min(100);
-                if hpf > 0 {
-                    let (hl, hr) = channel_highpass(&mut chan_hpf[i], l, r, hpf as f32, sr);
+                if let Some(hpf) = hpf_cut[i] {
+                    let (hl, hr) = channel_highpass(&mut chan_hpf[i], l, r, hpf, sr);
                     l = hl;
                     r = hr;
                 } else {
                     chan_hpf[i] = ChannelFilterState::default();
+                }
+                let eq_l = module.channel_eq_low[i].clamp(-12, 12) as f32;
+                let eq_m = module.channel_eq_mid[i].clamp(-12, 12) as f32;
+                let eq_h = module.channel_eq_high[i].clamp(-12, 12) as f32;
+                if eq_l != 0.0 || eq_m != 0.0 || eq_h != 0.0 {
+                    let (el, er) = channel_eq3(&mut chan_eq[i], l, r, eq_l, eq_m, eq_h, sr);
+                    l = el;
+                    r = er;
+                } else {
+                    chan_eq[i] = ChannelEqState::default();
                 }
                 let drv = module.channel_drive[i].min(100);
                 if drv > 0 {
@@ -1122,13 +1140,18 @@ fn svf_highpass(x: f32, ic1: &mut f32, ic2: &mut f32, a1: f32, a2: f32, a3: f32,
     }
 }
 
-/// Per-channel soft-clip tanh saturation with mild gain compensation.
+/// Per-channel gentle exponential tanh saturation with dry/wet blend.
+/// `drive=20` is ~0.7 dB warm punch; `50` is ~4.5 dB grit; `100` is +18 dB fuzz.
 #[inline]
 fn channel_drive_mono(x: f32, drive_pct: f32) -> f32 {
     let d = drive_pct.clamp(0.0, 100.0) / 100.0;
-    let gain = 1.0 + d * 7.0;
-    let norm = 1.0 / gain.tanh();
-    let y = (x * gain).tanh() * norm;
+    if d <= 0.0 {
+        return x;
+    }
+    let wet = d.powf(0.85);
+    let gain = 10.0f32.powf((d * d * 18.0) / 20.0);
+    let sat = (x * gain).tanh() / gain.sqrt().max(1.0);
+    let y = x * (1.0 - wet) + sat * wet;
     if y.is_finite() {
         y
     } else {
@@ -1142,4 +1165,137 @@ fn channel_drive(l: f32, r: f32, drive_pct: f32) -> (f32, f32) {
         channel_drive_mono(l, drive_pct),
         channel_drive_mono(r, drive_pct),
     )
+}
+
+#[inline]
+fn biquad_step(
+    x: f32,
+    z1: &mut f32,
+    z2: &mut f32,
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+) -> f32 {
+    let y = b0 * x + *z1;
+    let n1 = b1 * x - a1 * y + *z2;
+    let n2 = b2 * x - a2 * y;
+    *z1 = if n1.is_finite() { n1 } else { 0.0 };
+    *z2 = if n2.is_finite() { n2 } else { 0.0 };
+    if y.is_finite() {
+        y
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn apply_low_shelf(
+    st: &mut BiquadState,
+    l: f32,
+    r: f32,
+    freq: f32,
+    gain_db: f32,
+    sr: f32,
+) -> (f32, f32) {
+    let a = 10.0f32.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f32::consts::PI * (freq / sr).min(0.45);
+    let cosw = w0.cos();
+    let alpha = w0.sin() * 0.5 * std::f32::consts::SQRT_2;
+    let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+    let a0 = (a + 1.0) + (a - 1.0) * cosw + two_sqrt_a_alpha;
+    let inv = 1.0 / a0;
+    let b0 = a * ((a + 1.0) - (a - 1.0) * cosw + two_sqrt_a_alpha) * inv;
+    let b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosw) * inv;
+    let b2 = a * ((a + 1.0) - (a - 1.0) * cosw - two_sqrt_a_alpha) * inv;
+    let a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosw) * inv;
+    let a2 = ((a + 1.0) + (a - 1.0) * cosw - two_sqrt_a_alpha) * inv;
+    (
+        biquad_step(l, &mut st.z1_l, &mut st.z2_l, b0, b1, b2, a1, a2),
+        biquad_step(r, &mut st.z1_r, &mut st.z2_r, b0, b1, b2, a1, a2),
+    )
+}
+
+#[inline]
+fn apply_peaking(
+    st: &mut BiquadState,
+    l: f32,
+    r: f32,
+    freq: f32,
+    q: f32,
+    gain_db: f32,
+    sr: f32,
+) -> (f32, f32) {
+    let a = 10.0f32.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f32::consts::PI * (freq / sr).min(0.45);
+    let cosw = w0.cos();
+    let alpha = w0.sin() / (2.0 * q);
+    let a0 = 1.0 + alpha / a;
+    let inv = 1.0 / a0;
+    let b0 = (1.0 + alpha * a) * inv;
+    let b1 = (-2.0 * cosw) * inv;
+    let b2 = (1.0 - alpha * a) * inv;
+    let a1 = (-2.0 * cosw) * inv;
+    let a2 = (1.0 - alpha / a) * inv;
+    (
+        biquad_step(l, &mut st.z1_l, &mut st.z2_l, b0, b1, b2, a1, a2),
+        biquad_step(r, &mut st.z1_r, &mut st.z2_r, b0, b1, b2, a1, a2),
+    )
+}
+
+#[inline]
+fn apply_high_shelf(
+    st: &mut BiquadState,
+    l: f32,
+    r: f32,
+    freq: f32,
+    gain_db: f32,
+    sr: f32,
+) -> (f32, f32) {
+    let a = 10.0f32.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f32::consts::PI * (freq / sr).min(0.45);
+    let cosw = w0.cos();
+    let alpha = w0.sin() * 0.5 * std::f32::consts::SQRT_2;
+    let two_sqrt_a_alpha = 2.0 * a.sqrt() * alpha;
+    let a0 = (a + 1.0) - (a - 1.0) * cosw + two_sqrt_a_alpha;
+    let inv = 1.0 / a0;
+    let b0 = a * ((a + 1.0) + (a - 1.0) * cosw + two_sqrt_a_alpha) * inv;
+    let b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosw) * inv;
+    let b2 = a * ((a + 1.0) + (a - 1.0) * cosw - two_sqrt_a_alpha) * inv;
+    let a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosw) * inv;
+    let a2 = ((a + 1.0) - (a - 1.0) * cosw - two_sqrt_a_alpha) * inv;
+    (
+        biquad_step(l, &mut st.z1_l, &mut st.z2_l, b0, b1, b2, a1, a2),
+        biquad_step(r, &mut st.z1_r, &mut st.z2_r, b0, b1, b2, a1, a2),
+    )
+}
+
+/// 3-band stereo channel EQ: low shelf 150 Hz, peaking mid 900 Hz (Q=1), high shelf 4.5 kHz.
+#[inline]
+fn channel_eq3(
+    st: &mut ChannelEqState,
+    mut l: f32,
+    mut r: f32,
+    low_db: f32,
+    mid_db: f32,
+    high_db: f32,
+    sr: f32,
+) -> (f32, f32) {
+    if low_db != 0.0 {
+        (l, r) = apply_low_shelf(&mut st.low, l, r, 150.0, low_db, sr);
+    } else {
+        st.low = BiquadState::default();
+    }
+    if mid_db != 0.0 {
+        (l, r) = apply_peaking(&mut st.mid, l, r, 900.0, 1.0, mid_db, sr);
+    } else {
+        st.mid = BiquadState::default();
+    }
+    if high_db != 0.0 {
+        (l, r) = apply_high_shelf(&mut st.high, l, r, 4_500.0, high_db, sr);
+    } else {
+        st.high = BiquadState::default();
+    }
+    (l, r)
 }

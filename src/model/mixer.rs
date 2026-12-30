@@ -162,14 +162,16 @@ pub enum AutomationParam {
     Pan,
     Filter,
     Pwm,
+    Hpf,
 }
 
 impl AutomationParam {
-    pub const ALL: [AutomationParam; 4] = [
+    pub const ALL: [AutomationParam; 5] = [
         AutomationParam::Volume,
         AutomationParam::Pan,
         AutomationParam::Filter,
         AutomationParam::Pwm,
+        AutomationParam::Hpf,
     ];
 
     pub fn index(self) -> usize {
@@ -178,6 +180,7 @@ impl AutomationParam {
             AutomationParam::Pan => 1,
             AutomationParam::Filter => 2,
             AutomationParam::Pwm => 3,
+            AutomationParam::Hpf => 4,
         }
     }
 
@@ -186,6 +189,7 @@ impl AutomationParam {
             1 => AutomationParam::Pan,
             2 => AutomationParam::Filter,
             3 => AutomationParam::Pwm,
+            4 => AutomationParam::Hpf,
             _ => AutomationParam::Volume,
         }
     }
@@ -204,6 +208,7 @@ impl AutomationParam {
             AutomationParam::Pan => "PAN",
             AutomationParam::Filter => "FILTER",
             AutomationParam::Pwm => "PWM",
+            AutomationParam::Hpf => "HPF",
         }
     }
 
@@ -214,6 +219,7 @@ impl AutomationParam {
             AutomationParam::Pan => 50,
             AutomationParam::Filter => 100,
             AutomationParam::Pwm => 50,
+            AutomationParam::Hpf => 0,
         }
     }
 }

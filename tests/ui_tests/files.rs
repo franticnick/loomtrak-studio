@@ -163,7 +163,12 @@ fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
     assert!(app.quit);
     assert!(!app.pending_quit_after_save);
     assert!(!app.module_modified());
-    assert!(dir.join("close_song.ltstudio").exists());
+    let saved_proj = dir.join("close_song.ltstudio");
+    assert!(saved_proj.exists());
+    assert!(
+        app.recent_projects.contains(&saved_proj),
+        "SaveProject must record the saved .ltstudio path in recent_projects"
+    );
 
     // A plain XM song without project-only data still closes on one save.
     let plain_xm = dir.join("close_plain.xm");

@@ -54,6 +54,9 @@ impl AgentSession {
                     ("filter", Json::int(m.channel_filter[ch] as i64)),
                     ("hpf", Json::int(m.channel_hpf[ch] as i64)),
                     ("drive", Json::int(m.channel_drive[ch] as i64)),
+                    ("eq_low", Json::int(m.channel_eq_low[ch] as i64)),
+                    ("eq_mid", Json::int(m.channel_eq_mid[ch] as i64)),
+                    ("eq_high", Json::int(m.channel_eq_high[ch] as i64)),
                     (
                         "duck_source",
                         src.map(|s| Json::int(s as i64)).unwrap_or(Json::Null),
@@ -207,6 +210,18 @@ impl AgentSession {
                 }
                 if let Some(v) = item.get("drive").and_then(Json::as_i64) {
                     next.channel_drive[ch] = v.clamp(0, 100) as u8;
+                    touched = true;
+                }
+                if let Some(v) = item.get("eq_low").and_then(Json::as_f64) {
+                    next.channel_eq_low[ch] = v.round().clamp(-12.0, 12.0) as i8;
+                    touched = true;
+                }
+                if let Some(v) = item.get("eq_mid").and_then(Json::as_f64) {
+                    next.channel_eq_mid[ch] = v.round().clamp(-12.0, 12.0) as i8;
+                    touched = true;
+                }
+                if let Some(v) = item.get("eq_high").and_then(Json::as_f64) {
+                    next.channel_eq_high[ch] = v.round().clamp(-12.0, 12.0) as i8;
                     touched = true;
                 }
                 if let Some(v) = item.get("duck_source") {
@@ -523,6 +538,7 @@ fn automation_param_name(p: AutomationParam) -> &'static str {
         AutomationParam::Pan => "pan",
         AutomationParam::Filter => "filter",
         AutomationParam::Pwm => "pwm",
+        AutomationParam::Hpf => "hpf",
     }
 }
 
@@ -532,8 +548,9 @@ fn parse_automation_param(s: &str) -> Result<AutomationParam, String> {
         "pan" | "panning" => Ok(AutomationParam::Pan),
         "filter" | "lpf" | "cutoff" => Ok(AutomationParam::Filter),
         "pwm" | "pulse" | "pulse_width" => Ok(AutomationParam::Pwm),
+        "hpf" | "highpass" | "high_pass" => Ok(AutomationParam::Hpf),
         other => Err(format!(
-            "unknown automation param '{other}' (use volume|pan|filter|pwm)"
+            "unknown automation param '{other}' (use volume|pan|filter|pwm|hpf)"
         )),
     }
 }
@@ -844,20 +861,29 @@ mod tests {
         s.module.orders = vec![0, 1];
         s.call_tool(
             "set_routing",
-            &Json::parse(r#"{"channels":[{"ch":1,"hpf":45,"drive":60}]}"#).unwrap(),
+            &Json::parse(
+                r#"{"channels":[{"ch":1,"hpf":45,"drive":60,"eq_low":-3,"eq_mid":-2,"eq_high":5}]}"#,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(s.module.channel_hpf[1], 45);
         assert_eq!(s.module.channel_drive[1], 60);
+        assert_eq!(s.module.channel_eq_low[1], -3);
+        assert_eq!(s.module.channel_eq_mid[1], -2);
+        assert_eq!(s.module.channel_eq_high[1], 5);
         let r = s.call_tool("get_routing", &Json::obj(vec![])).unwrap();
         let ch1 = &r.get("channels").and_then(Json::as_array).unwrap()[1];
         assert_eq!(ch1.get("hpf").and_then(Json::as_i64), Some(45));
         assert_eq!(ch1.get("drive").and_then(Json::as_i64), Some(60));
+        assert_eq!(ch1.get("eq_low").and_then(Json::as_i64), Some(-3));
+        assert_eq!(ch1.get("eq_mid").and_then(Json::as_i64), Some(-2));
+        assert_eq!(ch1.get("eq_high").and_then(Json::as_i64), Some(5));
 
         s.call_tool(
             "set_automation",
             &Json::parse(
-                r#"{"lanes":[{"ch":1,"param":"filter","points":[{"order":0,"row":0,"value":20},{"order":1,"row":16,"value":100}]}]}"#,
+                r#"{"lanes":[{"ch":1,"param":"filter","points":[{"order":0,"row":0,"value":20},{"order":1,"row":16,"value":100}]},{"ch":1,"param":"hpf","points":[{"order":0,"row":0,"value":70},{"order":1,"row":0,"value":0}]}]}"#,
             )
             .unwrap(),
         )
@@ -866,6 +892,11 @@ mod tests {
         assert_eq!(pts[0].row, 0);
         assert_eq!(pts[1].row, 48); // 32 rows in order 0 + 16
         assert_eq!(pts[1].value, 100);
+        assert_eq!(
+            s.module.automation[1].param,
+            crate::model::AutomationParam::Hpf
+        );
+        assert_eq!(s.module.automation[1].points[0].value, 70);
     }
 
     #[test]

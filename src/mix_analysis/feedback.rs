@@ -427,6 +427,7 @@ pub(crate) struct ClipInfo {
     pub(crate) limiter_hits: u64,
     pub(crate) limiter_enabled: bool,
     pub(crate) limiter_ceiling_db: f64,
+    pub(crate) limiter_max_gr_db: f64,
     pub(crate) raw_over_frames: u64,
     pub(crate) raw_clip_samples: usize,
 }
@@ -449,6 +450,10 @@ pub(crate) fn clipping_json(
             Json::Number(round2(
                 info.limiter_hits as f64 / info.frames.max(1) as f64 * 100.0,
             )),
+        ),
+        (
+            "limiter_max_gr_db",
+            Json::Number(round2(info.limiter_max_gr_db)),
         ),
         (
             "output_clip_samples",

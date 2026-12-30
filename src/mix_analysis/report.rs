@@ -38,7 +38,11 @@ pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Re
     let base = basic_metrics(&heard.pcm, rate);
     let spec = spectrum(&heard.pcm, rate);
     let raw_spec_peak = raw.pcm.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-    let _ = raw_spec_peak;
+    let limiter_max_gr_db = if heard.limiter_enabled && raw_spec_peak > 1e-6 {
+        (to_db(raw_spec_peak as f64) - heard.limiter_ceiling_db).max(0.0)
+    } else {
+        0.0
+    };
     let (out_clip_samples, out_events, _) = clip_events(&heard.pcm, rate, 0.999);
     let (raw_clip_samples, raw_events, dropped_raw) = clip_events(&raw.pcm, rate, 0.9999);
     let info = ClipInfo {
@@ -47,6 +51,7 @@ pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Re
         limiter_hits: heard.limiter_hits,
         limiter_enabled: heard.limiter_enabled,
         limiter_ceiling_db: heard.limiter_ceiling_db,
+        limiter_max_gr_db,
         raw_over_frames: raw.hard_clip_frames,
         raw_clip_samples,
     };
@@ -460,12 +465,18 @@ pub fn analyze_clipping(
         .sum::<f64>()
         / raw.pcm.len().max(1) as f64)
         .sqrt();
+    let limiter_max_gr_db = if heard.limiter_enabled && raw_peak > 1e-6 {
+        (to_db(raw_peak as f64) - heard.limiter_ceiling_db).max(0.0)
+    } else {
+        0.0
+    };
     let info = ClipInfo {
         frames: heard.frames,
         output_clip_samples: out_clip_samples,
         limiter_hits: heard.limiter_hits,
         limiter_enabled: heard.limiter_enabled,
         limiter_ceiling_db: heard.limiter_ceiling_db,
+        limiter_max_gr_db,
         raw_over_frames: raw.hard_clip_frames,
         raw_clip_samples,
     };

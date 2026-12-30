@@ -44,6 +44,11 @@ pub struct Module {
     pub channel_hpf: [u8; MAX_CHANNELS],
     /// Per-channel soft-clip drive/saturation (0..=100; 0 = off/bypass).
     pub channel_drive: [u8; MAX_CHANNELS],
+    /// Per-channel 3-band EQ gains in dB (-12..=12; 0 = flat).
+    /// Low shelf 150 Hz, peaking mid 900 Hz, high shelf 4.5 kHz.
+    pub channel_eq_low: [i8; MAX_CHANNELS],
+    pub channel_eq_mid: [i8; MAX_CHANNELS],
+    pub channel_eq_high: [i8; MAX_CHANNELS],
     /// Per-channel sidechain ducking configuration.
     pub channel_duck: [ChannelDucking; MAX_CHANNELS],
     /// Shared send bus parameters.
@@ -101,6 +106,9 @@ impl Module {
             channel_filter: [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS],
             channel_hpf: [0; MAX_CHANNELS],
             channel_drive: [0; MAX_CHANNELS],
+            channel_eq_low: [0; MAX_CHANNELS],
+            channel_eq_mid: [0; MAX_CHANNELS],
+            channel_eq_high: [0; MAX_CHANNELS],
             channel_duck: [ChannelDucking::default(); MAX_CHANNELS],
             send_buses: SendBuses::default(),
             automation: Vec::new(),
@@ -1238,6 +1246,9 @@ impl Module {
             self.channel_filter[i] = self.channel_filter[i].min(100);
             self.channel_hpf[i] = self.channel_hpf[i].min(100);
             self.channel_drive[i] = self.channel_drive[i].min(100);
+            self.channel_eq_low[i] = self.channel_eq_low[i].clamp(-12, 12);
+            self.channel_eq_mid[i] = self.channel_eq_mid[i].clamp(-12, 12);
+            self.channel_eq_high[i] = self.channel_eq_high[i].clamp(-12, 12);
             self.channel_duck[i] = self.channel_duck[i].sanitized();
         }
         self.send_buses = self.send_buses.sanitized();

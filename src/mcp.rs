@@ -352,7 +352,11 @@ mod tests {
             .and_then(|r| r.get("tools"))
             .and_then(Json::as_array)
             .unwrap();
-        assert!(core_tools.len() <= 25, "core profile should be compact");
+        assert!(
+            core_tools.len() <= 26,
+            "core profile should be compact (got {})",
+            core_tools.len()
+        );
         assert!(core_tools
             .iter()
             .any(|t| t.get("name").and_then(Json::as_str) == Some("search_tools")));

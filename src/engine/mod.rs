@@ -537,6 +537,7 @@ struct PausedTransport {
     duck_seen_src: [u8; MAX_CHANNELS],
     chan_filter: [ChannelFilterState; MAX_CHANNELS],
     chan_hpf: [ChannelFilterState; MAX_CHANNELS],
+    chan_eq: [ChannelEqState; MAX_CHANNELS],
     auto_base_row: u64,
 }
 
@@ -595,6 +596,22 @@ pub(super) struct ChannelFilterState {
     pub ic2_l: f32,
     pub ic1_r: f32,
     pub ic2_r: f32,
+}
+
+/// Stereo biquad DF2T state for one channel's 3-band EQ (low shelf / mid peak / high shelf).
+#[derive(Clone, Copy, Default)]
+pub(super) struct BiquadState {
+    pub z1_l: f32,
+    pub z2_l: f32,
+    pub z1_r: f32,
+    pub z2_r: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ChannelEqState {
+    pub low: BiquadState,
+    pub mid: BiquadState,
+    pub high: BiquadState,
 }
 
 pub struct Engine {
@@ -696,6 +713,8 @@ pub struct Engine {
     chan_filter: [ChannelFilterState; MAX_CHANNELS],
     /// Per-channel high-pass filter states.
     chan_hpf: [ChannelFilterState; MAX_CHANNELS],
+    /// Per-channel 3-band EQ states.
+    chan_eq: [ChannelEqState; MAX_CHANNELS],
     /// Absolute song row where the current order/pattern starts (automation).
     auto_base_row: u64,
     /// Last sample pair fed to the output stage, and the fade running after
@@ -973,6 +992,7 @@ impl Engine {
             duck_seen_src: [DUCK_OFF; MAX_CHANNELS],
             chan_filter: [ChannelFilterState::default(); MAX_CHANNELS],
             chan_hpf: [ChannelFilterState::default(); MAX_CHANNELS],
+            chan_eq: [ChannelEqState::default(); MAX_CHANNELS],
             auto_base_row: 0,
             last_bus: (0.0, 0.0),
             stop_tail: None,
@@ -1303,6 +1323,7 @@ impl Engine {
         self.duck_seen_src = [DUCK_OFF; MAX_CHANNELS];
         self.chan_filter = [ChannelFilterState::default(); MAX_CHANNELS];
         self.chan_hpf = [ChannelFilterState::default(); MAX_CHANNELS];
+        self.chan_eq = [ChannelEqState::default(); MAX_CHANNELS];
     }
 
     fn bus_has_tail(&self) -> bool {
@@ -1701,6 +1722,7 @@ impl Engine {
             duck_seen_src: self.duck_seen_src,
             chan_filter: self.chan_filter,
             chan_hpf: self.chan_hpf,
+            chan_eq: self.chan_eq,
             auto_base_row: self.auto_base_row,
         }
     }
@@ -1740,6 +1762,7 @@ impl Engine {
         self.duck_seen_src = snap.duck_seen_src;
         self.chan_filter = snap.chan_filter;
         self.chan_hpf = snap.chan_hpf;
+        self.chan_eq = snap.chan_eq;
         self.auto_base_row = snap.auto_base_row;
         self.active_preview = None;
         self.row_preview = None;

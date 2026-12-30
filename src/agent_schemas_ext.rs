@@ -374,20 +374,20 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "get_routing",
-            "Inspect per-channel sends (Delay A / Reverb B), low-pass filter, high-pass filter (hpf), soft-clip drive, sidechain ducking, send bus settings, automation lanes, macros and MIDI mappings.",
+            "Inspect per-channel sends (Delay A / Reverb B), low-pass/high-pass filters, gentle soft-clip drive, 3-band EQ (eq_low/eq_mid/eq_high), sidechain ducking, send bus settings, automation lanes, macros and MIDI mappings.",
             vec![],
             vec![],
         ),
 
         tool_def(
             "set_routing",
-            "Set per-channel send_a/send_b/filter/hpf/drive/ducking, shared Delay/Reverb bus parameters and macro values/targets in one undo step.",
+            "Set per-channel send_a/send_b/filter/hpf/drive/eq_low/eq_mid/eq_high/ducking, shared Delay/Reverb bus parameters and macro values/targets in one undo step.",
             vec![
                 (
                     "channels",
                     prop(
                         "array",
-                        "[{ ch, send_a?:0..100, send_b?:0..100, filter?:0..100 (100=open), hpf?:0..100 (0=off, 20Hz..2kHz), drive?:0..100 (0=off soft-clip saturation), duck_source?:0..N-1 | -1 | 'off', duck_depth?:0..100, duck_release?:10..2000 ms }]",
+                        "[{ ch, send_a?:0..100, send_b?:0..100, filter?:0..100 (100=open), hpf?:0..100 (0=off, 20Hz..2kHz), drive?:0..100 (0=off gentle exponential saturation), eq_low?:-12..12 dB (150Hz shelf), eq_mid?:-12..12 dB (900Hz peak), eq_high?:-12..12 dB (4.5kHz air shelf), duck_source?:0..N-1 | -1 | 'off', duck_depth?:0..100, duck_release?:10..2000 ms }]",
                     ),
                 ),
                 (
@@ -410,13 +410,13 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "set_automation",
-            "Create or replace song-timeline automation envelopes (volume/pan/filter/PWM) as breakpoints over absolute rows or order-relative {order, row?, value} points; one undo step.",
+            "Create or replace song-timeline automation envelopes (volume/pan/filter/PWM/hpf) as breakpoints over absolute rows or order-relative {order, row?, value} points; one undo step.",
             vec![
                 (
                     "lanes",
                     prop(
                         "array",
-                        "[{ ch, param:'volume'|'pan'|'filter'|'pwm', points:[[row,value],...] | [{row,value},...] | [{order,row?,value},...] }]",
+                        "[{ ch, param:'volume'|'pan'|'filter'|'pwm'|'hpf', points:[[row,value],...] | [{row,value},...] | [{order,row?,value},...] }]",
                     ),
                 ),
                 ("replace", prop("boolean", "Clear all existing lanes before adding (default false).")),

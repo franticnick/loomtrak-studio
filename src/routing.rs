@@ -17,6 +17,8 @@ use crate::model::{
 const MIXR_VERSION: u8 = 1;
 const MIXR_EQDR_TAG: &[u8; 4] = b"EQDR";
 const MIXR_EQDR_VERSION: u8 = 1;
+const MIXR_EQ3B_TAG: &[u8; 4] = b"EQ3B";
+const MIXR_EQ3B_VERSION: u8 = 1;
 
 /// True when every routing feature is at its neutral default, so the `MIXR`
 /// chunk can be omitted from saved projects.
@@ -26,6 +28,9 @@ pub fn routing_is_default(m: &Module) -> bool {
         && m.channel_filter == [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS]
         && m.channel_hpf == [0; MAX_CHANNELS]
         && m.channel_drive == [0; MAX_CHANNELS]
+        && m.channel_eq_low == [0; MAX_CHANNELS]
+        && m.channel_eq_mid == [0; MAX_CHANNELS]
+        && m.channel_eq_high == [0; MAX_CHANNELS]
         && m.channel_duck == [ChannelDucking::default(); MAX_CHANNELS]
         && m.send_buses == SendBuses::default()
         && m.automation.is_empty()
@@ -126,6 +131,17 @@ pub fn encode_routing(m: &Module) -> Vec<u8> {
             out.push(m.channel_drive[i].min(100));
         }
     }
+    let has_eq3b = (0..channels)
+        .any(|i| m.channel_eq_low[i] != 0 || m.channel_eq_mid[i] != 0 || m.channel_eq_high[i] != 0);
+    if has_eq3b {
+        out.extend_from_slice(MIXR_EQ3B_TAG);
+        out.push(MIXR_EQ3B_VERSION);
+        for i in 0..channels {
+            out.push(m.channel_eq_low[i].clamp(-12, 12) as u8);
+            out.push(m.channel_eq_mid[i].clamp(-12, 12) as u8);
+            out.push(m.channel_eq_high[i].clamp(-12, 12) as u8);
+        }
+    }
     out
 }
 
@@ -185,6 +201,9 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
     module.channel_filter = [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS];
     module.channel_hpf = [0; MAX_CHANNELS];
     module.channel_drive = [0; MAX_CHANNELS];
+    module.channel_eq_low = [0; MAX_CHANNELS];
+    module.channel_eq_mid = [0; MAX_CHANNELS];
+    module.channel_eq_high = [0; MAX_CHANNELS];
     module.channel_duck = [ChannelDucking::default(); MAX_CHANNELS];
     for i in 0..channels {
         let sa = r.u8()?;
@@ -293,20 +312,33 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
         );
     }
     module.midi_map = maps;
-    if r.pos < data.len() {
+    while r.pos < data.len() {
         let tag = r.take(4)?;
-        if tag != MIXR_EQDR_TAG {
+        if tag == MIXR_EQDR_TAG {
+            let ver = r.u8()?;
+            if ver != MIXR_EQDR_VERSION {
+                return format_err(format!(
+                    "unsupported LoomTrak Studio routing EQDR version {ver}"
+                ));
+            }
+            for i in 0..channels {
+                module.channel_hpf[i] = r.u8()?.min(100);
+                module.channel_drive[i] = r.u8()?.min(100);
+            }
+        } else if tag == MIXR_EQ3B_TAG {
+            let ver = r.u8()?;
+            if ver != MIXR_EQ3B_VERSION {
+                return format_err(format!(
+                    "unsupported LoomTrak Studio routing EQ3B version {ver}"
+                ));
+            }
+            for i in 0..channels {
+                module.channel_eq_low[i] = (r.u8()? as i8).clamp(-12, 12);
+                module.channel_eq_mid[i] = (r.u8()? as i8).clamp(-12, 12);
+                module.channel_eq_high[i] = (r.u8()? as i8).clamp(-12, 12);
+            }
+        } else {
             return format_err("LoomTrak Studio routing chunk length mismatch");
-        }
-        let ver = r.u8()?;
-        if ver != MIXR_EQDR_VERSION {
-            return format_err(format!(
-                "unsupported LoomTrak Studio routing EQDR version {ver}"
-            ));
-        }
-        for i in 0..channels {
-            module.channel_hpf[i] = r.u8()?.min(100);
-            module.channel_drive[i] = r.u8()?.min(100);
         }
     }
     if r.pos != data.len() {
@@ -588,5 +620,19 @@ mod tests {
         assert_eq!(decoded.channel_drive[2], 75);
         assert_eq!(decoded.channel_hpf[0], 0);
         assert_eq!(decoded.channel_drive[0], 0);
+        assert_eq!(decoded.channel_eq_low, [0; MAX_CHANNELS]);
+
+        modern.channel_eq_low[0] = -4;
+        modern.channel_eq_mid[1] = 2;
+        modern.channel_eq_high[2] = 6;
+        let eq_bytes = encode_routing(&modern);
+        assert!(eq_bytes.windows(4).any(|w| w == b"EQ3B"));
+        let mut decoded_eq = Module::new(4);
+        decode_routing(&eq_bytes, &mut decoded_eq).unwrap();
+        assert_eq!(decoded_eq.channel_eq_low[0], -4);
+        assert_eq!(decoded_eq.channel_eq_mid[1], 2);
+        assert_eq!(decoded_eq.channel_eq_high[2], 6);
+        assert_eq!(decoded_eq.channel_hpf[1], 48);
+        assert_eq!(decoded_eq.channel_drive[2], 75);
     }
 }

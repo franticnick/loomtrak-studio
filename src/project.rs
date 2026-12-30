@@ -3,16 +3,18 @@
 //! A project embeds a standard XM image (all patterns, samples and instruments)
 //! plus non-destructive metadata that XM/MOD cannot store: the Song Arranger
 //! lane matrix, Pattern editor channel groups (trailing `GRPS` chunk),
-//! sidebar instrument groups (trailing `IGRP` chunk), the GRID step device
-//! (trailing `GRID` chunk), legacy instrument-level ChipTune/SID patches
+//! sidebar instrument groups (trailing `IGRP` chunk), GRID step devices
+//! (trailing `GRDS` chunk), instrument-level ChipTune/SID patches
 //! (trailing `SIDI` chunk), per-cell exact SID import automation (trailing
 //! `SIDA`, `SIDM` and `SIDR` chunks for frequency/pulse, modulator and
 //! ADSR/control automation), Sound Lab generator recipes for generated
 //! samples including layer-format SID voices (trailing `SNDG` chunk), the
 //! Master FX bus (`MFX1`), routing/send buses/automation/macros/MIDI learn
-//! (`MIXR`), per-song mixer/limiter state (`MIXS`), and lossless PCM for stereo
-//! samples and samples longer than the XM export limit (trailing `STRS` chunk;
-//! the embedded XM carries a mono/truncated fallback).
+//! (`MIXR`), per-song mixer/limiter state (`MIXS`), lossless PCM & loop metadata
+//! for stereo, long, and float/non-XM-exact samples (`STRS`),
+//! full UTF-8 song/tracker/instrument/sample names (`NAME`), unclamped
+//! instrument fadeouts (`FADE`), and metadata for sample-less instruments
+//! (`INSM`). The embedded XM carries a standard/fallback copy.
 //! Baked XM multisamples stay in the embedded XM image for export and fallback
 //! playback. Files remain self-contained.
 
@@ -48,6 +50,99 @@ pub fn is_project_data(data: &[u8]) -> bool {
 
 fn push_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
+}
+
+const MAX_EXACT_NAME_BYTES: usize = 4096;
+
+fn needs_exact_name(s: &str, xm_limit: usize) -> bool {
+    s.len() > xm_limit
+        || !s.is_ascii()
+        || s.bytes().any(|b| b < 0x20 || b == 0x7F)
+        || s.ends_with(' ')
+}
+
+fn sample_needs_exact_pcm(smp: &Sample) -> bool {
+    if smp.data.is_stereo() || smp.data.frames() > crate::model::EXPORT_MAX_SAMPLE_FRAMES {
+        return true;
+    }
+    let raw = smp.data.raw();
+    if smp.bits == 8 {
+        raw.iter().any(|&f| {
+            let q = (f * 128.0).round().clamp(-128.0, 127.0) as i8 as f32 / 128.0;
+            q != f
+        })
+    } else {
+        raw.iter().any(|&f| {
+            let q = (f * 32768.0).round().clamp(-32768.0, 32767.0) as i16 as f32 / 32768.0;
+            q != f
+        })
+    }
+}
+
+fn empty_ins_has_meta(ins: &Instrument) -> bool {
+    ins.samples.is_empty()
+        && (ins.vol_env != Envelope::default()
+            || ins.pan_env != Envelope::default()
+            || ins.vibrato != Vibrato::default())
+}
+
+fn write_envelope_chunk(out: &mut Vec<u8>, env: &Envelope) {
+    let count = env.points.len().min(MAX_ENVELOPE_POINTS);
+    out.push(count as u8);
+    for &(tick, val) in env.points.iter().take(count) {
+        out.extend_from_slice(&tick.to_le_bytes());
+        out.extend_from_slice(&val.to_le_bytes());
+    }
+    out.push(env.sustain);
+    out.push(env.loop_start);
+    out.push(env.loop_end);
+    out.push(env.flags);
+}
+
+fn read_envelope_chunk(data: &[u8], pos: &mut usize) -> Result<Envelope> {
+    if *pos >= data.len() {
+        return format_err("truncated LoomTrak Studio project envelope");
+    }
+    let count = data[*pos] as usize;
+    *pos += 1;
+    if count > MAX_ENVELOPE_POINTS {
+        return format_err("LoomTrak Studio project envelope point count exceeds limit");
+    }
+    let needed = count * 4 + 4;
+    if pos.checked_add(needed).is_none_or(|e| e > data.len()) {
+        return format_err("truncated LoomTrak Studio project envelope body");
+    }
+    let mut points = Vec::with_capacity(count);
+    for _ in 0..count {
+        let tick = u16::from_le_bytes([data[*pos], data[*pos + 1]]);
+        let val = u16::from_le_bytes([data[*pos + 2], data[*pos + 3]]);
+        *pos += 4;
+        points.push((tick, val));
+    }
+    let sustain = data[*pos];
+    let loop_start = data[*pos + 1];
+    let loop_end = data[*pos + 2];
+    let flags = data[*pos + 3];
+    *pos += 4;
+    Ok(Envelope {
+        points,
+        sustain,
+        loop_start,
+        loop_end,
+        flags,
+    })
+}
+
+fn read_utf8_name(data: &[u8], pos: &mut usize, label: &str) -> Result<String> {
+    let len = read_u32(data, pos)? as usize;
+    if len > MAX_EXACT_NAME_BYTES || pos.checked_add(len).is_none_or(|e| e > data.len()) {
+        return format_err(format!("invalid LoomTrak Studio project {label} name"));
+    }
+    let s = String::from_utf8(data[*pos..*pos + len].to_vec()).map_err(|_| {
+        crate::error::Ft2Error::Format(format!("invalid UTF-8 in project {label} name"))
+    })?;
+    *pos += len;
+    Ok(s)
 }
 
 fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) -> Result<()> {
@@ -151,29 +246,7 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         }
         push_chunk(&mut out, b"IGRP", &chunk)?;
     }
-    if module.grids.len() == 1 {
-        let grid = &module.grids[0];
-        let mut chunk = Vec::new();
-        let name = grid.name.as_bytes();
-        push_u32(&mut chunk, name.len() as u32);
-        chunk.extend_from_slice(name);
-        push_u32(&mut chunk, grid.base_channel as u32);
-        push_u32(&mut chunk, grid.columns.len() as u32);
-        chunk.extend_from_slice(&grid.columns);
-        let non_default_notes = grid.notes.len() == grid.columns.len()
-            && grid.notes.iter().any(|&n| n != DEFAULT_GRID_NOTE);
-        let non_default_scale = grid.scale_root_pc() != 0 || grid.scale_idx() != 0;
-        if non_default_scale {
-            for col in 0..grid.columns.len() {
-                chunk.push(grid.root_note(col));
-            }
-            chunk.push(grid.scale_root_pc());
-            chunk.push(grid.scale_idx() as u8);
-        } else if non_default_notes {
-            chunk.extend_from_slice(&grid.notes);
-        }
-        push_chunk(&mut out, b"GRID", &chunk)?;
-    } else if !module.grids.is_empty() {
+    if !module.grids.is_empty() {
         let mut chunk = Vec::new();
         push_u32(&mut chunk, module.grids.len() as u32);
         for grid in &module.grids {
@@ -187,15 +260,9 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
                 chunk.push(grid.root_note(col));
             }
         }
-        if module
-            .grids
-            .iter()
-            .any(|g| g.scale_root_pc() != 0 || g.scale_idx() != 0)
-        {
-            for grid in &module.grids {
-                chunk.push(grid.scale_root_pc());
-                chunk.push(grid.scale_idx() as u8);
-            }
+        for grid in &module.grids {
+            chunk.push(grid.scale_root_pc());
+            chunk.push(grid.scale_idx() as u8);
         }
         push_chunk(&mut out, b"GRDS", &chunk)?;
     }
@@ -320,17 +387,16 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         }
         push_chunk(&mut out, b"SNDG", &chunk)?;
     }
-    // Exact PCM (f32 LE) so `.ltstudio` keeps stereo samples lossless even
-    // though the embedded XM stores a mono downmix, and keeps samples longer
-    // than the legacy XM/MOD export truncation limit intact.
+    // Exact PCM (f32 LE) so `.ltstudio` stays bit-exact for stereo samples,
+    // samples longer than the XM export limit, float/non-XM-quantized mono
+    // samples, and sub-2-frame / empty-sample loops.
     let exact_samples: Vec<(u32, u32, &Sample)> = module
         .instruments
         .iter()
         .enumerate()
         .flat_map(|(ii, ins)| {
             ins.samples.iter().enumerate().filter_map(move |(si, smp)| {
-                (smp.data.is_stereo() || smp.data.frames() > crate::model::EXPORT_MAX_SAMPLE_FRAMES)
-                    .then_some((ii as u32, si as u32, smp))
+                sample_needs_exact_pcm(smp).then_some((ii as u32, si as u32, smp))
             })
         })
         .collect();
@@ -345,28 +411,18 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
             push_u32(&mut chunk, si);
             push_u32(&mut chunk, channels);
             push_u32(&mut chunk, frames as u32);
+            push_u32(&mut chunk, smp.loop_start);
+            push_u32(&mut chunk, smp.loop_length);
+            chunk.push(match smp.loop_type {
+                LoopType::None => 0,
+                LoopType::Forward => 1,
+                LoopType::PingPong => 2,
+            });
             for &v in pcm.raw() {
                 chunk.extend_from_slice(&v.to_le_bytes());
             }
         }
         push_chunk(&mut out, b"STRS", &chunk)?;
-        // The embedded XM truncates long samples and clamps their loops, so
-        // keep the original loop metadata alongside the exact PCM. A separate
-        // forward-compatible chunk keeps old readers opening new projects.
-        let mut loops = Vec::new();
-        push_u32(&mut loops, exact_samples.len() as u32);
-        for &(ii, si, smp) in &exact_samples {
-            push_u32(&mut loops, ii);
-            push_u32(&mut loops, si);
-            push_u32(&mut loops, smp.loop_start);
-            push_u32(&mut loops, smp.loop_length);
-            loops.push(match smp.loop_type {
-                LoopType::None => 0,
-                LoopType::Forward => 1,
-                LoopType::PingPong => 2,
-            });
-        }
-        push_chunk(&mut out, b"STRL", &loops)?;
     }
     if module.master_fx != MasterFx::default() {
         let mut chunk = Vec::new();
@@ -398,6 +454,106 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         let flags = u8::from(module.scale_lock);
         let chunk = [module.scale_root_pc(), module.scale_idx() as u8, flags];
         push_chunk(&mut out, b"SCAL", &chunk)?;
+    }
+    // Exact UTF-8 names for anything truncated or altered by the XM header.
+    let exact_song_name = needs_exact_name(&module.name, 20);
+    let exact_tracker = !module.tracker.is_empty() && needs_exact_name(&module.tracker, 20);
+    let exact_ins_names: Vec<(u32, &str)> = module
+        .instruments
+        .iter()
+        .enumerate()
+        .filter(|(_, ins)| needs_exact_name(&ins.name, 22))
+        .map(|(ii, ins)| (ii as u32, ins.name.as_str()))
+        .collect();
+    let exact_smp_names: Vec<(u32, u32, &str)> = module
+        .instruments
+        .iter()
+        .enumerate()
+        .flat_map(|(ii, ins)| {
+            ins.samples.iter().enumerate().filter_map(move |(si, smp)| {
+                needs_exact_name(&smp.name, 22).then_some((ii as u32, si as u32, smp.name.as_str()))
+            })
+        })
+        .collect();
+    if exact_song_name
+        || exact_tracker
+        || !exact_ins_names.is_empty()
+        || !exact_smp_names.is_empty()
+    {
+        let mut chunk = Vec::new();
+        let flags = u8::from(exact_song_name) | (u8::from(exact_tracker) << 1);
+        chunk.push(flags);
+        if exact_song_name {
+            let b = module.name.as_bytes();
+            let n = b.len().min(MAX_EXACT_NAME_BYTES);
+            push_u32(&mut chunk, n as u32);
+            chunk.extend_from_slice(&b[..n]);
+        }
+        if exact_tracker {
+            let b = module.tracker.as_bytes();
+            let n = b.len().min(MAX_EXACT_NAME_BYTES);
+            push_u32(&mut chunk, n as u32);
+            chunk.extend_from_slice(&b[..n]);
+        }
+        push_u32(&mut chunk, exact_ins_names.len() as u32);
+        for (ii, name) in exact_ins_names {
+            let b = name.as_bytes();
+            let n = b.len().min(MAX_EXACT_NAME_BYTES);
+            push_u32(&mut chunk, ii);
+            push_u32(&mut chunk, n as u32);
+            chunk.extend_from_slice(&b[..n]);
+        }
+        push_u32(&mut chunk, exact_smp_names.len() as u32);
+        for (ii, si, name) in exact_smp_names {
+            let b = name.as_bytes();
+            let n = b.len().min(MAX_EXACT_NAME_BYTES);
+            push_u32(&mut chunk, ii);
+            push_u32(&mut chunk, si);
+            push_u32(&mut chunk, n as u32);
+            chunk.extend_from_slice(&b[..n]);
+        }
+        push_chunk(&mut out, b"NAME", &chunk)?;
+    }
+    // Unclamped instrument fadeouts (> XM's 0..=4095 limit, or set on a
+    // sample-less instrument whose XM header omits fadeout).
+    let exact_fades: Vec<(u32, u16)> = module
+        .instruments
+        .iter()
+        .enumerate()
+        .filter(|(_, ins)| ins.fadeout > 0x0FFF || (ins.samples.is_empty() && ins.fadeout != 0))
+        .map(|(ii, ins)| (ii as u32, ins.fadeout))
+        .collect();
+    if !exact_fades.is_empty() {
+        let mut chunk = Vec::with_capacity(4 + exact_fades.len() * 6);
+        push_u32(&mut chunk, exact_fades.len() as u32);
+        for (ii, fade) in exact_fades {
+            push_u32(&mut chunk, ii);
+            chunk.extend_from_slice(&fade.to_le_bytes());
+        }
+        push_chunk(&mut out, b"FADE", &chunk)?;
+    }
+    // Envelopes and vibrato for sample-less instruments (where the embedded XM
+    // writes a bare 29-byte header).
+    let empty_ins_meta: Vec<(u32, &Instrument)> = module
+        .instruments
+        .iter()
+        .enumerate()
+        .filter(|(_, ins)| empty_ins_has_meta(ins))
+        .map(|(ii, ins)| (ii as u32, ins))
+        .collect();
+    if !empty_ins_meta.is_empty() {
+        let mut chunk = Vec::new();
+        push_u32(&mut chunk, empty_ins_meta.len() as u32);
+        for (ii, ins) in empty_ins_meta {
+            push_u32(&mut chunk, ii);
+            write_envelope_chunk(&mut chunk, &ins.vol_env);
+            write_envelope_chunk(&mut chunk, &ins.pan_env);
+            chunk.push(ins.vibrato.kind);
+            chunk.push(ins.vibrato.sweep);
+            chunk.push(ins.vibrato.depth);
+            chunk.push(ins.vibrato.rate);
+        }
+        push_chunk(&mut out, b"INSM", &chunk)?;
     }
     Ok(out)
 }
@@ -506,7 +662,6 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
     pos = xm_end;
     let mut saw_grps = false;
     let mut saw_igrp = false;
-    let mut saw_grid = false;
     let mut saw_grds = false;
     let mut saw_sidi = false;
     let mut saw_sida = false;
@@ -516,10 +671,11 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
     let mut saw_cscl = false;
     let mut saw_scal = false;
     let mut saw_strs = false;
-    let mut saw_strl = false;
     let mut saw_mixr = false;
     let mut saw_mixs = false;
-    let mut grid_scale_explicit: Vec<bool> = Vec::new();
+    let mut saw_name = false;
+    let mut saw_fade = false;
+    let mut saw_insm = false;
     while pos < data.len() {
         if pos.checked_add(4).is_none_or(|e| e > data.len()) {
             return format_err("unexpected trailing bytes in LoomTrak Studio project");
@@ -560,77 +716,7 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
                 })
                 .collect();
             saw_igrp = true;
-        } else if tag == b"GRID" && !saw_grid && !saw_grds {
-            let name_len = read_u32(chunk_data, &mut cpos)? as usize;
-            if name_len > 256
-                || cpos
-                    .checked_add(name_len)
-                    .is_none_or(|e| e > chunk_data.len())
-            {
-                return format_err("invalid LoomTrak Studio project GRID name");
-            }
-            let name = String::from_utf8(chunk_data[cpos..cpos + name_len].to_vec())
-                .map_err(|_| crate::error::Ft2Error::Format("invalid GRID name".into()))?;
-            cpos += name_len;
-            let base_channel = read_u32(chunk_data, &mut cpos)? as usize;
-            let column_count = read_u32(chunk_data, &mut cpos)? as usize;
-            if base_channel >= MAX_CHANNELS
-                || column_count == 0
-                || column_count > MAX_CHANNELS
-                || base_channel + column_count > MAX_CHANNELS
-            {
-                return format_err("invalid LoomTrak Studio project GRID channels");
-            }
-            if cpos
-                .checked_add(column_count)
-                .is_none_or(|e| e > chunk_data.len())
-            {
-                return format_err("truncated LoomTrak Studio project GRID columns");
-            }
-            let mut columns = Vec::with_capacity(column_count);
-            for _ in 0..column_count {
-                let ins = chunk_data[cpos];
-                cpos += 1;
-                if ins == 0 || ins as usize > MAX_INSTRUMENTS {
-                    return format_err("invalid LoomTrak Studio project GRID instrument");
-                }
-                columns.push(ins);
-            }
-            let mut notes = vec![DEFAULT_GRID_NOTE; column_count];
-            let mut scale_root = 0u8;
-            let mut scale = 0u8;
-            let mut explicit_scale = false;
-            let remaining = chunk_data.len() - cpos;
-            if remaining == column_count || remaining == column_count + 2 {
-                for note in &mut notes {
-                    let n = chunk_data[cpos];
-                    cpos += 1;
-                    if !(1..=96).contains(&n) {
-                        return format_err("invalid LoomTrak Studio project GRID note");
-                    }
-                    *note = n;
-                }
-                if remaining == column_count + 2 {
-                    scale_root = chunk_data[cpos];
-                    scale = chunk_data[cpos + 1];
-                    cpos += 2;
-                    if scale_root >= 12 || scale as usize >= JAM_SCALES.len() + MAX_CUSTOM_SCALES {
-                        return format_err("invalid LoomTrak Studio project GRID scale");
-                    }
-                    explicit_scale = true;
-                }
-            }
-            module.grids.push(GridDevice {
-                name,
-                base_channel,
-                columns,
-                notes,
-                scale_root,
-                scale,
-            });
-            grid_scale_explicit.push(explicit_scale);
-            saw_grid = true;
-        } else if tag == b"GRDS" && !saw_grds && !saw_grid {
+        } else if tag == b"GRDS" && !saw_grds {
             let count = read_u32(chunk_data, &mut cpos)? as usize;
             if count == 0 || count > MAX_CHANNELS {
                 return format_err("invalid LoomTrak Studio project GRID count");
@@ -696,20 +782,19 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
                     scale: 0,
                 });
             }
-            let has_scale_tail = chunk_data.len() - cpos == count * 2;
-            if has_scale_tail {
-                for grid in &mut grids {
-                    let root = chunk_data[cpos];
-                    let scale = chunk_data[cpos + 1];
-                    cpos += 2;
-                    if root >= 12 || scale as usize >= JAM_SCALES.len() + MAX_CUSTOM_SCALES {
-                        return format_err("invalid LoomTrak Studio project GRID scale");
-                    }
-                    grid.scale_root = root;
-                    grid.scale = scale;
-                }
+            if chunk_data.len() - cpos < count * 2 {
+                return format_err("truncated LoomTrak Studio project GRID scales");
             }
-            grid_scale_explicit = vec![has_scale_tail; grids.len()];
+            for grid in &mut grids {
+                let root = chunk_data[cpos];
+                let scale = chunk_data[cpos + 1];
+                cpos += 2;
+                if root >= 12 || scale as usize >= JAM_SCALES.len() + MAX_CUSTOM_SCALES {
+                    return format_err("invalid LoomTrak Studio project GRID scale");
+                }
+                grid.scale_root = root;
+                grid.scale = scale;
+            }
             module.grids = grids;
             saw_grds = true;
         } else if tag == b"SIDI" && !saw_sidi {
@@ -855,6 +940,18 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
                     );
                 }
                 let frames = read_u32(chunk_data, &mut cpos)? as usize;
+                let loop_start = read_u32(chunk_data, &mut cpos)?;
+                let loop_length = read_u32(chunk_data, &mut cpos)?;
+                if cpos >= chunk_data.len() {
+                    return format_err("truncated LoomTrak Studio project exact sample loop type");
+                }
+                let loop_type = match chunk_data[cpos] {
+                    0 => LoopType::None,
+                    1 => LoopType::Forward,
+                    2 => LoopType::PingPong,
+                    _ => return format_err("invalid LoomTrak Studio project sample loop type"),
+                };
+                cpos += 1;
                 let floats = frames.checked_mul(channels).ok_or_else(|| {
                     crate::error::Ft2Error::Format("project sample overflow".into())
                 })?;
@@ -887,44 +984,11 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
                 } else {
                     Pcm::from_vec(pcm)
                 };
+                smp.loop_start = loop_start;
+                smp.loop_length = loop_length;
+                smp.loop_type = loop_type;
             }
             saw_strs = true;
-        } else if tag == b"STRL" && !saw_strl {
-            let count = read_u32(chunk_data, &mut cpos)? as usize;
-            if count > MAX_INSTRUMENTS * MAX_SAMPLES_PER_INSTRUMENT {
-                return format_err("LoomTrak Studio project sample loop count exceeds limit");
-            }
-            let mut entries = Vec::with_capacity(count);
-            for _ in 0..count {
-                let ii = read_u32(chunk_data, &mut cpos)? as usize;
-                let si = read_u32(chunk_data, &mut cpos)? as usize;
-                let start = read_u32(chunk_data, &mut cpos)?;
-                let len = read_u32(chunk_data, &mut cpos)?;
-                if cpos >= chunk_data.len() {
-                    return format_err("truncated LoomTrak Studio project sample loop data");
-                }
-                let kind = match chunk_data[cpos] {
-                    0 => LoopType::None,
-                    1 => LoopType::Forward,
-                    2 => LoopType::PingPong,
-                    _ => return format_err("invalid LoomTrak Studio project sample loop type"),
-                };
-                cpos += 1;
-                entries.push((ii, si, start, len, kind));
-            }
-            for (ii, si, start, len, kind) in entries {
-                let Some(smp) = module
-                    .instruments
-                    .get_mut(ii)
-                    .and_then(|ins| ins.samples.get_mut(si))
-                else {
-                    return format_err("invalid LoomTrak Studio project sample loop index");
-                };
-                smp.loop_start = start;
-                smp.loop_length = len;
-                smp.loop_type = kind;
-            }
-            saw_strl = true;
         } else if tag == b"MFX1" {
             module.master_fx = crate::master_fx::decode_master_fx(chunk_data, &mut cpos)?;
         } else if tag == b"MIXR" && !saw_mixr {
@@ -978,29 +1042,99 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
             module.scale = scale;
             module.scale_lock = flags & 1 != 0;
             saw_scal = true;
+        } else if tag == b"NAME" && !saw_name {
+            if cpos >= chunk_data.len() {
+                return format_err("truncated LoomTrak Studio project NAME chunk");
+            }
+            let flags = chunk_data[cpos];
+            cpos += 1;
+            if flags & 1 != 0 {
+                module.name = read_utf8_name(chunk_data, &mut cpos, "song")?;
+            }
+            if flags & 2 != 0 {
+                module.tracker = read_utf8_name(chunk_data, &mut cpos, "tracker")?;
+            }
+            let ins_count = read_u32(chunk_data, &mut cpos)? as usize;
+            if ins_count > MAX_INSTRUMENTS {
+                return format_err("LoomTrak Studio project NAME instrument count exceeds limit");
+            }
+            for _ in 0..ins_count {
+                let ii = read_u32(chunk_data, &mut cpos)? as usize;
+                let name = read_utf8_name(chunk_data, &mut cpos, "instrument")?;
+                let Some(ins) = module.instruments.get_mut(ii) else {
+                    return format_err("invalid LoomTrak Studio project NAME instrument index");
+                };
+                ins.name = name;
+            }
+            let smp_count = read_u32(chunk_data, &mut cpos)? as usize;
+            if smp_count > MAX_INSTRUMENTS * MAX_SAMPLES_PER_INSTRUMENT {
+                return format_err("LoomTrak Studio project NAME sample count exceeds limit");
+            }
+            for _ in 0..smp_count {
+                let ii = read_u32(chunk_data, &mut cpos)? as usize;
+                let si = read_u32(chunk_data, &mut cpos)? as usize;
+                let name = read_utf8_name(chunk_data, &mut cpos, "sample")?;
+                let Some(smp) = module
+                    .instruments
+                    .get_mut(ii)
+                    .and_then(|ins| ins.samples.get_mut(si))
+                else {
+                    return format_err("invalid LoomTrak Studio project NAME sample index");
+                };
+                smp.name = name;
+            }
+            saw_name = true;
+        } else if tag == b"FADE" && !saw_fade {
+            let count = read_u32(chunk_data, &mut cpos)? as usize;
+            if count > MAX_INSTRUMENTS {
+                return format_err("LoomTrak Studio project FADE count exceeds limit");
+            }
+            for _ in 0..count {
+                let ii = read_u32(chunk_data, &mut cpos)? as usize;
+                let fade = read_u16(chunk_data, &mut cpos)?;
+                let Some(ins) = module.instruments.get_mut(ii) else {
+                    return format_err("invalid LoomTrak Studio project FADE instrument index");
+                };
+                ins.fadeout = fade;
+            }
+            saw_fade = true;
+        } else if tag == b"INSM" && !saw_insm {
+            let count = read_u32(chunk_data, &mut cpos)? as usize;
+            if count > MAX_INSTRUMENTS {
+                return format_err("LoomTrak Studio project INSM count exceeds limit");
+            }
+            for _ in 0..count {
+                let ii = read_u32(chunk_data, &mut cpos)? as usize;
+                let vol_env = read_envelope_chunk(chunk_data, &mut cpos)?;
+                let pan_env = read_envelope_chunk(chunk_data, &mut cpos)?;
+                if cpos.checked_add(4).is_none_or(|e| e > chunk_data.len()) {
+                    return format_err("truncated LoomTrak Studio project INSM vibrato");
+                }
+                let vibrato = Vibrato {
+                    kind: chunk_data[cpos],
+                    sweep: chunk_data[cpos + 1],
+                    depth: chunk_data[cpos + 2],
+                    rate: chunk_data[cpos + 3],
+                };
+                cpos += 4;
+                let Some(ins) = module.instruments.get_mut(ii) else {
+                    return format_err("invalid LoomTrak Studio project INSM instrument index");
+                };
+                ins.vol_env = vol_env;
+                ins.pan_env = pan_env;
+                ins.vibrato = vibrato;
+            }
+            saw_insm = true;
         } else {
-            // Skip unknown forward-compatible chunks cleanly.
-            cpos = chunk_end;
+            return format_err(format!(
+                "unknown LoomTrak Studio project chunk '{}'",
+                String::from_utf8_lossy(tag)
+            ));
         }
         if cpos != chunk_end {
             return format_err("LoomTrak Studio project chunk length mismatch");
         }
         pos = chunk_end;
-    }
-    if saw_scal {
-        for (idx, grid) in module.grids.iter_mut().enumerate() {
-            if !grid_scale_explicit.get(idx).copied().unwrap_or(false) {
-                grid.scale_root = module.scale_root;
-                grid.scale = module.scale;
-            }
-        }
-    } else if let Some(grid) = module
-        .grids
-        .iter()
-        .find(|g| g.scale_root_pc() != 0 || g.scale_idx() != 0)
-    {
-        module.scale_root = grid.scale_root_pc();
-        module.scale = grid.scale_idx() as u8;
     }
     module.sanitize();
     Ok(module)
@@ -1296,7 +1430,7 @@ mod tests {
             scale: 0,
         }];
         let bytes = encode_project(&m).unwrap();
-        assert!(bytes.windows(4).any(|w| w == b"GRID"));
+        assert!(bytes.windows(4).any(|w| w == b"GRDS"));
         let loaded = parse_project(&bytes).unwrap();
         assert_eq!(loaded.grids, m.grids);
         assert_eq!(loaded.channel_groups, m.channel_groups);
@@ -1341,7 +1475,7 @@ mod tests {
             scale: 1,
         }];
         let bytes = encode_project(&m).unwrap();
-        assert!(bytes.windows(4).any(|w| w == b"GRID"));
+        assert!(bytes.windows(4).any(|w| w == b"GRDS"));
         let loaded = parse_project(&bytes).unwrap();
         assert_eq!(loaded.grids, m.grids);
 
@@ -1407,7 +1541,6 @@ mod tests {
         let bytes = encode_project(&m).unwrap();
         assert!(!bytes.windows(4).any(|w| w == b"GRPS"));
         assert!(!bytes.windows(4).any(|w| w == b"IGRP"));
-        assert!(!bytes.windows(4).any(|w| w == b"GRID"));
         assert!(!bytes.windows(4).any(|w| w == b"GRDS"));
         let loaded = parse_project(&bytes).unwrap();
         assert!(loaded.channel_groups.is_empty());
@@ -1596,7 +1729,7 @@ mod tests {
         });
         let bytes = encode_project(&m).unwrap();
         assert!(bytes.windows(4).any(|w| w == b"STRS"));
-        assert!(bytes.windows(4).any(|w| w == b"STRL"));
+        assert!(!bytes.windows(4).any(|w| w == b"STRL"));
         let loaded = parse_project(&bytes).unwrap();
         let s = &loaded.instruments[0].samples[0];
         assert_eq!(s.frames(), frames);
@@ -1652,5 +1785,81 @@ mod tests {
             err.contains("unsupported LoomTrak Studio project version 1"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn project_preserves_names_float_mono_fadeout_and_empty_ins_meta() {
+        let mut m = Module::new(4);
+        m.name = "Midnight Acid — Extended Full UTF-8 Song Title".into();
+        m.tracker = "My Custom Tracker Engine v9.9.9".into();
+        m.instruments[0].name = "Lead Synth — Super Long Unicode Name".into();
+        m.instruments[0].fadeout = 20_000;
+        let mono_float = vec![0.1234567_f32, -0.7654321_f32, 0.00001_f32, 0.5_f32];
+        let smp = Sample {
+            name: "Exact Float Mono Layer — Long UTF-8 Name".into(),
+            data: Pcm::from_vec(mono_float.clone()),
+            loop_type: LoopType::Forward,
+            loop_start: 1,
+            loop_length: 2,
+            ..Sample::default()
+        };
+        m.instruments[0].samples.push(smp);
+
+        // Sample-less instrument carrying envelopes, vibrato, and fadeout.
+        m.instruments[1].name = "Pure SID Shell   ".into(); // trailing spaces
+        m.instruments[1].fadeout = 3000;
+        m.instruments[1].vol_env = Envelope {
+            points: vec![(0, 64), (10, 32), (25, 0)],
+            sustain: 1,
+            loop_start: 0,
+            loop_end: 2,
+            flags: EnvelopeFlag::On as u8 | EnvelopeFlag::Sustain as u8,
+        };
+        m.instruments[1].pan_env = Envelope {
+            points: vec![(0, 16), (16, 48)],
+            sustain: 0,
+            loop_start: 0,
+            loop_end: 1,
+            flags: EnvelopeFlag::On as u8,
+        };
+        m.instruments[1].vibrato = Vibrato {
+            kind: 2,
+            sweep: 12,
+            depth: 7,
+            rate: 31,
+        };
+
+        let bytes = encode_project(&m).unwrap();
+        assert!(bytes.windows(4).any(|w| w == b"NAME"));
+        assert!(bytes.windows(4).any(|w| w == b"FADE"));
+        assert!(bytes.windows(4).any(|w| w == b"INSM"));
+        assert!(bytes.windows(4).any(|w| w == b"STRS"));
+        assert!(!bytes.windows(4).any(|w| w == b"STRL"));
+
+        let loaded = parse_project(&bytes).unwrap();
+        assert_eq!(loaded.name, m.name);
+        assert_eq!(loaded.tracker, m.tracker);
+        assert_eq!(loaded.instruments[0].name, m.instruments[0].name);
+        assert_eq!(loaded.instruments[0].fadeout, 20_000);
+        assert_eq!(
+            loaded.instruments[0].samples[0].name,
+            m.instruments[0].samples[0].name
+        );
+        assert_eq!(
+            loaded.instruments[0].samples[0].data.raw(),
+            mono_float.as_slice()
+        );
+        assert_eq!(
+            loaded.instruments[0].samples[0].loop_type,
+            LoopType::Forward
+        );
+        assert_eq!(loaded.instruments[0].samples[0].loop_start, 1);
+        assert_eq!(loaded.instruments[0].samples[0].loop_length, 2);
+
+        assert_eq!(loaded.instruments[1].name, "Pure SID Shell   ");
+        assert_eq!(loaded.instruments[1].fadeout, 3000);
+        assert_eq!(loaded.instruments[1].vol_env, m.instruments[1].vol_env);
+        assert_eq!(loaded.instruments[1].pan_env, m.instruments[1].pan_env);
+        assert_eq!(loaded.instruments[1].vibrato, m.instruments[1].vibrato);
     }
 }
