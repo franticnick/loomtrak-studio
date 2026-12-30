@@ -494,7 +494,11 @@ fn draw_terrain_3d(
 
     // 3D Terrain Mountain Ridges (painter's algorithm back-to-front!).
     let fov = rect.height() * 1.15;
-    let half_span = 1.65_f32;
+    let z_front = 1.15_f32;
+    let px_per_unit_front = (fov * 0.42) / z_front;
+    // Scale ridge width to the stage aspect ratio so mountains stay wide and
+    // panoramic on 16:9, ultrawide, and fullscreen windows.
+    let half_span = ((rect.width() * 0.56) / px_per_unit_front.max(1.0)).max(1.65);
     let n_rows = hist.rows.len().max(1);
     let wobble = if app.reduced_motion {
         0.0
@@ -504,21 +508,29 @@ fn draw_terrain_3d(
     let yaw = cam.yaw * 0.55 + wobble;
     let cos_y = yaw.cos();
     let sin_y = yaw.sin();
+    let left_edge = rect.min.x - 16.0;
+    let right_edge = rect.max.x + 16.0;
 
     for ri in (0..n_rows).rev() {
         let row_data = if ri == 0 { bars } else { &hist.rows[ri] };
         let depth_t = ri as f32 / (n_rows.max(2) - 1) as f32; // 0 = front, 1 = horizon
-        let z = 1.15 + depth_t * 5.2;
+        let z = z_front + depth_t * 5.2;
         let fade = (1.0 - depth_t * 0.72).clamp(0.18, 1.0);
         let base_elev = -0.78;
-        let mut crest = Vec::with_capacity(SPECTRUM_BARS);
-        let mut poly = Vec::with_capacity(SPECTRUM_BARS + 2);
+        let base_y =
+            (horizon_y - base_elev * (fov * 0.36) / z).clamp(rect.min.y + 4.0, rect.max.y + 4.0);
+        let mut crest = Vec::with_capacity(SPECTRUM_BARS + 2);
+        let mut poly = Vec::with_capacity(SPECTRUM_BARS + 4);
 
         for bi in 0..SPECTRUM_BARS {
             let u = bi as f32 / (SPECTRUM_BARS - 1) as f32; // 0..1
             let x_raw = (u - 0.5) * 2.0 * half_span;
-            // Side peaks rise dramatically like a canyon ridge around the glowing sun!
-            let valley = 0.55 + 0.95 * ((u - 0.5).abs() * 2.0).powf(1.3);
+            let d = (u - 0.5).abs() * 2.0; // 0 = center sun, 1 = outer flats
+                                           // Canyon peaks flank the sun, then smoothstep down to the ground
+                                           // plane at the outer edges so rows meet the horizon grid seamlessly.
+            let edge_t = ((d - 0.68) / 0.32).clamp(0.0, 1.0);
+            let edge_fade = 1.0 - edge_t * edge_t * (3.0 - 2.0 * edge_t);
+            let valley = (0.48 + 0.92 * (d / 0.62).min(1.0).powf(1.3)) * edge_fade;
             let h_val = row_data[bi] * valley * (1.28 + bass * 0.28);
             let xr = x_raw * cos_y + (z - 3.0) * sin_y * 0.14;
             let zr = (z - x_raw * sin_y * 0.16).max(0.65);
@@ -526,6 +538,19 @@ fn draw_terrain_3d(
             let sy = horizon_y - (base_elev + h_val) * (fov * 0.36) / zr;
             let pt = Pos2::new(sx, sy.clamp(rect.min.y + 4.0, rect.max.y + 4.0));
             crest.push(pt);
+        }
+
+        // Extend ground wings past both viewport edges so no row ever shows a
+        // vertical slab cut-off (at any aspect ratio or orbit angle).
+        if let Some(&first) = crest.first() {
+            if first.x > left_edge {
+                crest.insert(0, Pos2::new(left_edge, base_y));
+            }
+        }
+        if let Some(&last) = crest.last() {
+            if last.x < right_edge {
+                crest.push(Pos2::new(right_edge, base_y));
+            }
         }
 
         // Filled ridge silhouette hides lines behind it (true 3D occlusion!).
