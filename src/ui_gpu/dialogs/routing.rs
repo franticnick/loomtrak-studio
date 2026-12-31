@@ -18,12 +18,13 @@ use crate::ui::shared::{routing_knob_range, routing_knob_value, set_routing_knob
 use crate::ui_gpu::theme::{font_mono, font_ui, font_ui_bold, mapped, mix, Palette};
 use crate::ui_gpu::widgets::{bevel_button, rotary_knob_ex};
 
-use super::show_modal_frame;
+use super::{show_modal_frame, sibling_pair_heights, store_sibling_pair_heights};
 
 const ROUTING_DRAG_BEFORE_ID: &str = "lt_routing_drag_before";
 const ROUTING_AUTO_DRAG_ID: &str = "lt_routing_auto_drag";
 const ROUTING_AUTO_ZOOM_PAT_ID: &str = "lt_rt_auto_zoom_pat";
 const ROUTING_AUTO_LAST_SEG_ID: &str = "lt_rt_auto_last_seg";
+const ROUTING_AUTO_TARGET_ID: &str = "lt_rt_auto_target";
 
 #[derive(Clone, Copy)]
 enum AutoDragMode {
@@ -39,7 +40,7 @@ enum AutoDragMode {
 
 #[derive(Clone)]
 struct AutoDragState {
-    lane_idx: usize,
+    lane_idx: Option<usize>,
     mode: AutoDragMode,
     samples: Vec<(u32, u8)>,
     before: Module,
@@ -49,13 +50,42 @@ struct AutoDragState {
 impl Default for AutoDragState {
     fn default() -> Self {
         Self {
-            lane_idx: 0,
+            lane_idx: None,
             mode: AutoDragMode::Freehand,
             samples: Vec::new(),
             before: Module::new(1),
             changed: false,
         }
     }
+}
+
+fn ensure_auto_lane(
+    module: &mut Module,
+    lane_idx: Option<usize>,
+    target: (usize, AutomationParam),
+) -> Option<usize> {
+    if let Some(i) = lane_idx {
+        if i < module.automation.len() {
+            return Some(i);
+        }
+    }
+    if let Some(i) = module
+        .automation
+        .iter()
+        .position(|l| l.channel as usize == target.0 && l.param == target.1)
+    {
+        return Some(i);
+    }
+    if module.automation.len() >= MAX_AUTOMATION_LANES {
+        return None;
+    }
+    module.automation.push(AutomationLane {
+        channel: target.0 as u8,
+        param: target.1,
+        points: Vec::new(),
+    });
+    module.modified = true;
+    Some(module.automation.len() - 1)
 }
 
 /// Find the best segment curve tension (`-100..=100`) fitting `samples` between
@@ -875,7 +905,8 @@ fn draw_interactive_automation_canvas(
     ui: &mut Ui,
     app: &mut App,
     eng: &Engine,
-    lane_idx: usize,
+    lane_idx: Option<usize>,
+    target: (usize, AutomationParam),
     selected_pt: Option<usize>,
     zoom_pat: bool,
     height: f32,
@@ -883,9 +914,14 @@ fn draw_interactive_automation_canvas(
     mono_fs: f32,
 ) -> bool {
     let mut dirty = false;
-    let Some(lane) = eng.module.automation.get(lane_idx) else {
-        return false;
+    let empty_lane = AutomationLane {
+        channel: target.0 as u8,
+        param: target.1,
+        points: Vec::new(),
     };
+    let lane = lane_idx
+        .and_then(|i| eng.module.automation.get(i))
+        .unwrap_or(&empty_lane);
     let col = param_color(lane.param, pal);
     let song_rows = eng
         .module
@@ -1144,7 +1180,9 @@ fn draw_interactive_automation_canvas(
 
     // Highlight hovered segment curve & remember it for one-click curve presets.
     if let Some(si) = hovered_seg {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(ROUTING_AUTO_LAST_SEG_ID), (lane_idx, si)));
+        if let Some(li) = lane_idx {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(ROUTING_AUTO_LAST_SEG_ID), (li, si)));
+        }
         if let Some(pair) = lane.points.get(si..si + 2) {
             let (a, b) = (pair[0], pair[1]);
             let px_span = (map(b.row, b.value).x - map(a.row, a.value).x).abs();
@@ -1259,44 +1297,46 @@ fn draw_interactive_automation_canvas(
     // - Ctrl+drag empty space (outside line): approximate smooth curve with minimal points
     // - drag point: move in X/Y
     // - click empty space: add point
-    if (resp.secondary_clicked() || resp.double_clicked()) && hovered_pt.is_some() {
-        let di = hovered_pt.unwrap();
-        let before = eng.module.clone();
-        let mut removed = false;
-        {
-            let arc = Arc::clone(&app.engine);
-            let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(l) = e.module.automation.get_mut(lane_idx) {
-                if di < l.points.len() {
-                    l.points.remove(di);
-                    e.module.modified = true;
-                    removed = true;
-                }
-            }
-        }
-        if removed {
-            app.record_module_undo_labeled(before, "delete auto point");
-            if let Some(crate::ui::app::Dialog::Routing(st)) = app.dialog.as_mut() {
-                st.point = di.saturating_sub(1);
-            }
-            dirty = true;
-        }
-    } else if resp.double_clicked() && hovered_seg.is_some() {
-        let si = hovered_seg.unwrap();
-        if lane.points[si].curve != 0 {
+    if let Some(di) = hovered_pt.filter(|_| resp.secondary_clicked() || resp.double_clicked()) {
+        if let Some(li) = lane_idx {
             let before = eng.module.clone();
+            let mut removed = false;
             {
                 let arc = Arc::clone(&app.engine);
                 let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(l) = e.module.automation.get_mut(lane_idx) {
-                    if let Some(pt) = l.points.get_mut(si) {
-                        pt.curve = 0;
+                if let Some(l) = e.module.automation.get_mut(li) {
+                    if di < l.points.len() {
+                        l.points.remove(di);
                         e.module.modified = true;
+                        removed = true;
                     }
                 }
             }
-            app.record_module_undo_labeled(before, "reset curve");
-            dirty = true;
+            if removed {
+                app.record_module_undo_labeled(before, "delete auto point");
+                if let Some(crate::ui::app::Dialog::Routing(st)) = app.dialog.as_mut() {
+                    st.point = di.saturating_sub(1);
+                }
+                dirty = true;
+            }
+        }
+    } else if let Some(si) = hovered_seg.filter(|_| resp.double_clicked()) {
+        if let Some(li) = lane_idx {
+            if lane.points[si].curve != 0 {
+                let before = eng.module.clone();
+                {
+                    let arc = Arc::clone(&app.engine);
+                    let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(l) = e.module.automation.get_mut(li) {
+                        if let Some(pt) = l.points.get_mut(si) {
+                            pt.curve = 0;
+                            e.module.modified = true;
+                        }
+                    }
+                }
+                app.record_module_undo_labeled(before, "reset curve");
+                dirty = true;
+            }
         }
     } else if resp.drag_started() {
         if let Some(pos) = resp.interact_pointer_pos() {
@@ -1355,34 +1395,42 @@ fn draw_interactive_automation_canvas(
             } else if plot.contains(pos) {
                 let (nr, nv) = unmap(pos);
                 let before = eng.module.clone();
+                let mut ensured_idx = None;
                 let mut added_idx = None;
                 {
                     let arc = Arc::clone(&app.engine);
                     let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(l) = e.module.automation.get_mut(lane_idx) {
-                        if let Some(ex) = l.points.iter_mut().find(|pt| pt.row == nr) {
-                            ex.value = nv;
-                        } else if l.points.len() < MAX_AUTOMATION_POINTS {
-                            l.points.push(AutomationPoint {
-                                row: nr,
-                                value: nv,
-                                curve: 0,
-                            });
-                            l.points.sort_by_key(|pt| pt.row);
+                    if let Some(li) = ensure_auto_lane(&mut e.module, lane_idx, target) {
+                        ensured_idx = Some(li);
+                        if let Some(l) = e.module.automation.get_mut(li) {
+                            if let Some(ex) = l.points.iter_mut().find(|pt| pt.row == nr) {
+                                ex.value = nv;
+                            } else if l.points.len() < MAX_AUTOMATION_POINTS {
+                                l.points.push(AutomationPoint {
+                                    row: nr,
+                                    value: nv,
+                                    curve: 0,
+                                });
+                                l.points.sort_by_key(|pt| pt.row);
+                            }
+                            added_idx = l.points.iter().position(|pt| pt.row == nr);
+                            e.module.modified = true;
                         }
-                        added_idx = l.points.iter().position(|pt| pt.row == nr);
-                        e.module.modified = true;
                     }
                 }
-                if let Some(idx) = added_idx {
+                if let (Some(li), Some(idx)) = (ensured_idx, added_idx) {
                     if let Some(crate::ui::app::Dialog::Routing(st)) = app.dialog.as_mut() {
+                        st.lane = li;
                         st.point = idx;
                     }
                     ctx.data_mut(|d| {
+                        d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::new(
+                            ROUTING_AUTO_TARGET_ID,
+                        ));
                         d.insert_temp(
                             drag_id,
                             AutoDragState {
-                                lane_idx,
+                                lane_idx: Some(li),
                                 mode: AutoDragMode::Point(nr),
                                 samples: Vec::new(),
                                 before,
@@ -1403,10 +1451,10 @@ fn draw_interactive_automation_canvas(
                             let (nr, nv) = unmap(pos);
                             let mut moved_idx = None;
                             let mut changed_now = false;
-                            {
+                            if let Some(li) = lane_idx {
                                 let arc = Arc::clone(&app.engine);
                                 let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                if let Some(l) = e.module.automation.get_mut(lane_idx) {
+                                if let Some(l) = e.module.automation.get_mut(li) {
                                     if let Some(idx) =
                                         l.points.iter().position(|pt| pt.row == point_row)
                                     {
@@ -1453,10 +1501,10 @@ fn draw_interactive_automation_canvas(
                             let new_curve = ((start_curve as f32 - dy * 1.2 * sign).round() as i32)
                                 .clamp(-100, 100) as i8;
                             let mut changed_now = false;
-                            {
+                            if let Some(li) = lane_idx {
                                 let arc = Arc::clone(&app.engine);
                                 let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                if let Some(l) = e.module.automation.get_mut(lane_idx) {
+                                if let Some(l) = e.module.automation.get_mut(li) {
                                     if let Some(pt) =
                                         l.points.iter_mut().find(|pt| pt.row == seg_row)
                                     {
@@ -1495,29 +1543,41 @@ fn draw_interactive_automation_canvas(
                 if !fitted.is_empty() {
                     let r_min = fitted.first().unwrap().row;
                     let r_max = fitted.last().unwrap().row;
+                    let mut ensured_idx = None;
                     let mut last_idx = None;
                     {
                         let arc = Arc::clone(&app.engine);
                         let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                        if let Some(l) = e.module.automation.get_mut(lane_idx) {
-                            l.points.retain(|pt| pt.row < r_min || pt.row > r_max);
-                            for pt in fitted {
-                                if l.points.len() < MAX_AUTOMATION_POINTS {
-                                    l.points.push(pt);
+                        if let Some(li) = ensure_auto_lane(&mut e.module, lane_idx, target) {
+                            ensured_idx = Some(li);
+                            if let Some(l) = e.module.automation.get_mut(li) {
+                                l.points.retain(|pt| pt.row < r_min || pt.row > r_max);
+                                for pt in fitted {
+                                    if l.points.len() < MAX_AUTOMATION_POINTS {
+                                        l.points.push(pt);
+                                    }
                                 }
+                                l.points.sort_by_key(|pt| pt.row);
+                                last_idx = l.points.iter().position(|pt| pt.row == r_max);
+                                e.module.modified = true;
                             }
-                            l.points.sort_by_key(|pt| pt.row);
-                            last_idx = l.points.iter().position(|pt| pt.row == r_max);
-                            e.module.modified = true;
                         }
                     }
-                    if let (Some(idx), Some(crate::ui::app::Dialog::Routing(st))) =
-                        (last_idx, app.dialog.as_mut())
+                    if let (Some(li), Some(idx), Some(crate::ui::app::Dialog::Routing(st))) =
+                        (ensured_idx, last_idx, app.dialog.as_mut())
                     {
+                        st.lane = li;
                         st.point = idx;
                     }
-                    app.record_module_undo_labeled(ds.before, "draw automation curve");
-                    dirty = true;
+                    if ensured_idx.is_some() {
+                        ctx.data_mut(|d| {
+                            d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::new(
+                                ROUTING_AUTO_TARGET_ID,
+                            ));
+                        });
+                        app.record_module_undo_labeled(ds.before, "draw automation curve");
+                        dirty = true;
+                    }
                 }
             } else if ds.changed {
                 let lbl = match ds.mode {
@@ -1534,30 +1594,40 @@ fn draw_interactive_automation_canvas(
             if plot.contains(pos) {
                 let (nr, nv) = unmap(pos);
                 let before = eng.module.clone();
+                let mut ensured_idx = None;
                 let mut added_idx = None;
                 {
                     let arc = Arc::clone(&app.engine);
                     let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(l) = e.module.automation.get_mut(lane_idx) {
-                        if let Some(ex) = l.points.iter_mut().find(|pt| pt.row == nr) {
-                            ex.value = nv;
-                        } else if l.points.len() < MAX_AUTOMATION_POINTS {
-                            l.points.push(AutomationPoint {
-                                row: nr,
-                                value: nv,
-                                curve: 0,
-                            });
-                            l.points.sort_by_key(|pt| pt.row);
+                    if let Some(li) = ensure_auto_lane(&mut e.module, lane_idx, target) {
+                        ensured_idx = Some(li);
+                        if let Some(l) = e.module.automation.get_mut(li) {
+                            if let Some(ex) = l.points.iter_mut().find(|pt| pt.row == nr) {
+                                ex.value = nv;
+                            } else if l.points.len() < MAX_AUTOMATION_POINTS {
+                                l.points.push(AutomationPoint {
+                                    row: nr,
+                                    value: nv,
+                                    curve: 0,
+                                });
+                                l.points.sort_by_key(|pt| pt.row);
+                            }
+                            added_idx = l.points.iter().position(|pt| pt.row == nr);
+                            e.module.modified = true;
                         }
-                        added_idx = l.points.iter().position(|pt| pt.row == nr);
-                        e.module.modified = true;
                     }
                 }
-                if let Some(idx) = added_idx {
+                if let (Some(li), Some(idx)) = (ensured_idx, added_idx) {
                     app.record_module_undo_labeled(before, "add auto point");
                     if let Some(crate::ui::app::Dialog::Routing(st)) = app.dialog.as_mut() {
+                        st.lane = li;
                         st.point = idx;
                     }
+                    ctx.data_mut(|d| {
+                        d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::new(
+                            ROUTING_AUTO_TARGET_ID,
+                        ));
+                    });
                     dirty = true;
                 }
             }
@@ -1594,7 +1664,7 @@ pub(super) fn draw_routing(
         ctx,
         "lt_dlg_routing",
         "ROUTING & AUTOMATION",
-        Vec2::new(840.0 * sc, 520.0 * sc),
+        Vec2::new(840.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -1624,7 +1694,7 @@ pub(super) fn draw_routing(
             ui.add_space(5.0);
 
             let body_h = (412.0 * sc).round();
-            ui.allocate_ui(Vec2::new(ui.available_width(), body_h), |ui| match state.tab {
+            match state.tab {
                 // ── TAB 1: CHANNELS — Signal-Flow Console ──────────────────────
                 0 => {
                     let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
@@ -2225,6 +2295,9 @@ pub(super) fn draw_routing(
                     let card_inner_w = (half_w - 22.0).max(200.0);
                     let k_r = (20.0 * sc).clamp(15.0, 24.0);
                     let bus_drag_id = egui::Id::new("lt_rt_bus_drag");
+                    let bus_prev_h = sibling_pair_heights(ctx, "lt_rt_bus_pair_h");
+                    let mut bus_a_h = 0.0_f32;
+                    let mut bus_b_h = 0.0_f32;
 
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
@@ -2232,272 +2305,563 @@ pub(super) fn draw_routing(
                         // LEFT RACK: BUS A — PING-PONG DELAY
                         egui::Frame::none()
                             .fill(pal.panel_bg)
-                            .stroke(Stroke::new(1.2_f32, mix(pal.panel_line, pal.lcyan, if eng.module.send_buses.delay.enabled { 0.7 } else { 0.0 })))
+                            .stroke(Stroke::new(
+                                1.2_f32,
+                                mix(
+                                    pal.panel_line,
+                                    pal.lcyan,
+                                    if eng.module.send_buses.delay.enabled {
+                                        0.7
+                                    } else {
+                                        0.0
+                                    },
+                                ),
+                            ))
                             .inner_margin(egui::Margin::same(10.0))
                             .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                let d = eng.module.send_buses.delay;
-                                let eff_ms = if d.sync {
-                                    synced_delay_ms(d.div, bpm).round() as i32
-                                } else {
-                                    d.ms as i32
-                                };
-                                ui.set_width(card_inner_w);
-                                ui.set_max_width(card_inner_w);
-                                ui.set_min_height(body_h - 22.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("BUS A · PING-PONG DELAY").font(font_ui_bold(fs + 0.5)).color(pal.lcyan));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if bevel_button(
-                                            ui,
-                                            if d.enabled { "ON" } else { "OFF" },
-                                            pal,
-                                            d.enabled,
-                                            Some(if d.enabled { pal.black } else { pal.lgray }),
-                                            d.enabled.then_some(pal.lcyan),
-                                            Vec2::new(40.0 * sc, bh),
-                                            fs - 0.8,
-                                        )
-                                        .clicked()
-                                        {
-                                            *act = Some(Action::RoutingStepBus(0, 0, 1));
-                                        }
-                                    });
-                                });
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    if bevel_button(
-                                        ui,
-                                        if d.sync { "SYNC TO BPM" } else { "FREE MS" },
-                                        pal,
-                                        d.sync,
-                                        Some(if d.sync { pal.yellow } else { pal.lgray }),
-                                        None,
-                                        Vec2::new(98.0 * sc, (18.0 * sc).round()),
-                                        fs - 1.0,
-                                    )
-                                    .clicked()
-                                    {
-                                        *act = Some(Action::RoutingStepBus(0, 1, 1));
-                                    }
-                                    ui.label(
-                                        egui::RichText::new(format!("~{eff_ms} ms @ {bpm} BPM"))
-                                            .font(font_mono(mono_fs - 0.4))
-                                            .color(pal.lcyan),
-                                    );
-                                });
-                                ui.add_space(6.0);
-                                draw_delay_tap_viz(ui, d.enabled, d.feedback, d.tone, d.return_level, pal, 76.0 * sc);
-                                ui.add_space(10.0);
-
-                                let mut edit_delay = |ev: crate::ui_gpu::widgets::KnobEvent, cur: i32, kind: &str| {
-                                    if ev.drag_started {
-                                        drag_begin(ctx, bus_drag_id, "delay bus", &eng.module);
-                                    }
-                                    if let Some(nv) = ev.value {
-                                        if nv != cur {
-                                            let before_wheel = (ev.wheel_changed && !ev.drag_started && !ev.drag_stopped).then(|| eng.module.clone());
-                                            {
-                                                let arc = Arc::clone(&app.engine);
-                                                let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                match kind {
-                                                    "div" => e.module.send_buses.delay.div = nv.clamp(0, 5) as u8,
-                                                    "ms" => e.module.send_buses.delay.ms = nv.clamp(40, 1500) as u16,
-                                                    "fb" => e.module.send_buses.delay.feedback = nv.clamp(0, 92) as u8,
-                                                    "tone" => e.module.send_buses.delay.tone = nv.clamp(0, 100) as u8,
-                                                    "ret" => e.module.send_buses.delay.return_level = nv.clamp(0, 100) as u8,
-                                                    _ => {}
-                                                }
-                                                e.module.modified = true;
-                                            }
-                                            if let Some(b) = before_wheel {
-                                                app.record_module_undo_labeled(b, "delay bus");
-                                            } else {
-                                                drag_mark_changed(ctx, bus_drag_id);
-                                            }
-                                            dirty = true;
-                                        }
-                                    }
-                                    if ev.drag_stopped {
-                                        dirty |= drag_end(ctx, bus_drag_id, app);
-                                    }
-                                };
-
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 12.0 * sc;
-                                    if d.sync {
-                                        let ev = rotary_knob_ex(
-                                            ui, "rt_d_div", "DIV",
-                                            DELAY_DIV_LABELS[d.div.min(5) as usize],
-                                            d.div as i32, 0, 5, pal.yellow, k_r, pal, sc * 0.85, Some(2), false,
-                                        );
-                                        edit_delay(ev, d.div as i32, "div");
-                                    } else {
-                                        let ev = rotary_knob_ex(
-                                            ui, "rt_d_ms", "TIME",
-                                            &format!("{}ms", d.ms),
-                                            d.ms as i32, 40, 1500, pal.yellow, k_r, pal, sc * 0.85, Some(375), false,
-                                        );
-                                        edit_delay(ev, d.ms as i32, "ms");
-                                    }
-                                    let ev_fb = rotary_knob_ex(ui, "rt_d_fb", "FEEDBACK", &format!("{}%", d.feedback), d.feedback as i32, 0, 92, pal.lcyan, k_r, pal, sc * 0.85, Some(40), false);
-                                    edit_delay(ev_fb, d.feedback as i32, "fb");
-                                    let ev_tn = rotary_knob_ex(ui, "rt_d_tn", "TONE", &format!("{}%", d.tone), d.tone as i32, 0, 100, pal.lblue, k_r, pal, sc * 0.85, Some(50), false);
-                                    edit_delay(ev_tn, d.tone as i32, "tone");
-                                    let ev_rt = rotary_knob_ex(ui, "rt_d_rt", "RETURN", &format!("{}%", d.return_level), d.return_level as i32, 0, 100, pal.lgreen, k_r, pal, sc * 0.85, Some(65), false);
-                                    edit_delay(ev_rt, d.return_level as i32, "ret");
-                                });
-
-                                ui.add_space(12.0);
-                                ui.label(egui::RichText::new("INCOMING CHANNELS").font(font_ui_bold(fs - 1.2)).color(pal.lgray));
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                                    let mut any = false;
-                                    for ch in 0..channels {
-                                        let sa = eng.module.channel_send_a[ch];
-                                        if sa > 0 {
-                                            any = true;
+                                ui.set_min_height(bus_prev_h.1);
+                                bus_a_h = ui
+                                    .vertical(|ui| {
+                                        let d = eng.module.send_buses.delay;
+                                        let eff_ms = if d.sync {
+                                            synced_delay_ms(d.div, bpm).round() as i32
+                                        } else {
+                                            d.ms as i32
+                                        };
+                                        ui.set_width(card_inner_w);
+                                        ui.set_max_width(card_inner_w);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new("BUS A · PING-PONG DELAY")
+                                                    .font(font_ui_bold(fs + 0.5))
+                                                    .color(pal.lcyan),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if bevel_button(
+                                                        ui,
+                                                        if d.enabled { "ON" } else { "OFF" },
+                                                        pal,
+                                                        d.enabled,
+                                                        Some(if d.enabled {
+                                                            pal.black
+                                                        } else {
+                                                            pal.lgray
+                                                        }),
+                                                        d.enabled.then_some(pal.lcyan),
+                                                        Vec2::new(40.0 * sc, bh),
+                                                        fs - 0.8,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        *act =
+                                                            Some(Action::RoutingStepBus(0, 0, 1));
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
                                             if bevel_button(
                                                 ui,
-                                                &format!("CH{:02} {sa}%", ch + 1),
+                                                if d.sync { "SYNC TO BPM" } else { "FREE MS" },
                                                 pal,
-                                                false,
-                                                Some(pal.lcyan),
-                                                Some(mix(pal.scope_bg, pal.lcyan, 0.16)),
-                                                Vec2::new(66.0 * sc, (18.0 * sc).round()),
-                                                fs - 1.2,
+                                                d.sync,
+                                                Some(if d.sync { pal.yellow } else { pal.lgray }),
+                                                None,
+                                                Vec2::new(98.0 * sc, (18.0 * sc).round()),
+                                                fs - 1.0,
                                             )
                                             .clicked()
                                             {
-                                                *act = Some(Action::RoutingSelectChannel(ch));
-                                                app.routing_tab(0);
+                                                *act = Some(Action::RoutingStepBus(0, 1, 1));
                                             }
-                                        }
-                                    }
-                                    if !any {
-                                        ui.label(egui::RichText::new("No channels sending to Bus A yet.").font(font_ui(fs - 1.0)).color(pal.dgray));
-                                    }
-                                });
-                                });
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "~{eff_ms} ms @ {bpm} BPM"
+                                                ))
+                                                .font(font_mono(mono_fs - 0.4))
+                                                .color(pal.lcyan),
+                                            );
+                                        });
+                                        ui.add_space(6.0);
+                                        draw_delay_tap_viz(
+                                            ui,
+                                            d.enabled,
+                                            d.feedback,
+                                            d.tone,
+                                            d.return_level,
+                                            pal,
+                                            76.0 * sc,
+                                        );
+                                        ui.add_space(10.0);
+
+                                        let mut edit_delay =
+                                        |ev: crate::ui_gpu::widgets::KnobEvent,
+                                         cur: i32,
+                                         kind: &str| {
+                                            if ev.drag_started {
+                                                drag_begin(
+                                                    ctx,
+                                                    bus_drag_id,
+                                                    "delay bus",
+                                                    &eng.module,
+                                                );
+                                            }
+                                            if let Some(nv) = ev.value {
+                                                if nv != cur {
+                                                    let before_wheel = (ev.wheel_changed
+                                                        && !ev.drag_started
+                                                        && !ev.drag_stopped)
+                                                        .then(|| eng.module.clone());
+                                                    {
+                                                        let arc = Arc::clone(&app.engine);
+                                                        let mut e = arc
+                                                            .lock()
+                                                            .unwrap_or_else(|p| p.into_inner());
+                                                        match kind {
+                                                            "div" => {
+                                                                e.module.send_buses.delay.div =
+                                                                    nv.clamp(0, 5) as u8
+                                                            }
+                                                            "ms" => {
+                                                                e.module.send_buses.delay.ms =
+                                                                    nv.clamp(40, 1500) as u16
+                                                            }
+                                                            "fb" => {
+                                                                e.module.send_buses.delay.feedback =
+                                                                    nv.clamp(0, 92) as u8
+                                                            }
+                                                            "tone" => {
+                                                                e.module.send_buses.delay.tone =
+                                                                    nv.clamp(0, 100) as u8
+                                                            }
+                                                            "ret" => {
+                                                                e.module
+                                                                    .send_buses
+                                                                    .delay
+                                                                    .return_level =
+                                                                    nv.clamp(0, 100) as u8
+                                                            }
+                                                            _ => {}
+                                                        }
+                                                        e.module.modified = true;
+                                                    }
+                                                    if let Some(b) = before_wheel {
+                                                        app.record_module_undo_labeled(
+                                                            b,
+                                                            "delay bus",
+                                                        );
+                                                    } else {
+                                                        drag_mark_changed(ctx, bus_drag_id);
+                                                    }
+                                                    dirty = true;
+                                                }
+                                            }
+                                            if ev.drag_stopped {
+                                                dirty |= drag_end(ctx, bus_drag_id, app);
+                                            }
+                                        };
+
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 12.0 * sc;
+                                            if d.sync {
+                                                let ev = rotary_knob_ex(
+                                                    ui,
+                                                    "rt_d_div",
+                                                    "DIV",
+                                                    DELAY_DIV_LABELS[d.div.min(5) as usize],
+                                                    d.div as i32,
+                                                    0,
+                                                    5,
+                                                    pal.yellow,
+                                                    k_r,
+                                                    pal,
+                                                    sc * 0.85,
+                                                    Some(2),
+                                                    false,
+                                                );
+                                                edit_delay(ev, d.div as i32, "div");
+                                            } else {
+                                                let ev = rotary_knob_ex(
+                                                    ui,
+                                                    "rt_d_ms",
+                                                    "TIME",
+                                                    &format!("{}ms", d.ms),
+                                                    d.ms as i32,
+                                                    40,
+                                                    1500,
+                                                    pal.yellow,
+                                                    k_r,
+                                                    pal,
+                                                    sc * 0.85,
+                                                    Some(375),
+                                                    false,
+                                                );
+                                                edit_delay(ev, d.ms as i32, "ms");
+                                            }
+                                            let ev_fb = rotary_knob_ex(
+                                                ui,
+                                                "rt_d_fb",
+                                                "FEEDBACK",
+                                                &format!("{}%", d.feedback),
+                                                d.feedback as i32,
+                                                0,
+                                                92,
+                                                pal.lcyan,
+                                                k_r,
+                                                pal,
+                                                sc * 0.85,
+                                                Some(40),
+                                                false,
+                                            );
+                                            edit_delay(ev_fb, d.feedback as i32, "fb");
+                                            let ev_tn = rotary_knob_ex(
+                                                ui,
+                                                "rt_d_tn",
+                                                "TONE",
+                                                &format!("{}%", d.tone),
+                                                d.tone as i32,
+                                                0,
+                                                100,
+                                                pal.lblue,
+                                                k_r,
+                                                pal,
+                                                sc * 0.85,
+                                                Some(50),
+                                                false,
+                                            );
+                                            edit_delay(ev_tn, d.tone as i32, "tone");
+                                            let ev_rt = rotary_knob_ex(
+                                                ui,
+                                                "rt_d_rt",
+                                                "RETURN",
+                                                &format!("{}%", d.return_level),
+                                                d.return_level as i32,
+                                                0,
+                                                100,
+                                                pal.lgreen,
+                                                k_r,
+                                                pal,
+                                                sc * 0.85,
+                                                Some(65),
+                                                false,
+                                            );
+                                            edit_delay(ev_rt, d.return_level as i32, "ret");
+                                        });
+
+                                        ui.add_space(12.0);
+                                        ui.label(
+                                            egui::RichText::new("INCOMING CHANNELS")
+                                                .font(font_ui_bold(fs - 1.2))
+                                                .color(pal.lgray),
+                                        );
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                            let mut any = false;
+                                            for ch in 0..channels {
+                                                let sa = eng.module.channel_send_a[ch];
+                                                if sa > 0 {
+                                                    any = true;
+                                                    if bevel_button(
+                                                        ui,
+                                                        &format!("CH{:02} {sa}%", ch + 1),
+                                                        pal,
+                                                        false,
+                                                        Some(pal.lcyan),
+                                                        Some(mix(pal.scope_bg, pal.lcyan, 0.16)),
+                                                        Vec2::new(66.0 * sc, (18.0 * sc).round()),
+                                                        fs - 1.2,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        *act =
+                                                            Some(Action::RoutingSelectChannel(ch));
+                                                        app.routing_tab(0);
+                                                    }
+                                                }
+                                            }
+                                            if !any {
+                                                ui.label(
+                                                    egui::RichText::new(
+                                                        "No channels sending to Bus A yet.",
+                                                    )
+                                                    .font(font_ui(fs - 1.0))
+                                                    .color(pal.dgray),
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .response
+                                    .rect
+                                    .height();
                             });
 
                         // RIGHT RACK: BUS B — STEREO REVERB
                         egui::Frame::none()
                             .fill(pal.panel_bg)
-                            .stroke(Stroke::new(1.2_f32, mix(pal.panel_line, pal.lmagenta, if eng.module.send_buses.reverb.enabled { 0.7 } else { 0.0 })))
+                            .stroke(Stroke::new(
+                                1.2_f32,
+                                mix(
+                                    pal.panel_line,
+                                    pal.lmagenta,
+                                    if eng.module.send_buses.reverb.enabled {
+                                        0.7
+                                    } else {
+                                        0.0
+                                    },
+                                ),
+                            ))
                             .inner_margin(egui::Margin::same(10.0))
                             .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                let rv = eng.module.send_buses.reverb;
-                                ui.set_width(card_inner_w);
-                                ui.set_max_width(card_inner_w);
-                                ui.set_min_height(body_h - 22.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("BUS B · STEREO REVERB").font(font_ui_bold(fs + 0.5)).color(pal.lmagenta));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if bevel_button(
+                                ui.set_min_height(bus_prev_h.0);
+                                bus_b_h = ui
+                                    .vertical(|ui| {
+                                        let rv = eng.module.send_buses.reverb;
+                                        ui.set_width(card_inner_w);
+                                        ui.set_max_width(card_inner_w);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new("BUS B · STEREO REVERB")
+                                                    .font(font_ui_bold(fs + 0.5))
+                                                    .color(pal.lmagenta),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if bevel_button(
+                                                        ui,
+                                                        if rv.enabled { "ON" } else { "OFF" },
+                                                        pal,
+                                                        rv.enabled,
+                                                        Some(if rv.enabled {
+                                                            pal.black
+                                                        } else {
+                                                            pal.lgray
+                                                        }),
+                                                        rv.enabled.then_some(pal.lmagenta),
+                                                        Vec2::new(40.0 * sc, bh),
+                                                        fs - 0.8,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        *act =
+                                                            Some(Action::RoutingStepBus(1, 0, 1));
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Size {}% · Damp {}% · Pre {} ms",
+                                                rv.size, rv.damp, rv.predelay
+                                            ))
+                                            .font(font_mono(mono_fs - 0.4))
+                                            .color(pal.lmagenta),
+                                        );
+                                        ui.add_space(8.0);
+                                        draw_reverb_tail_viz(
                                             ui,
-                                            if rv.enabled { "ON" } else { "OFF" },
-                                            pal,
                                             rv.enabled,
-                                            Some(if rv.enabled { pal.black } else { pal.lgray }),
-                                            rv.enabled.then_some(pal.lmagenta),
-                                            Vec2::new(40.0 * sc, bh),
-                                            fs - 0.8,
-                                        )
-                                        .clicked()
-                                        {
-                                            *act = Some(Action::RoutingStepBus(1, 0, 1));
-                                        }
-                                    });
-                                });
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(format!("Size {}% · Damp {}% · Pre {} ms", rv.size, rv.damp, rv.predelay))
-                                        .font(font_mono(mono_fs - 0.4))
-                                        .color(pal.lmagenta),
-                                );
-                                ui.add_space(8.0);
-                                draw_reverb_tail_viz(ui, rv.enabled, rv.size, rv.damp, rv.predelay, rv.return_level, pal, 76.0 * sc);
-                                ui.add_space(10.0);
+                                            rv.size,
+                                            rv.damp,
+                                            rv.predelay,
+                                            rv.return_level,
+                                            pal,
+                                            76.0 * sc,
+                                        );
+                                        ui.add_space(10.0);
 
-                                let mut edit_rev = |ev: crate::ui_gpu::widgets::KnobEvent, cur: i32, kind: &str| {
-                                    if ev.drag_started {
-                                        drag_begin(ctx, bus_drag_id, "reverb bus", &eng.module);
-                                    }
-                                    if let Some(nv) = ev.value {
-                                        if nv != cur {
-                                            let before_wheel = (ev.wheel_changed && !ev.drag_started && !ev.drag_stopped).then(|| eng.module.clone());
-                                            {
-                                                let arc = Arc::clone(&app.engine);
-                                                let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                match kind {
-                                                    "size" => e.module.send_buses.reverb.size = nv.clamp(0, 100) as u8,
-                                                    "damp" => e.module.send_buses.reverb.damp = nv.clamp(0, 100) as u8,
-                                                    "pre" => e.module.send_buses.reverb.predelay = nv.clamp(0, 80) as u8,
-                                                    "ret" => e.module.send_buses.reverb.return_level = nv.clamp(0, 100) as u8,
-                                                    _ => {}
+                                        let mut edit_rev =
+                                        |ev: crate::ui_gpu::widgets::KnobEvent,
+                                         cur: i32,
+                                         kind: &str| {
+                                            if ev.drag_started {
+                                                drag_begin(
+                                                    ctx,
+                                                    bus_drag_id,
+                                                    "reverb bus",
+                                                    &eng.module,
+                                                );
+                                            }
+                                            if let Some(nv) = ev.value {
+                                                if nv != cur {
+                                                    let before_wheel = (ev.wheel_changed
+                                                        && !ev.drag_started
+                                                        && !ev.drag_stopped)
+                                                        .then(|| eng.module.clone());
+                                                    {
+                                                        let arc = Arc::clone(&app.engine);
+                                                        let mut e = arc
+                                                            .lock()
+                                                            .unwrap_or_else(|p| p.into_inner());
+                                                        match kind {
+                                                            "size" => {
+                                                                e.module.send_buses.reverb.size =
+                                                                    nv.clamp(0, 100) as u8
+                                                            }
+                                                            "damp" => {
+                                                                e.module.send_buses.reverb.damp =
+                                                                    nv.clamp(0, 100) as u8
+                                                            }
+                                                            "pre" => {
+                                                                e.module
+                                                                    .send_buses
+                                                                    .reverb
+                                                                    .predelay =
+                                                                    nv.clamp(0, 80) as u8
+                                                            }
+                                                            "ret" => {
+                                                                e.module
+                                                                    .send_buses
+                                                                    .reverb
+                                                                    .return_level =
+                                                                    nv.clamp(0, 100) as u8
+                                                            }
+                                                            _ => {}
+                                                        }
+                                                        e.module.modified = true;
+                                                    }
+                                                    if let Some(b) = before_wheel {
+                                                        app.record_module_undo_labeled(
+                                                            b,
+                                                            "reverb bus",
+                                                        );
+                                                    } else {
+                                                        drag_mark_changed(ctx, bus_drag_id);
+                                                    }
+                                                    dirty = true;
                                                 }
-                                                e.module.modified = true;
                                             }
-                                            if let Some(b) = before_wheel {
-                                                app.record_module_undo_labeled(b, "reverb bus");
-                                            } else {
-                                                drag_mark_changed(ctx, bus_drag_id);
+                                            if ev.drag_stopped {
+                                                dirty |= drag_end(ctx, bus_drag_id, app);
                                             }
-                                            dirty = true;
-                                        }
-                                    }
-                                    if ev.drag_stopped {
-                                        dirty |= drag_end(ctx, bus_drag_id, app);
-                                    }
-                                };
+                                        };
 
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 12.0 * sc;
-                                    let ev_sz = rotary_knob_ex(ui, "rt_r_sz", "SIZE", &format!("{}%", rv.size), rv.size as i32, 0, 100, pal.lmagenta, k_r, pal, sc * 0.85, Some(60), false);
-                                    edit_rev(ev_sz, rv.size as i32, "size");
-                                    let ev_dp = rotary_knob_ex(ui, "rt_r_dp", "DAMP", &format!("{}%", rv.damp), rv.damp as i32, 0, 100, pal.lblue, k_r, pal, sc * 0.85, Some(45), false);
-                                    edit_rev(ev_dp, rv.damp as i32, "damp");
-                                    let ev_pr = rotary_knob_ex(ui, "rt_r_pr", "PRE-DLY", &format!("{}ms", rv.predelay), rv.predelay as i32, 0, 80, pal.yellow, k_r, pal, sc * 0.85, Some(15), false);
-                                    edit_rev(ev_pr, rv.predelay as i32, "pre");
-                                    let ev_rt = rotary_knob_ex(ui, "rt_r_rt", "RETURN", &format!("{}%", rv.return_level), rv.return_level as i32, 0, 100, pal.lgreen, k_r, pal, sc * 0.85, Some(55), false);
-                                    edit_rev(ev_rt, rv.return_level as i32, "ret");
-                                });
-
-                                ui.add_space(12.0);
-                                ui.label(egui::RichText::new("INCOMING CHANNELS").font(font_ui_bold(fs - 1.2)).color(pal.lgray));
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                                    let mut any = false;
-                                    for ch in 0..channels {
-                                        let sb = eng.module.channel_send_b[ch];
-                                        if sb > 0 {
-                                            any = true;
-                                            if bevel_button(
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 12.0 * sc;
+                                            let ev_sz = rotary_knob_ex(
                                                 ui,
-                                                &format!("CH{:02} {sb}%", ch + 1),
+                                                "rt_r_sz",
+                                                "SIZE",
+                                                &format!("{}%", rv.size),
+                                                rv.size as i32,
+                                                0,
+                                                100,
+                                                pal.lmagenta,
+                                                k_r,
                                                 pal,
+                                                sc * 0.85,
+                                                Some(60),
                                                 false,
-                                                Some(pal.lmagenta),
-                                                Some(mix(pal.scope_bg, pal.lmagenta, 0.16)),
-                                                Vec2::new(66.0 * sc, (18.0 * sc).round()),
-                                                fs - 1.2,
-                                            )
-                                            .clicked()
-                                            {
-                                                *act = Some(Action::RoutingSelectChannel(ch));
-                                                app.routing_tab(0);
+                                            );
+                                            edit_rev(ev_sz, rv.size as i32, "size");
+                                            let ev_dp = rotary_knob_ex(
+                                                ui,
+                                                "rt_r_dp",
+                                                "DAMP",
+                                                &format!("{}%", rv.damp),
+                                                rv.damp as i32,
+                                                0,
+                                                100,
+                                                pal.lblue,
+                                                k_r,
+                                                pal,
+                                                sc * 0.85,
+                                                Some(45),
+                                                false,
+                                            );
+                                            edit_rev(ev_dp, rv.damp as i32, "damp");
+                                            let ev_pr = rotary_knob_ex(
+                                                ui,
+                                                "rt_r_pr",
+                                                "PRE-DLY",
+                                                &format!("{}ms", rv.predelay),
+                                                rv.predelay as i32,
+                                                0,
+                                                80,
+                                                pal.yellow,
+                                                k_r,
+                                                pal,
+                                                sc * 0.85,
+                                                Some(15),
+                                                false,
+                                            );
+                                            edit_rev(ev_pr, rv.predelay as i32, "pre");
+                                            let ev_rt = rotary_knob_ex(
+                                                ui,
+                                                "rt_r_rt",
+                                                "RETURN",
+                                                &format!("{}%", rv.return_level),
+                                                rv.return_level as i32,
+                                                0,
+                                                100,
+                                                pal.lgreen,
+                                                k_r,
+                                                pal,
+                                                sc * 0.85,
+                                                Some(55),
+                                                false,
+                                            );
+                                            edit_rev(ev_rt, rv.return_level as i32, "ret");
+                                        });
+
+                                        ui.add_space(12.0);
+                                        ui.label(
+                                            egui::RichText::new("INCOMING CHANNELS")
+                                                .font(font_ui_bold(fs - 1.2))
+                                                .color(pal.lgray),
+                                        );
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                            let mut any = false;
+                                            for ch in 0..channels {
+                                                let sb = eng.module.channel_send_b[ch];
+                                                if sb > 0 {
+                                                    any = true;
+                                                    if bevel_button(
+                                                        ui,
+                                                        &format!("CH{:02} {sb}%", ch + 1),
+                                                        pal,
+                                                        false,
+                                                        Some(pal.lmagenta),
+                                                        Some(mix(pal.scope_bg, pal.lmagenta, 0.16)),
+                                                        Vec2::new(66.0 * sc, (18.0 * sc).round()),
+                                                        fs - 1.2,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        *act =
+                                                            Some(Action::RoutingSelectChannel(ch));
+                                                        app.routing_tab(0);
+                                                    }
+                                                }
                                             }
-                                        }
-                                    }
-                                    if !any {
-                                        ui.label(egui::RichText::new("No channels sending to Bus B yet.").font(font_ui(fs - 1.0)).color(pal.dgray));
-                                    }
-                                });
-                                });
+                                            if !any {
+                                                ui.label(
+                                                    egui::RichText::new(
+                                                        "No channels sending to Bus B yet.",
+                                                    )
+                                                    .font(font_ui(fs - 1.0))
+                                                    .color(pal.dgray),
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .response
+                                    .rect
+                                    .height();
                             });
                     });
+                    store_sibling_pair_heights(
+                        ctx,
+                        "lt_rt_bus_pair_h",
+                        bus_prev_h,
+                        bus_a_h,
+                        bus_b_h,
+                    );
                 }
 
                 // ── TAB 3: AUTOMATION — Interactive Envelope Canvas ────────────
@@ -2536,9 +2900,23 @@ pub(super) fn draw_routing(
                                                 ui.label(egui::RichText::new("No lanes yet.").font(font_ui(fs - 0.5)).color(pal.dgray));
                                                 ui.label(egui::RichText::new("Click + LANE to start.").font(font_ui(fs - 0.8)).color(pal.dgray));
                                             }
-                                            let sel_l = if lanes.is_empty() { 0 } else { state.lane.min(lanes.len() - 1) };
+                                            let target_id = egui::Id::new(ROUTING_AUTO_TARGET_ID);
+                                            let viewing_empty = ctx
+                                                .data(|d| d.get_temp::<Option<(usize, AutomationParam)>>(target_id))
+                                                .flatten()
+                                                .is_some_and(|(tc, tp)| {
+                                                    tc < channels
+                                                        && !lanes.iter().any(|l| {
+                                                            l.channel as usize == tc && l.param == tp
+                                                        })
+                                                });
+                                            let sel_l = if lanes.is_empty() || viewing_empty {
+                                                None
+                                            } else {
+                                                Some(state.lane.min(lanes.len() - 1))
+                                            };
                                             for (li, lane) in lanes.iter().enumerate() {
-                                                let active = li == sel_l;
+                                                let active = sel_l == Some(li);
                                                 let pc = param_color(lane.param, pal);
                                                 let (lr, lresp) = ui.allocate_exact_size(
                                                     Vec2::new(lw - 16.0, (32.0 * sc).round()),
@@ -2568,6 +2946,11 @@ pub(super) fn draw_routing(
                                                 );
                                                 draw_lane_sparkline(lp, spark_r, lane, pc);
                                                 if lresp.clicked() {
+                                                    ctx.data_mut(|d| {
+                                                        d.remove_temp::<Option<(usize, AutomationParam)>>(
+                                                            egui::Id::new(ROUTING_AUTO_TARGET_ID),
+                                                        );
+                                                    });
                                                     *act = Some(Action::RoutingSelectLane(li));
                                                 }
                                             }
@@ -2575,9 +2958,19 @@ pub(super) fn draw_routing(
                                     ui.add_space(4.0);
                                     ui.horizontal(|ui| {
                                         if bevel_button(ui, "+ LANE [N]", pal, false, Some(pal.lgreen), None, Vec2::new(98.0 * sc, bh), fs - 1.0).clicked() {
+                                            ctx.data_mut(|d| {
+                                                d.remove_temp::<Option<(usize, AutomationParam)>>(
+                                                    egui::Id::new(ROUTING_AUTO_TARGET_ID),
+                                                );
+                                            });
                                             *act = Some(Action::RoutingNewLane);
                                         }
                                         if bevel_button(ui, "DEL [X]", pal, false, Some(pal.lred), None, Vec2::new(92.0 * sc, bh), fs - 1.0).clicked() {
+                                            ctx.data_mut(|d| {
+                                                d.remove_temp::<Option<(usize, AutomationParam)>>(
+                                                    egui::Id::new(ROUTING_AUTO_TARGET_ID),
+                                                );
+                                            });
                                             *act = Some(Action::RoutingDeleteLane);
                                         }
                                     });
@@ -2594,7 +2987,12 @@ pub(super) fn draw_routing(
                                 ui.vertical(|ui| {
                                     ui.set_width((rw - 16.0).max(300.0));
                                     ui.set_min_height(body_h - 18.0);
-                                    if lanes.is_empty() {
+                                    let target_id = egui::Id::new(ROUTING_AUTO_TARGET_ID);
+                                    let pending_target = ctx
+                                        .data(|d| d.get_temp::<Option<(usize, AutomationParam)>>(target_id))
+                                        .flatten()
+                                        .filter(|&(c, _)| c < channels);
+                                    if lanes.is_empty() && pending_target.is_none() {
                                         ui.add_space(40.0);
                                         ui.vertical_centered(|ui| {
                                             ui.label(egui::RichText::new("DRAW YOUR AUTOMATION").font(font_ui_bold(fs + 1.5)).color(pal.yellow));
@@ -2609,32 +3007,40 @@ pub(super) fn draw_routing(
                                         return;
                                     }
 
-                                    let sel_l = state.lane.min(lanes.len() - 1);
-                                    let lane = &lanes[sel_l];
-                                    let sel_pt = state.point.min(lane.points.len().saturating_sub(1));
-                                    let ch_val = lane.channel as usize;
-                                    let cur_param = lane.param;
+                                    let (sel_l_opt, ch_val, cur_param) = if let Some((tc, tp)) = pending_target {
+                                        if let Some(found) = lanes
+                                            .iter()
+                                            .position(|l| l.channel as usize == tc && l.param == tp)
+                                        {
+                                            ctx.data_mut(|d| {
+                                                d.remove_temp::<Option<(usize, AutomationParam)>>(target_id);
+                                            });
+                                            (Some(found), tc, tp)
+                                        } else {
+                                            (None, tc, tp)
+                                        }
+                                    } else {
+                                        let li = state.lane.min(lanes.len() - 1);
+                                        let l = &lanes[li];
+                                        (Some(li), l.channel as usize, l.param)
+                                    };
+                                    let active_pts: &[AutomationPoint] = sel_l_opt
+                                        .and_then(|li| lanes.get(li))
+                                        .map(|l| l.points.as_slice())
+                                        .unwrap_or(&[]);
+                                    let sel_pt = state.point.min(active_pts.len().saturating_sub(1));
 
                                     // Compact channel stepper + parameter pills + ALL|PAT zoom toggle.
                                     let zoom_id = egui::Id::new(ROUTING_AUTO_ZOOM_PAT_ID);
                                     let zoom_pat = ctx
                                         .data(|d| d.get_temp::<bool>(zoom_id))
                                         .unwrap_or(false);
+                                    let mut switch_target_req: Option<(usize, AutomationParam)> =
+                                        None;
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 3.0;
                                         if bevel_button(ui, "<", pal, false, Some(pal.white), None, Vec2::new(18.0 * sc, bh), fs - 1.0).clicked() {
-                                            let next = (ch_val + channels - 1) % channels;
-                                            let before = eng.module.clone();
-                                            {
-                                                let arc = Arc::clone(&app.engine);
-                                                let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                if let Some(l) = e.module.automation.get_mut(sel_l) {
-                                                    l.channel = next as u8;
-                                                    e.module.modified = true;
-                                                }
-                                            }
-                                            app.record_module_undo_labeled(before, "automation channel");
-                                            dirty = true;
+                                            switch_target_req = Some(((ch_val + channels - 1) % channels, cur_param));
                                         }
                                         ui.label(
                                             egui::RichText::new(format!("CH{:02}", ch_val + 1))
@@ -2642,47 +3048,40 @@ pub(super) fn draw_routing(
                                                 .color(pal.yellow),
                                         );
                                         if bevel_button(ui, ">", pal, false, Some(pal.white), None, Vec2::new(18.0 * sc, bh), fs - 1.0).clicked() {
-                                            let next = (ch_val + 1) % channels;
-                                            let before = eng.module.clone();
-                                            {
-                                                let arc = Arc::clone(&app.engine);
-                                                let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                if let Some(l) = e.module.automation.get_mut(sel_l) {
-                                                    l.channel = next as u8;
-                                                    e.module.modified = true;
-                                                }
-                                            }
-                                            app.record_module_undo_labeled(before, "automation channel");
-                                            dirty = true;
+                                            switch_target_req = Some(((ch_val + 1) % channels, cur_param));
                                         }
                                         ui.add_space(6.0);
                                         for param in AutomationParam::ALL {
                                             let active = param == cur_param;
+                                            let has_lane = lanes
+                                                .iter()
+                                                .any(|l| l.channel as usize == ch_val && l.param == param);
                                             let pc = param_color(param, pal);
-                                            if bevel_button(
+                                            let resp = bevel_button(
                                                 ui,
                                                 param.label(),
                                                 pal,
                                                 active,
-                                                Some(if active { pal.black } else { pc }),
+                                                Some(if active {
+                                                    pal.black
+                                                } else if has_lane {
+                                                    pc
+                                                } else {
+                                                    mix(pc, pal.dgray, 0.5)
+                                                }),
                                                 active.then_some(pc),
                                                 Vec2::new(46.0 * sc, bh),
                                                 fs - 1.2,
-                                            )
-                                            .clicked()
-                                                && !active
-                                            {
-                                                let before = eng.module.clone();
-                                                {
-                                                    let arc = Arc::clone(&app.engine);
-                                                    let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                    if let Some(l) = e.module.automation.get_mut(sel_l) {
-                                                        l.param = param;
-                                                        e.module.modified = true;
-                                                    }
-                                                }
-                                                app.record_module_undo_labeled(before, "automation param");
-                                                dirty = true;
+                                            );
+                                            if has_lane && !active {
+                                                let dr = Rect::from_center_size(
+                                                    Pos2::new(resp.rect.max.x - 4.5, resp.rect.min.y + 4.5),
+                                                    Vec2::splat(3.5),
+                                                );
+                                                ui.painter().rect_filled(dr, 0.0, pc);
+                                            }
+                                            if resp.clicked() && !active {
+                                                switch_target_req = Some((ch_val, param));
                                             }
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2719,6 +3118,26 @@ pub(super) fn draw_routing(
                                             }
                                         });
                                     });
+                                    if let Some((next_ch, next_param)) = switch_target_req {
+                                        if let Some(idx) = lanes.iter().position(|l| {
+                                            l.channel as usize == next_ch && l.param == next_param
+                                        }) {
+                                            ctx.data_mut(|d| {
+                                                d.remove_temp::<Option<(usize, AutomationParam)>>(
+                                                    target_id,
+                                                );
+                                            });
+                                            *act = Some(Action::RoutingSelectLane(idx));
+                                        } else {
+                                            ctx.data_mut(|d| {
+                                                d.insert_temp(
+                                                    target_id,
+                                                    Some((next_ch, next_param)),
+                                                );
+                                            });
+                                            dirty = true;
+                                        }
+                                    }
                                     ui.add_space(6.0);
 
                                     dirty |= draw_interactive_automation_canvas(
@@ -2726,8 +3145,9 @@ pub(super) fn draw_routing(
                                         ui,
                                         app,
                                         eng,
-                                        sel_l,
-                                        (!lane.points.is_empty()).then_some(sel_pt),
+                                        sel_l_opt,
+                                        (ch_val, cur_param),
+                                        (!active_pts.is_empty()).then_some(sel_pt),
                                         zoom_pat,
                                         (body_h - 86.0 * sc).max(200.0),
                                         pal,
@@ -2735,27 +3155,28 @@ pub(super) fn draw_routing(
                                     );
 
                                     // Target segment for one-click curve preset pills.
-                                    let active_seg = if lane.points.len() >= 2 {
-                                        let last_seg = ctx
-                                            .data(|d| {
+                                    let active_seg = if active_pts.len() >= 2 {
+                                        let last_seg = sel_l_opt.and_then(|sel_l| {
+                                            ctx.data(|d| {
                                                 d.get_temp::<(usize, usize)>(egui::Id::new(
                                                     ROUTING_AUTO_LAST_SEG_ID,
                                                 ))
                                             })
-                                            .filter(|&(li, si)| li == sel_l && si + 1 < lane.points.len())
-                                            .map(|(_, si)| si);
+                                            .filter(|&(li, si)| li == sel_l && si + 1 < active_pts.len())
+                                            .map(|(_, si)| si)
+                                        });
                                         last_seg.unwrap_or_else(|| {
-                                            if sel_pt + 1 < lane.points.len() {
+                                            if sel_pt + 1 < active_pts.len() {
                                                 sel_pt
                                             } else {
-                                                lane.points.len() - 2
+                                                active_pts.len() - 2
                                             }
                                         })
                                     } else {
                                         0
                                     };
-                                    let cur_curve = if lane.points.len() >= 2 {
-                                        lane.points[active_seg].curve
+                                    let cur_curve = if active_pts.len() >= 2 {
+                                        active_pts[active_seg].curve
                                     } else {
                                         0
                                     };
@@ -2764,23 +3185,56 @@ pub(super) fn draw_routing(
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 3.0;
                                         if bevel_button(ui, &format!("+@{edit_row:03X}"), pal, false, Some(pal.white), None, Vec2::new(56.0 * sc, bh), fs - 1.2).clicked() {
-                                            *act = Some(Action::RoutingAddPoint);
-                                        }
-                                        if bevel_button(ui, "DEL PT", pal, false, Some(pal.lgray), None, Vec2::new(48.0 * sc, bh), fs - 1.2).clicked() {
-                                            *act = Some(Action::RoutingDeletePoint);
-                                        }
-                                        if bevel_button(ui, "CLR", pal, false, Some(pal.lred), None, Vec2::new(34.0 * sc, bh), fs - 1.2).clicked() {
-                                            let before = eng.module.clone();
-                                            {
-                                                let arc = Arc::clone(&app.engine);
-                                                let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                if let Some(l) = e.module.automation.get_mut(sel_l) {
-                                                    l.points.clear();
-                                                    e.module.modified = true;
+                                            if sel_l_opt.is_some() {
+                                                *act = Some(Action::RoutingAddPoint);
+                                            } else {
+                                                let before = eng.module.clone();
+                                                let mut created = None;
+                                                {
+                                                    let arc = Arc::clone(&app.engine);
+                                                    let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
+                                                    if let Some(li) = ensure_auto_lane(&mut e.module, None, (ch_val, cur_param)) {
+                                                        if let Some(l) = e.module.automation.get_mut(li) {
+                                                            l.points.push(AutomationPoint {
+                                                                row: edit_row,
+                                                                value: 50,
+                                                                curve: 0,
+                                                            });
+                                                            e.module.modified = true;
+                                                            created = Some(li);
+                                                        }
+                                                    }
+                                                }
+                                                if let Some(li) = created {
+                                                    ctx.data_mut(|d| {
+                                                        d.remove_temp::<Option<(usize, AutomationParam)>>(target_id);
+                                                    });
+                                                    if let Some(crate::ui::app::Dialog::Routing(st)) = app.dialog.as_mut() {
+                                                        st.lane = li;
+                                                        st.point = 0;
+                                                    }
+                                                    app.record_module_undo_labeled(before, "add auto point");
+                                                    dirty = true;
                                                 }
                                             }
-                                            app.record_module_undo_labeled(before, "clear automation lane");
-                                            dirty = true;
+                                        }
+                                        if bevel_button(ui, "DEL PT", pal, false, Some(if sel_l_opt.is_some() { pal.lgray } else { pal.dgray }), None, Vec2::new(48.0 * sc, bh), fs - 1.2).clicked() && sel_l_opt.is_some() {
+                                            *act = Some(Action::RoutingDeletePoint);
+                                        }
+                                        if bevel_button(ui, "CLR", pal, false, Some(if sel_l_opt.is_some() { pal.lred } else { pal.dgray }), None, Vec2::new(34.0 * sc, bh), fs - 1.2).clicked() {
+                                            if let Some(sel_l) = sel_l_opt {
+                                                let before = eng.module.clone();
+                                                {
+                                                    let arc = Arc::clone(&app.engine);
+                                                    let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
+                                                    if let Some(l) = e.module.automation.get_mut(sel_l) {
+                                                        l.points.clear();
+                                                        e.module.modified = true;
+                                                    }
+                                                }
+                                                app.record_module_undo_labeled(before, "clear automation lane");
+                                                dirty = true;
+                                            }
                                         }
                                         ui.add_space(4.0);
                                         for (lbl, preset_c) in [
@@ -2789,7 +3243,7 @@ pub(super) fn draw_routing(
                                             ("LOG", 60i8),
                                             ("HARD", -95i8),
                                         ] {
-                                            let has_seg = lane.points.len() >= 2;
+                                            let has_seg = active_pts.len() >= 2;
                                             let is_on = has_seg && cur_curve == preset_c;
                                             if bevel_button(
                                                 ui,
@@ -2805,19 +3259,21 @@ pub(super) fn draw_routing(
                                                 && has_seg
                                                 && cur_curve != preset_c
                                             {
-                                                let before = eng.module.clone();
-                                                {
-                                                    let arc = Arc::clone(&app.engine);
-                                                    let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
-                                                    if let Some(l) = e.module.automation.get_mut(sel_l) {
-                                                        if let Some(pt) = l.points.get_mut(active_seg) {
-                                                            pt.curve = preset_c;
-                                                            e.module.modified = true;
+                                                if let Some(sel_l) = sel_l_opt {
+                                                    let before = eng.module.clone();
+                                                    {
+                                                        let arc = Arc::clone(&app.engine);
+                                                        let mut e = arc.lock().unwrap_or_else(|p| p.into_inner());
+                                                        if let Some(l) = e.module.automation.get_mut(sel_l) {
+                                                            if let Some(pt) = l.points.get_mut(active_seg) {
+                                                                pt.curve = preset_c;
+                                                                e.module.modified = true;
+                                                            }
                                                         }
                                                     }
+                                                    app.record_module_undo_labeled(before, "curve preset");
+                                                    dirty = true;
                                                 }
-                                                app.record_module_undo_labeled(before, "curve preset");
-                                                dirty = true;
                                             }
                                         }
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2840,7 +3296,8 @@ pub(super) fn draw_routing(
                     let sel = state.macro_idx.min(MAX_MACROS - 1);
                     let macro_drag_id = egui::Id::new("lt_rt_macro_drag");
                     let cols = 4usize;
-                    let card_w = ((ui.available_width() - (cols - 1) as f32 * 8.0) / cols as f32).floor();
+                    let card_w =
+                        ((ui.available_width() - (cols - 1) as f32 * 8.0) / cols as f32).floor();
                     let k_r = (24.0 * sc).clamp(18.0, 28.0);
                     let colors = [
                         pal.lcyan,
@@ -2869,12 +3326,10 @@ pub(super) fn draw_routing(
                                     let accent = colors[i % colors.len()];
                                     let map_txt = macro_mapping_label(&eng.module, i);
 
-                                    let card_h = ((body_h - 12.0) * 0.5).floor();
                                     let inner_w = (card_w - 16.0).max(100.0);
                                     let arrow_w = (16.0 * sc).round();
                                     let field_w = (inner_w - arrow_w * 2.0 - 4.0).max(60.0);
 
-                                    ui.allocate_ui(Vec2::new(card_w, card_h), |ui| {
                                     egui::Frame::none()
                                         .fill(if active {
                                             mix(pal.scope_bg, pal.select_bg, 0.55)
@@ -2893,7 +3348,7 @@ pub(super) fn draw_routing(
                                         ))
                                         .inner_margin(egui::Margin::symmetric(8.0, 8.0))
                                         .show(ui, |ui| {
-                                            ui.set_min_size(Vec2::new(inner_w, (card_h - 16.0).max(120.0)));
+                                            ui.set_width(inner_w);
                                             ui.set_max_width(inner_w);
                                             ui.vertical_centered(|ui| {
                                                 let ev = rotary_knob_ex(
@@ -3050,13 +3505,12 @@ pub(super) fn draw_routing(
                                                 });
                                             });
                                         });
-                                    });
                                 }
                             });
                         }
                     });
                 }
-            });
+            }
 
             // Footer.
             ui.add_space(6.0);

@@ -432,7 +432,7 @@ fn draw_macro_strip(
                 mac.value
             ));
             let sy = ui.input(|inp| inp.smooth_scroll_delta.y);
-            let wheel = scroll_wheel_steps(ui, &format!("pat_mac_w_{i}"), sy);
+            let wheel = scroll_wheel_steps(ui, format!("pat_mac_w_{i}"), sy);
             if wheel != 0 {
                 pending = Some((i, (mac.value as i32 + wheel * 4).clamp(0, 100) as u8));
             }
@@ -3502,7 +3502,7 @@ fn draw_pattern_grid(
                                 format_channel_pan(cur_pan)
                             ));
                             let sy = ui.input(|i| i.smooth_scroll_delta.y);
-                            let wheel = scroll_wheel_steps(ui, &format!("ch_pan_w_{ch}"), sy);
+                            let wheel = scroll_wheel_steps(ui, format!("ch_pan_w_{ch}"), sy);
                             if wheel != 0 {
                                 let np = (cur_pan as i32 + wheel * 8).clamp(0, 255) as u8;
                                 app.set_channel_mix_pan(ch, np);
@@ -3571,7 +3571,7 @@ fn draw_pattern_grid(
                     );
 
                     // Draw 6 active-processing micro-dots (3 cols × 2 rows: D/R/F top, E/V/K bottom).
-                    // Top-left D (Delay A) and top-mid R (Reverb B) toggle 0% <-> 35% on click and step ±5% on wheel.
+                    // Hovering opens an interactive magnified card that stays open while moving onto it.
                     let dot_flags = [
                         (dly_on, pal.lcyan),
                         (rev_on, pal.lblue),
@@ -3580,100 +3580,399 @@ fn draw_pattern_grid(
                         (drv_on, mapped(app.theme, 0xFF8833)),
                         (duck_on, pal.lmagenta),
                     ];
+                    let dots_hit_r = dots_r.expand(2.0);
+                    let dots_resp = ui.interact(
+                        dots_hit_r,
+                        ui.id().with(("ch_mix_dots", ch)),
+                        Sense::click(),
+                    );
+                    let tip_open_id = egui::Id::new("lt_pat_ch_dots_tip_open");
+                    let popover_open = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<bool>(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID)))
+                        .unwrap_or(false);
+                    let mut tip_open_ch =
+                        if popover_open || app.dialog.is_some() || app.context_help.is_some() {
+                            None
+                        } else {
+                            ui.ctx()
+                                .data(|d| d.get_temp::<Option<usize>>(tip_open_id))
+                                .flatten()
+                        };
+                    if dots_resp.hovered() && !popover_open {
+                        tip_open_ch = Some(ch);
+                        ui.ctx().data_mut(|d| d.insert_temp(tip_open_id, Some(ch)));
+                    }
+                    let tip_active = tip_open_ch == Some(ch);
+                    if dots_resp.hovered() || tip_active {
+                        p.rect_stroke(dots_hit_r, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                    }
                     let off_dot = mix(pal.scope_bg, pal.panel_line_dim, 0.55);
                     let dw = ((dots_r.width() - 3.0) / 3.0).clamp(2.0, 3.5);
                     let dh = ((dots_r.height() - 3.0) * 0.5).clamp(2.0, 3.5);
                     let dy0 = dots_r.center().y - dh - 0.75;
-                    let mut d_rect = Rect::NOTHING;
-                    let mut r_rect = Rect::NOTHING;
                     for (i, (on, col)) in dot_flags.iter().enumerate() {
                         let c = (i % 3) as f32;
                         let r = (i / 3) as f32;
                         let dx = dots_r.min.x + 0.5 + c * (dw + 1.0);
                         let dy = dy0 + r * (dh + 1.5);
                         let dr = Rect::from_min_size(Pos2::new(dx, dy), Vec2::new(dw, dh));
-                        if i == 0 {
-                            d_rect = dr.expand(1.0);
-                        } else if i == 1 {
-                            r_rect = dr.expand(1.0);
-                        }
                         p.rect_filled(dr, 0.0, if *on { *col } else { off_dot });
                     }
-                    let d_resp =
-                        ui.interact(d_rect, ui.id().with(("ch_mix_dly", ch)), Sense::click());
-                    let r_resp =
-                        ui.interact(r_rect, ui.id().with(("ch_mix_rev", ch)), Sense::click());
-                    let other_dots_r =
-                        Rect::from_min_max(Pos2::new(dots_r.min.x, dots_r.center().y), dots_r.max);
-                    let dots_resp = ui.interact(
-                        other_dots_r,
-                        ui.id().with(("ch_mix_dots", ch)),
-                        Sense::click(),
-                    );
-                    if d_resp.hovered() {
-                        let sa = module.channel_send_a[ch];
-                        app.hover_hint = Some(format!(
-                            "CH{:02} Delay Send {sa}% · Click: toggle 0/35% · Wheel: ±5%",
-                            ch + 1
-                        ));
-                        let sy = ui.input(|i| i.smooth_scroll_delta.y);
-                        let wheel = scroll_wheel_steps(ui, &format!("ch_dly_w_{ch}"), sy);
-                        if wheel != 0 {
-                            let next = (sa as i32 + wheel * 5).clamp(0, 100) as u8;
-                            let mut e = app.lock();
-                            if e.module.channel_send_a[ch] != next {
-                                e.module.channel_send_a[ch] = next;
-                                e.module.modified = true;
-                                dirty = true;
+                    let mut open_quick_mix = false;
+                    let mut open_full_routing = false;
+                    if tip_active {
+                        let dly_txt = if dly_on {
+                            format!("{}%", module.channel_send_a[ch])
+                        } else {
+                            "OFF".to_string()
+                        };
+                        let rev_txt = if rev_on {
+                            format!("{}%", module.channel_send_b[ch])
+                        } else {
+                            "OFF".to_string()
+                        };
+                        let flt_txt =
+                            match (module.channel_filter[ch] < 100, module.channel_hpf[ch] > 0) {
+                                (true, true) => format!(
+                                    "{}%/{}%",
+                                    module.channel_filter[ch], module.channel_hpf[ch]
+                                ),
+                                (true, false) => format!("LP {}%", module.channel_filter[ch]),
+                                (false, true) => format!("HP {}%", module.channel_hpf[ch]),
+                                (false, false) => "OFF".to_string(),
+                            };
+                        let eq_txt = if eq_on {
+                            format!(
+                                "{}/{}/{}",
+                                module.channel_eq_low[ch],
+                                module.channel_eq_mid[ch],
+                                module.channel_eq_high[ch]
+                            )
+                        } else {
+                            "OFF".to_string()
+                        };
+                        let drv_txt = if drv_on {
+                            format!("{}%", module.channel_drive[ch])
+                        } else {
+                            "OFF".to_string()
+                        };
+                        let duck_txt = if duck_on {
+                            format!("CH{:02}", module.channel_duck[ch].source + 1)
+                        } else {
+                            "OFF".to_string()
+                        };
+                        let items = [
+                            ("DLY", dly_txt, dly_on, pal.lcyan),
+                            ("REV", rev_txt, rev_on, pal.lblue),
+                            ("FLT", flt_txt, flt_on, pal.lgreen),
+                            ("EQ", eq_txt, eq_on, pal.yellow),
+                            ("DRV", drv_txt, drv_on, mapped(app.theme, 0xFF8833)),
+                            ("DCK", duck_txt, duck_on, pal.lmagenta),
+                        ];
+                        let tip_w = (244.0 * sc).round();
+                        let tip_h = (76.0 * sc).round();
+                        let tip_pos = popover_pos(dots_hit_r, tip_w, tip_h, ui.ctx().screen_rect());
+                        let mut tip_action: Option<(usize, i32)> = None;
+                        let area_resp = egui::Area::new(ui.id().with(("ch_mix_dots_tip", ch)))
+                            .order(egui::Order::Foreground)
+                            .interactable(true)
+                            .fixed_pos(tip_pos)
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::none()
+                                    .fill(pal.panel_bg)
+                                    .stroke(Stroke::new(1.2_f32, pal.yellow))
+                                    .inner_margin(egui::Margin::symmetric(7.0, 5.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width(tip_w - 14.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!("CH{:02} FX", ch + 1))
+                                                    .font(font_ui_bold((ui_fs - 0.8).max(8.0)))
+                                                    .color(pal.yellow),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                                    if bevel_button(
+                                                        ui,
+                                                        "RT",
+                                                        pal,
+                                                        false,
+                                                        Some(pal.lcyan),
+                                                        None,
+                                                        Vec2::new(26.0 * sc, (15.0 * sc).round()),
+                                                        (ui_fs - 2.0).max(7.2),
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        open_full_routing = true;
+                                                    }
+                                                    if bevel_button(
+                                                        ui,
+                                                        "MIX",
+                                                        pal,
+                                                        false,
+                                                        Some(pal.yellow),
+                                                        None,
+                                                        Vec2::new(32.0 * sc, (15.0 * sc).round()),
+                                                        (ui_fs - 2.0).max(7.2),
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        open_quick_mix = true;
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                        let gap = 4.0;
+                                        let cw = ((tip_w - 14.0 - gap * 2.0) / 3.0).floor();
+                                        let ch_h = (21.0 * sc).round();
+                                        for row in 0..2 {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = gap;
+                                                for col_i in 0..3 {
+                                                    let idx = row * 3 + col_i;
+                                                    let (lbl, ref val, on, col) = items[idx];
+                                                    let (cr, c_resp) = ui.allocate_exact_size(
+                                                        Vec2::new(cw, ch_h),
+                                                        Sense::click(),
+                                                    );
+                                                    let cp = ui.painter();
+                                                    cp.rect_filled(
+                                                        cr,
+                                                        0.0,
+                                                        if c_resp.hovered() {
+                                                            mix(pal.btn_bg_hover, col, 0.22)
+                                                        } else if on {
+                                                            mix(pal.scope_bg, col, 0.20)
+                                                        } else {
+                                                            pal.scope_bg
+                                                        },
+                                                    );
+                                                    cp.rect_stroke(
+                                                        cr,
+                                                        0.0,
+                                                        Stroke::new(
+                                                            1.0_f32,
+                                                            if c_resp.hovered() {
+                                                                pal.yellow
+                                                            } else if on {
+                                                                col
+                                                            } else {
+                                                                pal.panel_line_dim
+                                                            },
+                                                        ),
+                                                    );
+                                                    let sq = Rect::from_center_size(
+                                                        Pos2::new(cr.min.x + 7.0, cr.center().y),
+                                                        Vec2::splat(6.0),
+                                                    );
+                                                    cp.rect_filled(
+                                                        sq,
+                                                        0.0,
+                                                        if on { col } else { off_dot },
+                                                    );
+                                                    cp.text(
+                                                        Pos2::new(cr.min.x + 13.0, cr.center().y),
+                                                        Align2::LEFT_CENTER,
+                                                        lbl,
+                                                        font_ui_bold((ui_fs - 1.6).max(7.5)),
+                                                        if on || c_resp.hovered() {
+                                                            pal.white
+                                                        } else {
+                                                            pal.dgray
+                                                        },
+                                                    );
+                                                    cp.text(
+                                                        Pos2::new(cr.max.x - 4.0, cr.center().y),
+                                                        Align2::RIGHT_CENTER,
+                                                        val,
+                                                        font_mono((ui_fs - 2.0).max(7.0)),
+                                                        if on { col } else { pal.dgray },
+                                                    );
+                                                    if c_resp.hovered() {
+                                                        let sy =
+                                                            ui.input(|i| i.smooth_scroll_delta.y);
+                                                        let w = scroll_wheel_steps(
+                                                            ui,
+                                                            format!("ch_tip_w_{ch}_{idx}"),
+                                                            sy,
+                                                        );
+                                                        if w != 0 {
+                                                            tip_action = Some((idx, w));
+                                                        }
+                                                    }
+                                                    if c_resp.clicked() {
+                                                        tip_action = Some((idx, 0));
+                                                    }
+                                                }
+                                            });
+                                            if row == 0 {
+                                                ui.add_space(3.0);
+                                            }
+                                        }
+                                    });
+                            });
+                        if let Some((idx, wheel)) = tip_action {
+                            if idx == 3 && wheel == 0 && !eq_on {
+                                open_quick_mix = true;
+                            } else {
+                                let before = eng.module.clone();
+                                let mut changed = false;
+                                let mut undo_lbl = "channel FX";
+                                {
+                                    let mut e = app.lock();
+                                    match idx {
+                                        0 => {
+                                            undo_lbl = "delay send";
+                                            let cur = e.module.channel_send_a[ch];
+                                            let next = if wheel == 0 {
+                                                if cur > 0 {
+                                                    0
+                                                } else {
+                                                    35
+                                                }
+                                            } else {
+                                                (cur as i32 + wheel * 5).clamp(0, 100) as u8
+                                            };
+                                            if next != cur {
+                                                e.module.channel_send_a[ch] = next;
+                                                changed = true;
+                                            }
+                                        }
+                                        1 => {
+                                            undo_lbl = "reverb send";
+                                            let cur = e.module.channel_send_b[ch];
+                                            let next = if wheel == 0 {
+                                                if cur > 0 {
+                                                    0
+                                                } else {
+                                                    35
+                                                }
+                                            } else {
+                                                (cur as i32 + wheel * 5).clamp(0, 100) as u8
+                                            };
+                                            if next != cur {
+                                                e.module.channel_send_b[ch] = next;
+                                                changed = true;
+                                            }
+                                        }
+                                        2 => {
+                                            undo_lbl = "channel filter";
+                                            let cur = e.module.channel_filter[ch];
+                                            if wheel == 0 {
+                                                if flt_on {
+                                                    e.module.channel_filter[ch] = 100;
+                                                    e.module.channel_hpf[ch] = 0;
+                                                } else {
+                                                    e.module.channel_filter[ch] = 60;
+                                                }
+                                                changed = true;
+                                            } else {
+                                                let next =
+                                                    (cur as i32 + wheel * 5).clamp(5, 100) as u8;
+                                                if next != cur {
+                                                    e.module.channel_filter[ch] = next;
+                                                    changed = true;
+                                                }
+                                            }
+                                        }
+                                        3 => {
+                                            undo_lbl = "channel EQ";
+                                            if wheel == 0 && eq_on {
+                                                e.module.channel_eq_low[ch] = 0;
+                                                e.module.channel_eq_mid[ch] = 0;
+                                                e.module.channel_eq_high[ch] = 0;
+                                                changed = true;
+                                            }
+                                        }
+                                        4 => {
+                                            undo_lbl = "channel drive";
+                                            let cur = e.module.channel_drive[ch];
+                                            let next = if wheel == 0 {
+                                                if cur > 0 {
+                                                    0
+                                                } else {
+                                                    25
+                                                }
+                                            } else {
+                                                (cur as i32 + wheel * 5).clamp(0, 100) as u8
+                                            };
+                                            if next != cur {
+                                                e.module.channel_drive[ch] = next;
+                                                changed = true;
+                                            }
+                                        }
+                                        5 => {
+                                            undo_lbl = "sidechain duck";
+                                            if let Some(d) = e.module.channel_duck.get_mut(ch) {
+                                                if wheel == 0 {
+                                                    if duck_on {
+                                                        d.source = DUCK_OFF;
+                                                    } else {
+                                                        d.source = if ch == 0 { 1 } else { 0 };
+                                                        if d.depth == 0 {
+                                                            d.depth = 50;
+                                                        }
+                                                        if d.release_ms == 0 {
+                                                            d.release_ms = 180;
+                                                        }
+                                                    }
+                                                    changed = true;
+                                                } else if ch_count > 1 {
+                                                    let cur =
+                                                        if duck_on { d.source as i32 } else { 0 };
+                                                    let next = (cur + wheel)
+                                                        .rem_euclid(ch_count as i32)
+                                                        as u8;
+                                                    d.source = next;
+                                                    if d.depth == 0 {
+                                                        d.depth = 50;
+                                                    }
+                                                    if d.release_ms == 0 {
+                                                        d.release_ms = 180;
+                                                    }
+                                                    changed = true;
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    if changed {
+                                        e.module.modified = true;
+                                    }
+                                }
+                                if changed {
+                                    app.record_module_undo_labeled(before, undo_lbl);
+                                    dirty = true;
+                                }
                             }
                         }
-                    }
-                    if r_resp.hovered() {
-                        let sb = module.channel_send_b[ch];
-                        app.hover_hint = Some(format!(
-                            "CH{:02} Reverb Send {sb}% · Click: toggle 0/35% · Wheel: ±5%",
-                            ch + 1
-                        ));
-                        let sy = ui.input(|i| i.smooth_scroll_delta.y);
-                        let wheel = scroll_wheel_steps(ui, &format!("ch_rev_w_{ch}"), sy);
-                        if wheel != 0 {
-                            let next = (sb as i32 + wheel * 5).clamp(0, 100) as u8;
-                            let mut e = app.lock();
-                            if e.module.channel_send_b[ch] != next {
-                                e.module.channel_send_b[ch] = next;
-                                e.module.modified = true;
-                                dirty = true;
-                            }
+                        let card_r = area_resp.response.rect;
+                        let bridge_r = dots_hit_r.union(card_r).expand(4.0);
+                        let pointer_in = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| {
+                            dots_hit_r.expand(4.0).contains(p)
+                                || card_r.expand(4.0).contains(p)
+                                || bridge_r.contains(p)
+                        });
+                        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        if !pointer_in || esc || open_quick_mix || open_full_routing {
+                            ui.ctx()
+                                .data_mut(|d| d.remove_temp::<Option<usize>>(tip_open_id));
                         }
-                    }
-                    if d_resp.clicked() {
-                        let next = if module.channel_send_a[ch] > 0 { 0 } else { 35 };
-                        let before = eng.module.clone();
-                        {
-                            let mut e = app.lock();
-                            e.module.channel_send_a[ch] = next;
-                            e.module.modified = true;
-                        }
-                        app.record_module_undo_labeled(before, "delay send toggle");
-                        dirty = true;
-                    } else if r_resp.clicked() {
-                        let next = if module.channel_send_b[ch] > 0 { 0 } else { 35 };
-                        let before = eng.module.clone();
-                        {
-                            let mut e = app.lock();
-                            e.module.channel_send_b[ch] = next;
-                            e.module.modified = true;
-                        }
-                        app.record_module_undo_labeled(before, "reverb send toggle");
-                        dirty = true;
                     }
                     if rt_resp.hovered() || dots_resp.hovered() {
                         app.hover_hint = Some(format!(
-                            "{} · Click: Quick Mix · R-click RT: Full Routing",
+                            "{} · Click: Quick Mix · R-click: Full Routing",
                             format_channel_mix_summary(eng, module, ch)
                         ));
                     }
-                    if rt_resp.clicked() || dots_resp.clicked() {
+                    if rt_resp.clicked() || dots_resp.clicked() || open_quick_mix {
+                        ui.ctx()
+                            .data_mut(|d| d.remove_temp::<Option<usize>>(tip_open_id));
                         app.stop_pattern_preview();
                         let pop = CellPopover::QuickMix(QuickMixPopover {
                             ch,
@@ -3685,7 +3984,12 @@ fn draw_pattern_grid(
                             d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
                         });
                         dirty = true;
-                    } else if rt_resp.secondary_clicked() {
+                    } else if rt_resp.secondary_clicked()
+                        || dots_resp.secondary_clicked()
+                        || open_full_routing
+                    {
+                        ui.ctx()
+                            .data_mut(|d| d.remove_temp::<Option<usize>>(tip_open_id));
                         app.open_routing_for_channel(ch);
                         dirty = true;
                     }
@@ -5146,101 +5450,104 @@ fn draw_pattern_grid(
             let Some(PatternLane::Channel(ch)) = lanes.get(scroll_ch + slot).copied() else {
                 continue;
             };
-            let Some((lane_idx, lane)) = module
+            let ch_lanes: Vec<(usize, &crate::model::AutomationLane)> = module
                 .automation
                 .iter()
                 .enumerate()
-                .find(|(_, l)| l.channel == ch as u8 && !l.points.is_empty())
-            else {
+                .filter(|(_, l)| l.channel == ch as u8 && !l.points.is_empty())
+                .collect();
+            if ch_lanes.is_empty() {
                 continue;
-            };
-            let col = crate::ui_gpu::dialogs::routing::param_color(lane.param, pal);
+            }
             let x1 = snap_px(rect.min.x + gutter_w + (slot + 1) as f32 * ch_w, ppp) - 2.0;
             let sx0 = x1 - strip_w;
-            let mut pts = Vec::with_capacity(draw_rows + 2);
-            for r_off in 0..draw_rows {
-                let gidx = view_top + r_off as i32;
-                if gidx < 0 || gidx as usize >= rows {
-                    continue;
-                }
-                let song_r = pat_song_off.saturating_add(gidx as u32) as f32;
-                let Some(v) = lane.value_at(song_r) else {
-                    continue;
-                };
-                let frac = (v / 100.0).clamp(0.0, 1.0);
-                let px = sx0 + frac * (strip_w - 2.0);
-                let py = rows_top + (gidx as f32 - scroll_f + 0.5) * row_h;
-                pts.push(Pos2::new(px, py));
-            }
-            if pts.len() >= 2 {
-                let line_col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 140);
-                rp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, line_col)));
-            }
-            // Interactive breakpoint dots inside the visible pattern slice (drag horizontally to nudge value).
-            for pt in &lane.points {
-                if pt.row < pat_song_off {
-                    continue;
-                }
-                let local_r = pt.row - pat_song_off;
-                if local_r as usize >= rows {
-                    continue;
-                }
-                let py = rows_top + (local_r as f32 - scroll_f + 0.5) * row_h;
-                if py < rows_clip.min.y || py > rows_clip.max.y {
-                    continue;
-                }
-                let frac = (pt.value.min(100) as f32) / 100.0;
-                let px = sx0 + frac * (strip_w - 2.0);
-                let hr = Rect::from_center_size(Pos2::new(px, py), Vec2::splat(7.0));
-                let resp = ui.interact(
-                    hr.expand(2.0),
-                    ui.id().with(("pat_ghost_pt", lane_idx, pt.row)),
-                    Sense::click_and_drag(),
-                );
-                let active = resp.hovered() || resp.dragged();
-                rp.circle_filled(
-                    Pos2::new(px, py),
-                    if active { 3.8 } else { 2.6 },
-                    if active { pal.yellow } else { col },
-                );
-                if active {
-                    app.hover_hint = Some(format!(
-                        "CH{:02} {} {:02X}: {}% · Drag L/R to nudge · R-click: Automation",
-                        ch + 1,
-                        lane.param.label(),
-                        local_r,
-                        pt.value
-                    ));
-                }
-                if resp.secondary_clicked() {
-                    app.open_automation_lane(ch, lane.param);
-                    dirty = true;
-                } else if resp.drag_started() {
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(
-                            ghost_drag_id,
-                            GhostAutoDrag {
-                                before: eng.module.clone(),
-                                changed: false,
-                            },
-                        );
-                    });
-                } else if resp.dragged() {
-                    if let Some(pos) = resp.interact_pointer_pos() {
-                        let nf = ((pos.x - sx0) / (strip_w - 2.0).max(1.0)).clamp(0.0, 1.0);
-                        let nv = (nf * 100.0).round() as u8;
-                        if nv != pt.value {
-                            ghost_drag_edit = Some((lane_idx, pt.row, nv));
-                        }
+            for (lane_idx, lane) in ch_lanes {
+                let col = crate::ui_gpu::dialogs::routing::param_color(lane.param, pal);
+                let mut pts = Vec::with_capacity(draw_rows + 2);
+                for r_off in 0..draw_rows {
+                    let gidx = view_top + r_off as i32;
+                    if gidx < 0 || gidx as usize >= rows {
+                        continue;
                     }
-                } else if resp.drag_stopped() {
-                    if let Some(gd) = ui
-                        .ctx()
-                        .data_mut(|d| d.remove_temp::<GhostAutoDrag>(ghost_drag_id))
-                    {
-                        if gd.changed {
-                            app.record_module_undo_labeled(gd.before, "nudge automation point");
-                            dirty = true;
+                    let song_r = pat_song_off.saturating_add(gidx as u32) as f32;
+                    let Some(v) = lane.value_at(song_r) else {
+                        continue;
+                    };
+                    let frac = (v / 100.0).clamp(0.0, 1.0);
+                    let px = sx0 + frac * (strip_w - 2.0);
+                    let py = rows_top + (gidx as f32 - scroll_f + 0.5) * row_h;
+                    pts.push(Pos2::new(px, py));
+                }
+                if pts.len() >= 2 {
+                    let line_col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 140);
+                    rp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, line_col)));
+                }
+                // Interactive breakpoint dots inside the visible pattern slice (drag horizontally to nudge value).
+                for pt in &lane.points {
+                    if pt.row < pat_song_off {
+                        continue;
+                    }
+                    let local_r = pt.row - pat_song_off;
+                    if local_r as usize >= rows {
+                        continue;
+                    }
+                    let py = rows_top + (local_r as f32 - scroll_f + 0.5) * row_h;
+                    if py < rows_clip.min.y || py > rows_clip.max.y {
+                        continue;
+                    }
+                    let frac = (pt.value.min(100) as f32) / 100.0;
+                    let px = sx0 + frac * (strip_w - 2.0);
+                    let hr = Rect::from_center_size(Pos2::new(px, py), Vec2::splat(7.0));
+                    let resp = ui.interact(
+                        hr.expand(2.0),
+                        ui.id().with(("pat_ghost_pt", lane_idx, pt.row)),
+                        Sense::click_and_drag(),
+                    );
+                    let active = resp.hovered() || resp.dragged();
+                    rp.circle_filled(
+                        Pos2::new(px, py),
+                        if active { 3.8 } else { 2.6 },
+                        if active { pal.yellow } else { col },
+                    );
+                    if active {
+                        app.hover_hint = Some(format!(
+                            "CH{:02} {} {:02X}: {}% · Drag L/R to nudge · R-click: Automation",
+                            ch + 1,
+                            lane.param.label(),
+                            local_r,
+                            pt.value
+                        ));
+                    }
+                    if resp.secondary_clicked() {
+                        app.open_automation_lane(ch, lane.param);
+                        dirty = true;
+                    } else if resp.drag_started() {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                ghost_drag_id,
+                                GhostAutoDrag {
+                                    before: eng.module.clone(),
+                                    changed: false,
+                                },
+                            );
+                        });
+                    } else if resp.dragged() {
+                        if let Some(pos) = resp.interact_pointer_pos() {
+                            let nf = ((pos.x - sx0) / (strip_w - 2.0).max(1.0)).clamp(0.0, 1.0);
+                            let nv = (nf * 100.0).round() as u8;
+                            if nv != pt.value {
+                                ghost_drag_edit = Some((lane_idx, pt.row, nv));
+                            }
+                        }
+                    } else if resp.drag_stopped() {
+                        if let Some(gd) = ui
+                            .ctx()
+                            .data_mut(|d| d.remove_temp::<GhostAutoDrag>(ghost_drag_id))
+                        {
+                            if gd.changed {
+                                app.record_module_undo_labeled(gd.before, "nudge automation point");
+                                dirty = true;
+                            }
                         }
                     }
                 }

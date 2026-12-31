@@ -1321,9 +1321,10 @@ non-destructive draft audio preview.
 | **NOTE** button (shows current pitch + scale) | Open the floating note & scale picker: `ROOT`/`SCALE` controls (click the SCALE value `v` for a dropdown of all scales; steppers still work), `OCT` two-octave pager, `AUTO` follow-column-root, and note tiles |
 | Hover a note tile | Audition the active paint sound at that pitch; click a tile to set the pencil pitch and close the picker (`AUTO` clears it) |
 | **OFF** (note picker) | Pick key-off as the pencil pitch; painting writes an `OFF` cell that stops a sustained note (FX preserved) |
-| **FX** button / `Shift+Enter` | Open FX Assist for the selected GRID cell (effect-only cells included); changes auto-audition the draft effect, `TEST`/`Space` toggles a continuous preview, `AUTO`/`A` toggles auto-preview; Apply Next advances step-by-step and cells show `FX` codes |
-| Click a step cell | With the selected paint color/pitch: off cell paints; lit cell of another color/pitch repaints it (keeping velocity/effect); lit cell already matching selects/keeps it so you can edit the cell without deleting it |
-| Double-click a step cell | Clear the cell completely (note + FX; one undo step) |
+| **Step Inspector FX box** / `Shift+Enter` | Click the bottom Step Inspector FX box to pick from a 2-column popup catalog (or edit parameter sliders/presets inline); press `Shift+Enter` to open the full FX Assist modal with draft audio preview (`TEST`/`Space`, `AUTO`/`A`, Apply Next) |
+| Click a step cell | Off cell paints the selected color/pitch; lit cell **selects** it for editing in the bottom Step Inspector without deleting it |
+| Drag a lit step cell | Slide horizontally across the cell to scrub velocity (`V1..V8`) live with a floating `V` badge (one undo step on release) |
+| `Delete` / `Backspace` / `CLR STEP` | Clear the selected step (or beat block) completely (note + FX; one undo step) |
 | `Enter` | Toggle paint/clear on the cursor step |
 | `Space` | Play/pause the GRID page preview in place (`F5` also starts it) |
 | Drag across step cells | Paint a stroke with the selected color (adds/repaints cells; one undo step for the whole stroke) |
@@ -1388,8 +1389,10 @@ non-destructive draft audio preview.
   pattern cell: empty cells turn on, cells of a different color/pitch are
   repainted (keeping velocity and effect), and cells already matching the
   selected color/pitch stay in place so they can be edited (FX, note, velocity)
-  without deleting them. **Double-click** a cell to clear it; dragging paints a
-  stroke across cells (never clearing cells mid-stroke) and undoes as one step. Each lit cell
+  without deleting them. Dragging on an empty cell paints a
+  stroke across cells (one undo step), dragging horizontally on a lit cell
+  scrubs its velocity (`V1..V8`) live, and **`Delete`** / **`Backspace`** (or
+  **`CLR STEP`** in the bottom Step Inspector) clears a cell. Each lit cell
   bar/border and column-header tint uses the instrument's derived color, so
   different sounds read like different paint colors even in the same column.
   Palette membership follows the column default instruments; change a column's
@@ -1413,7 +1416,11 @@ non-destructive draft audio preview.
   volume, preserve FX, and are converted back to real notes when a sound/note
   is painted over them. Key root and scale persist per GRID in `.ltstudio`
   projects.
-- **FX Assist in GRID:** click **FX** or press `Shift+Enter` to open the FX
+- **Step Inspector & FX Assist in GRID:** the always-on bottom Step Inspector
+  strip shows the selected step's `NOTE` stepper, `VEL 1..8` quick pills, a
+  clickable **`FX` picker box** (2-column popup catalog with category colors and
+  descriptions), live parameter sliders, preset chips, starter FX chips,
+  `CLR FX`, and `CLR STEP`. Press `Shift+Enter` anytime to open the full FX
   Assist modal for the selected GRID cell (pattern row = page × 16 + step,
   channel = column). All 40 effects (including SID Y/Z), parameter controls, presets, Apply /
   Apply Next / Clear / Cancel work as in Pattern view; Apply Next advances to

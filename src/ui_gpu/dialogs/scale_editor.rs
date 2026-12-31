@@ -10,7 +10,7 @@ use crate::ui::app::{Action, App, Dialog, ScaleEditorState};
 use crate::ui_gpu::theme::{font_mono, font_ui, font_ui_bold, mix, Palette};
 use crate::ui_gpu::widgets::bevel_button;
 
-use super::show_modal_frame;
+use super::{show_modal_frame, sibling_pair_heights, store_sibling_pair_heights};
 
 pub(super) fn draw_scale_editor(
     ctx: &egui::Context,
@@ -35,7 +35,7 @@ pub(super) fn draw_scale_editor(
         ctx,
         "lt_dlg_scale",
         "CUSTOM SCALE EDITOR",
-        Vec2::new(660.0 * sc, 360.0 * sc),
+        Vec2::new(660.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -43,6 +43,9 @@ pub(super) fn draw_scale_editor(
         |ui| {
             let panel_h = (268.0 * sc).round();
             let lw = (210.0 * sc).round();
+            let scale_prev_h = sibling_pair_heights(ctx, "lt_scale_pair_h");
+            let mut scale_l_h = 0.0_f32;
+            let mut scale_r_h = 0.0_f32;
             ui.horizontal_top(|ui| {
                 // Left column: custom scale list with active `*` marker & note count.
                 egui::Frame::none()
@@ -50,121 +53,126 @@ pub(super) fn draw_scale_editor(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(5.0))
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(lw - 10.0);
-                            ui.set_min_height(panel_h - 10.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "CUSTOM ({}/{})",
-                                    m.custom_scales.len(),
-                                    MAX_CUSTOM_SCALES
-                                ))
-                                .font(font_ui_bold(fs - 0.5))
-                                .color(pal.lblue),
-                            );
-                            egui::ScrollArea::vertical()
-                                .id_salt("lt_scale_list")
-                                .max_height(panel_h - 56.0 * sc)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if m.custom_scales.is_empty() {
-                                        ui.add_space(10.0);
-                                        ui.label(
-                                            egui::RichText::new("No custom scales yet.")
-                                                .font(font_ui(fs - 0.6))
-                                                .color(pal.dgray),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new("Click + NEW below to")
-                                                .font(font_ui(fs - 0.8))
-                                                .color(pal.dgray),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new("build your first one!")
-                                                .font(font_ui(fs - 0.8))
-                                                .color(pal.dgray),
-                                        );
-                                    }
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    for (i, cs) in m.custom_scales.iter().enumerate() {
-                                        let sel = state.selected == Some(i);
-                                        let is_active = m.scale_idx() == JAM_SCALES.len() + i;
-                                        let lbl = format!(
-                                            "{}{:<12} {:>2}n",
-                                            if is_active { "*" } else { " " },
-                                            cs.name,
-                                            cs.note_count()
-                                        );
-                                        let fg = if sel {
-                                            pal.yellow
-                                        } else if is_active {
-                                            pal.lcyan
-                                        } else {
-                                            pal.lgray
-                                        };
-                                        if bevel_button(
-                                            ui,
-                                            &lbl,
-                                            pal,
-                                            sel,
-                                            Some(fg),
-                                            None,
-                                            Vec2::new(ui.available_width() - 4.0, bh - 1.0),
-                                            fs - 0.8,
-                                        )
-                                        .clicked()
-                                        {
-                                            *act = Some(Action::ScaleEditorSelect(i));
+                        ui.set_min_height((scale_prev_h.1 - 10.0).max(0.0));
+                        let inner_h = ui
+                            .vertical(|ui| {
+                                ui.set_width(lw - 10.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "CUSTOM ({}/{})",
+                                        m.custom_scales.len(),
+                                        MAX_CUSTOM_SCALES
+                                    ))
+                                    .font(font_ui_bold(fs - 0.5))
+                                    .color(pal.lblue),
+                                );
+                                egui::ScrollArea::vertical()
+                                    .id_salt("lt_scale_list")
+                                    .max_height(panel_h - 56.0 * sc)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        if m.custom_scales.is_empty() {
+                                            ui.add_space(10.0);
+                                            ui.label(
+                                                egui::RichText::new("No custom scales yet.")
+                                                    .font(font_ui(fs - 0.6))
+                                                    .color(pal.dgray),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new("Click + NEW below to")
+                                                    .font(font_ui(fs - 0.8))
+                                                    .color(pal.dgray),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new("build your first one!")
+                                                    .font(font_ui(fs - 0.8))
+                                                    .color(pal.dgray),
+                                            );
                                         }
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        for (i, cs) in m.custom_scales.iter().enumerate() {
+                                            let sel = state.selected == Some(i);
+                                            let is_active = m.scale_idx() == JAM_SCALES.len() + i;
+                                            let lbl = format!(
+                                                "{}{:<12} {:>2}n",
+                                                if is_active { "*" } else { " " },
+                                                cs.name,
+                                                cs.note_count()
+                                            );
+                                            let fg = if sel {
+                                                pal.yellow
+                                            } else if is_active {
+                                                pal.lcyan
+                                            } else {
+                                                pal.lgray
+                                            };
+                                            if bevel_button(
+                                                ui,
+                                                &lbl,
+                                                pal,
+                                                sel,
+                                                Some(fg),
+                                                None,
+                                                Vec2::new(ui.available_width() - 4.0, bh - 1.0),
+                                                fs - 0.8,
+                                            )
+                                            .clicked()
+                                            {
+                                                *act = Some(Action::ScaleEditorSelect(i));
+                                            }
+                                        }
+                                    });
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if bevel_button(
+                                        ui,
+                                        "+ NEW",
+                                        pal,
+                                        false,
+                                        Some(pal.lgreen),
+                                        None,
+                                        Vec2::new(58.0 * sc, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorNew);
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "DUP",
+                                        pal,
+                                        false,
+                                        None,
+                                        None,
+                                        Vec2::new(58.0 * sc, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorDuplicate);
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "DEL",
+                                        pal,
+                                        false,
+                                        Some(pal.lred),
+                                        None,
+                                        Vec2::new(58.0 * sc, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorDelete);
                                     }
                                 });
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                if bevel_button(
-                                    ui,
-                                    "+ NEW",
-                                    pal,
-                                    false,
-                                    Some(pal.lgreen),
-                                    None,
-                                    Vec2::new(58.0 * sc, bh),
-                                    fs - 0.8,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorNew);
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "DUP",
-                                    pal,
-                                    false,
-                                    None,
-                                    None,
-                                    Vec2::new(58.0 * sc, bh),
-                                    fs - 0.8,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorDuplicate);
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "DEL",
-                                    pal,
-                                    false,
-                                    Some(pal.lred),
-                                    None,
-                                    Vec2::new(58.0 * sc, bh),
-                                    fs - 0.8,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorDelete);
-                                }
-                            });
-                        });
+                            })
+                            .response
+                            .rect
+                            .height();
+                        scale_l_h = inner_h + 10.0;
                     });
 
                 // Right column: rename row, preset copy row, 12-note piano grid & batch buttons.
@@ -174,52 +182,78 @@ pub(super) fn draw_scale_editor(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(8.0))
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width((rw - 16.0).max(300.0));
-                            ui.set_min_height(panel_h - 16.0);
+                        ui.set_min_height((scale_prev_h.0 - 16.0).max(0.0));
+                        let inner_h = ui
+                            .vertical(|ui| {
+                                ui.set_width((rw - 16.0).max(300.0));
 
-                            // Name / Rename row.
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new("NAME")
-                                        .font(font_ui_bold(fs - 0.5))
-                                        .color(pal.lblue),
-                                );
-                                if let (Some(sel_idx), Some(cs)) = (state.selected, selected_cs) {
-                                    if state.editing_name {
-                                        let mut buf = cs.name.clone();
-                                        let resp = ui.add_sized(
-                                            Vec2::new(180.0 * sc, bh),
-                                            egui::TextEdit::singleline(&mut buf)
-                                                .font(font_mono(fs - 0.4))
-                                                .char_limit(MAX_SCALE_NAME_CHARS),
-                                        );
-                                        let focus_id = egui::Id::new("lt_scale_rename_init");
-                                        if ctx.data(|d| d.get_temp::<bool>(focus_id)).is_none() {
-                                            resp.request_focus();
-                                            ctx.data_mut(|d| d.insert_temp(focus_id, true));
-                                        }
-                                        if resp.changed() {
-                                            name_edit = Some((sel_idx, buf));
-                                        }
-                                        if (resp.has_focus() || resp.lost_focus())
-                                            && ui.input(|i| {
-                                                i.key_pressed(egui::Key::Enter)
-                                                    || i.key_pressed(egui::Key::Escape)
-                                            })
-                                        {
-                                            ctx.data_mut(|d| d.remove_temp::<bool>(focus_id));
-                                            stop_editing_name = true;
+                                // Name / Rename row.
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("NAME")
+                                            .font(font_ui_bold(fs - 0.5))
+                                            .color(pal.lblue),
+                                    );
+                                    if let (Some(sel_idx), Some(cs)) = (state.selected, selected_cs)
+                                    {
+                                        if state.editing_name {
+                                            let mut buf = cs.name.clone();
+                                            let resp = ui.add_sized(
+                                                Vec2::new(180.0 * sc, bh),
+                                                egui::TextEdit::singleline(&mut buf)
+                                                    .font(font_mono(fs - 0.4))
+                                                    .char_limit(MAX_SCALE_NAME_CHARS),
+                                            );
+                                            let focus_id = egui::Id::new("lt_scale_rename_init");
+                                            if ctx.data(|d| d.get_temp::<bool>(focus_id)).is_none()
+                                            {
+                                                resp.request_focus();
+                                                ctx.data_mut(|d| d.insert_temp(focus_id, true));
+                                            }
+                                            if resp.changed() {
+                                                name_edit = Some((sel_idx, buf));
+                                            }
+                                            if (resp.has_focus() || resp.lost_focus())
+                                                && ui.input(|i| {
+                                                    i.key_pressed(egui::Key::Enter)
+                                                        || i.key_pressed(egui::Key::Escape)
+                                                })
+                                            {
+                                                ctx.data_mut(|d| d.remove_temp::<bool>(focus_id));
+                                                stop_editing_name = true;
+                                            }
+                                        } else {
+                                            ctx.data_mut(|d| {
+                                                d.remove_temp::<bool>(egui::Id::new(
+                                                    "lt_scale_rename_init",
+                                                ))
+                                            });
+                                            let (nr, resp) = ui.allocate_exact_size(
+                                                Vec2::new(180.0 * sc, bh),
+                                                Sense::click(),
+                                            );
+                                            let np = ui.painter();
+                                            np.rect_filled(nr, 0.0, pal.black);
+                                            np.rect_stroke(
+                                                nr,
+                                                0.0,
+                                                Stroke::new(1.0_f32, pal.panel_line_dim),
+                                            );
+                                            np.text(
+                                                Pos2::new(nr.min.x + 6.0, nr.center().y),
+                                                Align2::LEFT_CENTER,
+                                                &cs.name,
+                                                font_mono(fs - 0.4),
+                                                pal.white,
+                                            );
+                                            if resp.clicked() {
+                                                *act = Some(Action::ScaleEditorRenameToggle);
+                                            }
                                         }
                                     } else {
-                                        ctx.data_mut(|d| {
-                                            d.remove_temp::<bool>(egui::Id::new(
-                                                "lt_scale_rename_init",
-                                            ))
-                                        });
-                                        let (nr, resp) = ui.allocate_exact_size(
+                                        let (nr, _) = ui.allocate_exact_size(
                                             Vec2::new(180.0 * sc, bh),
-                                            Sense::click(),
+                                            Sense::hover(),
                                         );
                                         let np = ui.painter();
                                         np.rect_filled(nr, 0.0, pal.black);
@@ -231,326 +265,314 @@ pub(super) fn draw_scale_editor(
                                         np.text(
                                             Pos2::new(nr.min.x + 6.0, nr.center().y),
                                             Align2::LEFT_CENTER,
-                                            &cs.name,
-                                            font_mono(fs - 0.4),
-                                            pal.white,
+                                            "(select or click + NEW)",
+                                            font_mono(mono_fs - 0.5),
+                                            pal.dgray,
                                         );
-                                        if resp.clicked() {
-                                            *act = Some(Action::ScaleEditorRenameToggle);
-                                        }
                                     }
-                                } else {
-                                    let (nr, _) = ui.allocate_exact_size(
-                                        Vec2::new(180.0 * sc, bh),
+                                    if bevel_button(
+                                        ui,
+                                        "RENAME",
+                                        pal,
+                                        state.editing_name,
+                                        Some(pal.lgray),
+                                        None,
+                                        Vec2::new(64.0 * sc, bh),
+                                        fs - 0.9,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorRenameToggle);
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "USE",
+                                        pal,
+                                        selected_cs.is_some(),
+                                        Some(pal.lcyan),
+                                        None,
+                                        Vec2::new(56.0 * sc, bh),
+                                        fs - 0.9,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorUse);
+                                    }
+                                });
+
+                                // Built-in Preset Copy row.
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("COPY")
+                                            .font(font_ui_bold(fs - 0.5))
+                                            .color(pal.lblue),
+                                    );
+                                    if bevel_button(
+                                        ui,
+                                        "<",
+                                        pal,
+                                        false,
+                                        None,
+                                        None,
+                                        Vec2::new(22.0 * sc, bh),
+                                        fs,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorPresetStep(-1));
+                                    }
+                                    let p_name = JAM_SCALES[state.preset_idx % JAM_SCALES.len()].0;
+                                    let (pr, _) = ui.allocate_exact_size(
+                                        Vec2::new(136.0 * sc, bh),
                                         Sense::hover(),
                                     );
-                                    let np = ui.painter();
-                                    np.rect_filled(nr, 0.0, pal.black);
-                                    np.rect_stroke(
-                                        nr,
+                                    let pp = ui.painter();
+                                    pp.rect_filled(pr, 0.0, pal.black);
+                                    pp.rect_stroke(
+                                        pr,
                                         0.0,
                                         Stroke::new(1.0_f32, pal.panel_line_dim),
                                     );
-                                    np.text(
-                                        Pos2::new(nr.min.x + 6.0, nr.center().y),
-                                        Align2::LEFT_CENTER,
-                                        "(select or click + NEW)",
-                                        font_mono(mono_fs - 0.5),
-                                        pal.dgray,
-                                    );
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "RENAME",
-                                    pal,
-                                    state.editing_name,
-                                    Some(pal.lgray),
-                                    None,
-                                    Vec2::new(64.0 * sc, bh),
-                                    fs - 0.9,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorRenameToggle);
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "USE",
-                                    pal,
-                                    selected_cs.is_some(),
-                                    Some(pal.lcyan),
-                                    None,
-                                    Vec2::new(56.0 * sc, bh),
-                                    fs - 0.9,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorUse);
-                                }
-                            });
-
-                            // Built-in Preset Copy row.
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new("COPY")
-                                        .font(font_ui_bold(fs - 0.5))
-                                        .color(pal.lblue),
-                                );
-                                if bevel_button(
-                                    ui,
-                                    "<",
-                                    pal,
-                                    false,
-                                    None,
-                                    None,
-                                    Vec2::new(22.0 * sc, bh),
-                                    fs,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorPresetStep(-1));
-                                }
-                                let p_name = JAM_SCALES[state.preset_idx % JAM_SCALES.len()].0;
-                                let (pr, _) = ui
-                                    .allocate_exact_size(Vec2::new(136.0 * sc, bh), Sense::hover());
-                                let pp = ui.painter();
-                                pp.rect_filled(pr, 0.0, pal.black);
-                                pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
-                                pp.text(
-                                    pr.center(),
-                                    Align2::CENTER_CENTER,
-                                    p_name,
-                                    font_mono(fs - 0.5),
-                                    pal.yellow,
-                                );
-                                if bevel_button(
-                                    ui,
-                                    ">",
-                                    pal,
-                                    false,
-                                    None,
-                                    None,
-                                    Vec2::new(22.0 * sc, bh),
-                                    fs,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorPresetStep(1));
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "LOAD",
-                                    pal,
-                                    false,
-                                    Some(pal.white),
-                                    None,
-                                    Vec2::new(60.0 * sc, bh),
-                                    fs - 0.9,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorCopyPreset);
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "HEAR",
-                                    pal,
-                                    false,
-                                    Some(pal.lcyan),
-                                    None,
-                                    Vec2::new(56.0 * sc, bh),
-                                    fs - 0.9,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorPreview);
-                                }
-                            });
-
-                            // Interactive 12-note scale pad grid with piano-key shading & interval labels.
-                            let mask = selected_cs
-                                .map(|cs| (cs.mask & 0x0FFF) | 1)
-                                .unwrap_or_else(|| m.scale_mask());
-                            ui.add_space(8.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "NOTES FROM {root_name} (click to toggle & audition)"
-                                ))
-                                .font(font_ui_bold(fs - 0.6))
-                                .color(pal.lblue),
-                            );
-                            ui.add_space(2.0);
-                            let interval_labels = [
-                                "R", "b2", "2", "b3", "3", "4", "b5", "5", "b6", "6", "b7", "7",
-                            ];
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                let pad_w = ((ui.available_width() - 3.0 * 11.0) / 12.0)
-                                    .floor()
-                                    .max(24.0 * sc);
-                                let pad_h = (64.0 * sc).round();
-                                for semi in 0..12u8 {
-                                    let note_pc = (root_pc as usize + semi as usize) % 12;
-                                    let note_lbl = JAM_ROOT_NAMES[note_pc];
-                                    let is_black_like = matches!(note_pc, 1 | 3 | 6 | 8 | 10);
-                                    let active = (mask & (1u16 << semi)) != 0;
-                                    let is_root = semi == 0;
-                                    let (pr, resp) = ui.allocate_exact_size(
-                                        Vec2::new(pad_w, pad_h),
-                                        Sense::click(),
-                                    );
-                                    let bg = if is_root {
-                                        mix(pal.scope_bg, pal.lcyan, 0.35)
-                                    } else if active {
-                                        mix(pal.scope_bg, pal.lgreen, 0.32)
-                                    } else if is_black_like {
-                                        pal.black
-                                    } else {
-                                        mix(pal.scope_bg, pal.white, 0.10)
-                                    };
-                                    let border = if resp.hovered() || state.last_semi == Some(semi)
-                                    {
-                                        pal.white
-                                    } else if is_root {
-                                        pal.lcyan
-                                    } else if active {
-                                        pal.yellow
-                                    } else {
-                                        pal.panel_line_dim
-                                    };
-                                    let p = ui.painter();
-                                    p.rect_filled(pr, 0.0, bg);
-                                    p.rect_stroke(
-                                        pr,
-                                        0.0,
-                                        Stroke::new(
-                                            if state.last_semi == Some(semi) {
-                                                1.5_f32
-                                            } else {
-                                                1.0_f32
-                                            },
-                                            border,
-                                        ),
-                                    );
-                                    p.text(
-                                        Pos2::new(pr.center().x, pr.min.y + pad_h * 0.22),
+                                    pp.text(
+                                        pr.center(),
                                         Align2::CENTER_CENTER,
-                                        note_lbl,
+                                        p_name,
                                         font_mono(fs - 0.5),
-                                        if is_root {
-                                            pal.lcyan
-                                        } else if active {
-                                            pal.yellow
-                                        } else {
-                                            pal.dgray
-                                        },
+                                        pal.yellow,
                                     );
-                                    p.text(
-                                        Pos2::new(pr.center().x, pr.center().y),
-                                        Align2::CENTER_CENTER,
-                                        interval_labels[semi as usize],
-                                        font_mono(mono_fs - 0.5),
-                                        if active { pal.white } else { pal.dgray },
-                                    );
-                                    p.text(
-                                        Pos2::new(pr.center().x, pr.max.y - pad_h * 0.20),
-                                        Align2::CENTER_CENTER,
-                                        if is_root {
-                                            "R"
-                                        } else if active {
-                                            "ON"
-                                        } else {
-                                            "--"
-                                        },
-                                        font_mono(mono_fs - 1.0),
-                                        if is_root {
-                                            pal.lcyan
-                                        } else if active {
-                                            pal.lgreen
-                                        } else {
-                                            pal.dgray
-                                        },
-                                    );
-                                    if resp.clicked() {
-                                        *act = Some(Action::ScaleEditorToggleSemi(semi));
+                                    if bevel_button(
+                                        ui,
+                                        ">",
+                                        pal,
+                                        false,
+                                        None,
+                                        None,
+                                        Vec2::new(22.0 * sc, bh),
+                                        fs,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorPresetStep(1));
                                     }
-                                }
-                            });
+                                    if bevel_button(
+                                        ui,
+                                        "LOAD",
+                                        pal,
+                                        false,
+                                        Some(pal.white),
+                                        None,
+                                        Vec2::new(60.0 * sc, bh),
+                                        fs - 0.9,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorCopyPreset);
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "HEAR",
+                                        pal,
+                                        false,
+                                        Some(pal.lcyan),
+                                        None,
+                                        Vec2::new(56.0 * sc, bh),
+                                        fs - 0.9,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorPreview);
+                                    }
+                                });
 
-                            let active_names: Vec<&str> = (0..12u8)
-                                .filter(|&s| (mask & (1u16 << s)) != 0)
-                                .map(|s| JAM_ROOT_NAMES[(root_pc as usize + s as usize) % 12])
-                                .collect();
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "ACTIVE ({}): {}",
-                                    active_names.len(),
-                                    active_names.join(" ")
-                                ))
-                                .font(font_mono(mono_fs))
-                                .color(pal.lcyan),
-                            );
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                if bevel_button(
-                                    ui,
-                                    "ALL",
-                                    pal,
-                                    false,
-                                    None,
-                                    None,
-                                    Vec2::new(56.0 * sc, bh),
-                                    fs - 0.8,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorAll);
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "CLR",
-                                    pal,
-                                    false,
-                                    None,
-                                    None,
-                                    Vec2::new(56.0 * sc, bh),
-                                    fs - 0.8,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorClear);
-                                }
-                                if bevel_button(
-                                    ui,
-                                    "INVERT",
-                                    pal,
-                                    false,
-                                    None,
-                                    None,
-                                    Vec2::new(68.0 * sc, bh),
-                                    fs - 0.8,
-                                )
-                                .clicked()
-                                {
-                                    *act = Some(Action::ScaleEditorInvert);
-                                }
-                            });
-                            ui.add_space(6.0);
-                            let hint = if state.editing_name {
-                                "Typing name (Enter/Esc stops editing)"
-                            } else {
-                                "Saved in .ltstudio. Syncs with SONG/PAT/JAM/GRID."
-                            };
-                            ui.label(
-                                egui::RichText::new(hint)
-                                    .font(font_ui(fs - 1.0))
-                                    .color(mix(pal.lblue, pal.lgray, 0.35)),
-                            );
-                        });
+                                // Interactive 12-note scale pad grid with piano-key shading & interval labels.
+                                let mask = selected_cs
+                                    .map(|cs| (cs.mask & 0x0FFF) | 1)
+                                    .unwrap_or_else(|| m.scale_mask());
+                                ui.add_space(8.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "NOTES FROM {root_name} (click to toggle & audition)"
+                                    ))
+                                    .font(font_ui_bold(fs - 0.6))
+                                    .color(pal.lblue),
+                                );
+                                ui.add_space(2.0);
+                                let interval_labels = [
+                                    "R", "b2", "2", "b3", "3", "4", "b5", "5", "b6", "6", "b7", "7",
+                                ];
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                    let pad_w = ((ui.available_width() - 3.0 * 11.0) / 12.0)
+                                        .floor()
+                                        .max(24.0 * sc);
+                                    let pad_h = (64.0 * sc).round();
+                                    for semi in 0..12u8 {
+                                        let note_pc = (root_pc as usize + semi as usize) % 12;
+                                        let note_lbl = JAM_ROOT_NAMES[note_pc];
+                                        let is_black_like = matches!(note_pc, 1 | 3 | 6 | 8 | 10);
+                                        let active = (mask & (1u16 << semi)) != 0;
+                                        let is_root = semi == 0;
+                                        let (pr, resp) = ui.allocate_exact_size(
+                                            Vec2::new(pad_w, pad_h),
+                                            Sense::click(),
+                                        );
+                                        let bg = if is_root {
+                                            mix(pal.scope_bg, pal.lcyan, 0.35)
+                                        } else if active {
+                                            mix(pal.scope_bg, pal.lgreen, 0.32)
+                                        } else if is_black_like {
+                                            pal.black
+                                        } else {
+                                            mix(pal.scope_bg, pal.white, 0.10)
+                                        };
+                                        let border =
+                                            if resp.hovered() || state.last_semi == Some(semi) {
+                                                pal.white
+                                            } else if is_root {
+                                                pal.lcyan
+                                            } else if active {
+                                                pal.yellow
+                                            } else {
+                                                pal.panel_line_dim
+                                            };
+                                        let p = ui.painter();
+                                        p.rect_filled(pr, 0.0, bg);
+                                        p.rect_stroke(
+                                            pr,
+                                            0.0,
+                                            Stroke::new(
+                                                if state.last_semi == Some(semi) {
+                                                    1.5_f32
+                                                } else {
+                                                    1.0_f32
+                                                },
+                                                border,
+                                            ),
+                                        );
+                                        p.text(
+                                            Pos2::new(pr.center().x, pr.min.y + pad_h * 0.22),
+                                            Align2::CENTER_CENTER,
+                                            note_lbl,
+                                            font_mono(fs - 0.5),
+                                            if is_root {
+                                                pal.lcyan
+                                            } else if active {
+                                                pal.yellow
+                                            } else {
+                                                pal.dgray
+                                            },
+                                        );
+                                        p.text(
+                                            Pos2::new(pr.center().x, pr.center().y),
+                                            Align2::CENTER_CENTER,
+                                            interval_labels[semi as usize],
+                                            font_mono(mono_fs - 0.5),
+                                            if active { pal.white } else { pal.dgray },
+                                        );
+                                        p.text(
+                                            Pos2::new(pr.center().x, pr.max.y - pad_h * 0.20),
+                                            Align2::CENTER_CENTER,
+                                            if is_root {
+                                                "R"
+                                            } else if active {
+                                                "ON"
+                                            } else {
+                                                "--"
+                                            },
+                                            font_mono(mono_fs - 1.0),
+                                            if is_root {
+                                                pal.lcyan
+                                            } else if active {
+                                                pal.lgreen
+                                            } else {
+                                                pal.dgray
+                                            },
+                                        );
+                                        if resp.clicked() {
+                                            *act = Some(Action::ScaleEditorToggleSemi(semi));
+                                        }
+                                    }
+                                });
+
+                                let active_names: Vec<&str> = (0..12u8)
+                                    .filter(|&s| (mask & (1u16 << s)) != 0)
+                                    .map(|s| JAM_ROOT_NAMES[(root_pc as usize + s as usize) % 12])
+                                    .collect();
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "ACTIVE ({}): {}",
+                                        active_names.len(),
+                                        active_names.join(" ")
+                                    ))
+                                    .font(font_mono(mono_fs))
+                                    .color(pal.lcyan),
+                                );
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if bevel_button(
+                                        ui,
+                                        "ALL",
+                                        pal,
+                                        false,
+                                        None,
+                                        None,
+                                        Vec2::new(56.0 * sc, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorAll);
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "CLR",
+                                        pal,
+                                        false,
+                                        None,
+                                        None,
+                                        Vec2::new(56.0 * sc, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorClear);
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "INVERT",
+                                        pal,
+                                        false,
+                                        None,
+                                        None,
+                                        Vec2::new(68.0 * sc, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::ScaleEditorInvert);
+                                    }
+                                });
+                                ui.add_space(6.0);
+                                let hint = if state.editing_name {
+                                    "Typing name (Enter/Esc stops editing)"
+                                } else {
+                                    "Saved in .ltstudio. Syncs with SONG/PAT/JAM/GRID."
+                                };
+                                ui.label(
+                                    egui::RichText::new(hint)
+                                        .font(font_ui(fs - 1.0))
+                                        .color(mix(pal.lblue, pal.lgray, 0.35)),
+                                );
+                            })
+                            .response
+                            .rect
+                            .height();
+                        scale_r_h = inner_h + 16.0;
                     });
             });
+            store_sibling_pair_heights(ctx, "lt_scale_pair_h", scale_prev_h, scale_l_h, scale_r_h);
 
             // Footer: Song Key stepper + LOCK + DONE.
             ui.add_space(6.0);

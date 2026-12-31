@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak--studio-blue.svg)](https://franticnick.github.io/loomtrak-studio/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](Cargo.toml)
-[![Tests: 502 passing](https://img.shields.io/badge/tests-502%20passing-brightgreen.svg)](#testing)
+[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-informational.svg)](Cargo.toml)
+[![Tests: 515 passing](https://img.shields.io/badge/tests-515%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
 [![CI](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml)
 [![Security](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml)
@@ -292,11 +292,13 @@ mode.
   plus an **OFF key-off** tile for stopping sustained notes (SID/pads):
   hover a swatch to audition that sound, click it to select that paint color
   and close the popup (Esc, right-click or clicking outside also closes), or
-  click **OFF key-off** to paint key-off cells, then paint into cells. A plain click paints an empty cell, selects/keeps a lit
-  cell that already matches the selected color+pitch (so it can be edited
-  without deleting it), and repaints a lit cell of another color/pitch while
-  keeping velocity and effect; double-click clears a cell and dragging paints a
-  stroke with one step undo. Lit cells, bars and column headers take the
+  click **OFF key-off** to paint key-off cells, then paint into cells. A plain
+  click on an empty cell paints it, while clicking a lit cell selects it so you
+  can edit it in the always-on bottom **Step Inspector** without deleting it;
+  dragging on an empty cell paint-strokes steps (one undo), dragging
+  horizontally on a lit cell scrubs velocity (`V1..V8`) live with a floating
+  badge, and **`Delete`** / **`Backspace`** (or **`CLR STEP`**) clears a step.
+  Lit cells, bars and column headers take the
   instrument's color, while the info strip shows the active `PAINT` color. The
   **NOTE** button opens a visual note &
   scale picker: pick root/scale (click the SCALE value for a dropdown of
@@ -304,10 +306,12 @@ mode.
   key-off command), hover a note to audition the active sound at that pitch,
   click to set the pencil pitch (AUTO follows the column root); piano keys snap
   to the active scale and the key/scale persists per GRID in `.ltstudio`
-  projects. The **FX** button (or Shift+Enter) opens FX
-  Assist for the selected cell with non-destructive draft audio preview
-  (auto-audition on change, TEST / Space loop, AUTO toggle); effect codes show
-  as cell badges and in the selected-cell strip, and FX travels with block
+  projects. The bottom **Step Inspector** provides `NOTE` stepping, `VEL 1..8`
+  quick pills, a clickable **`FX` picker box** (2-column popup catalog), live
+  parameter sliders and preset chips; `Shift+Enter` still opens the full FX
+  Assist modal with non-destructive draft audio preview (auto-audition on
+  change, TEST / Space loop, AUTO toggle). Effect codes show as cell badges and
+  in the selected-cell strip, and FX travels with block
   moves.
   Steps write ordinary pattern cells: per-step velocity levels 1–8 live in the
   XM volume column (bar width), piano keys write real notes, and **ROOT** sets

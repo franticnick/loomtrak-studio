@@ -19,7 +19,9 @@ use crate::ui_gpu::widgets::{
     bevel_button, draw_icon, draw_mini_scope, icon_button, styled_button, BtnKind, VectorIcon,
 };
 
-use super::{show_modal_frame, PROMPT_FOCUS_INIT_ID};
+use super::{
+    show_modal_frame, sibling_pair_heights, store_sibling_pair_heights, PROMPT_FOCUS_INIT_ID,
+};
 
 const FILE_SEARCH_ID: &str = "lt_file_search";
 const FILE_SEARCH_DIR_ID: &str = "lt_file_search_dir";
@@ -1944,7 +1946,7 @@ pub(super) fn draw_welcome(
         ctx,
         "lt_dlg_welcome",
         "WELCOME TO LOOMTRAK STUDIO",
-        Vec2::new(668.0 * sc, 452.0 * sc),
+        Vec2::new(668.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -2205,7 +2207,9 @@ pub(super) fn draw_welcome(
             }
 
             ui.add_space(6.0);
-            let col_h = (ui.available_height() - bh - 12.0).max(160.0);
+            let wel_prev_h = sibling_pair_heights(ctx, "lt_welcome_pair_h");
+            let mut wel_l_h = 0.0_f32;
+            let mut wel_r_h = 0.0_f32;
             ui.columns(2, |cols| {
                 // Left column: Recent projects (capped to MAX_RECENT_PROJECTS = 5) + Open + Demos.
                 egui::Frame::none()
@@ -2213,159 +2217,165 @@ pub(super) fn draw_welcome(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(6.0))
                     .show(&mut cols[0], |ui| {
-                        ui.set_min_height(col_h - 14.0);
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.label(
-                            egui::RichText::new("CONTINUE / RECENT PROJECTS")
-                                .font(font_ui_bold(fs - 0.5))
-                                .color(pal.lblue),
-                        );
-                        ui.add_space(3.0);
-                        if app.recent_projects.is_empty() {
-                            ui.label(
-                                egui::RichText::new("No recent projects yet.")
-                                    .font(font_ui(fs - 0.5))
-                                    .color(pal.text_muted()),
-                            );
-                            ui.label(
-                                egui::RichText::new("Saved/opened songs appear here.")
-                                    .font(font_ui(fs - 1.0))
-                                    .color(pal.text_muted()),
-                            );
-                        } else {
-                            for (idx, path) in app
-                                .recent_projects
-                                .iter()
-                                .take(MAX_RECENT_PROJECTS)
-                                .enumerate()
-                            {
-                                let fname = path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| path.to_string_lossy().to_string());
-                                let parent = path
-                                    .parent()
-                                    .and_then(|p| p.file_name())
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_default();
-                                let (rr, resp) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), (27.0 * sc).round()),
-                                    Sense::click(),
+                        ui.set_min_height(wel_prev_h.1);
+                        wel_l_h = ui
+                            .vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.label(
+                                    egui::RichText::new("CONTINUE / RECENT PROJECTS")
+                                        .font(font_ui_bold(fs - 0.5))
+                                        .color(pal.lblue),
                                 );
-                                let bg = if resp.hovered() {
-                                    pal.btn_bg_hover
-                                } else if idx % 2 == 0 {
-                                    mix(pal.scope_bg, pal.panel_bg, 0.45)
-                                } else {
-                                    pal.scope_bg
-                                };
-                                let p = ui.painter();
-                                p.rect_filled(rr, 0.0, bg);
-                                p.rect_stroke(
-                                    rr,
-                                    0.0,
-                                    Stroke::new(
-                                        1.0_f32,
-                                        if resp.hovered() {
-                                            pal.yellow
-                                        } else {
-                                            pal.panel_line_dim
-                                        },
-                                    ),
-                                );
-                                p.text(
-                                    Pos2::new(rr.min.x + 6.0, rr.min.y + 8.0 * sc),
-                                    Align2::LEFT_CENTER,
-                                    fname,
-                                    font_ui_bold(fs - 0.8),
-                                    if resp.hovered() {
-                                        pal.yellow
-                                    } else {
-                                        pal.white
-                                    },
-                                );
-                                if !parent.is_empty() {
-                                    p.text(
-                                        Pos2::new(rr.min.x + 6.0, rr.max.y - 7.0 * sc),
-                                        Align2::LEFT_CENTER,
-                                        parent,
-                                        font_mono((fs - 1.8).max(8.0)),
-                                        mix(pal.lblue, pal.lgray, 0.35),
+                                ui.add_space(3.0);
+                                if app.recent_projects.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("No recent projects yet.")
+                                            .font(font_ui(fs - 0.5))
+                                            .color(pal.text_muted()),
                                     );
+                                    ui.label(
+                                        egui::RichText::new("Saved/opened songs appear here.")
+                                            .font(font_ui(fs - 1.0))
+                                            .color(pal.text_muted()),
+                                    );
+                                } else {
+                                    for (idx, path) in app
+                                        .recent_projects
+                                        .iter()
+                                        .take(MAX_RECENT_PROJECTS)
+                                        .enumerate()
+                                    {
+                                        let fname = path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| path.to_string_lossy().to_string());
+                                        let parent = path
+                                            .parent()
+                                            .and_then(|p| p.file_name())
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default();
+                                        let (rr, resp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), (27.0 * sc).round()),
+                                            Sense::click(),
+                                        );
+                                        let bg = if resp.hovered() {
+                                            pal.btn_bg_hover
+                                        } else if idx % 2 == 0 {
+                                            mix(pal.scope_bg, pal.panel_bg, 0.45)
+                                        } else {
+                                            pal.scope_bg
+                                        };
+                                        let p = ui.painter();
+                                        p.rect_filled(rr, 0.0, bg);
+                                        p.rect_stroke(
+                                            rr,
+                                            0.0,
+                                            Stroke::new(
+                                                1.0_f32,
+                                                if resp.hovered() {
+                                                    pal.yellow
+                                                } else {
+                                                    pal.panel_line_dim
+                                                },
+                                            ),
+                                        );
+                                        p.text(
+                                            Pos2::new(rr.min.x + 6.0, rr.min.y + 8.0 * sc),
+                                            Align2::LEFT_CENTER,
+                                            fname,
+                                            font_ui_bold(fs - 0.8),
+                                            if resp.hovered() {
+                                                pal.yellow
+                                            } else {
+                                                pal.white
+                                            },
+                                        );
+                                        if !parent.is_empty() {
+                                            p.text(
+                                                Pos2::new(rr.min.x + 6.0, rr.max.y - 7.0 * sc),
+                                                Align2::LEFT_CENTER,
+                                                parent,
+                                                font_mono((fs - 1.8).max(8.0)),
+                                                mix(pal.lblue, pal.lgray, 0.35),
+                                            );
+                                        }
+                                        if resp.clicked() {
+                                            *act = Some(Action::WelcomeOpenRecent(idx));
+                                        }
+                                        ui.add_space(2.0);
+                                    }
                                 }
-                                if resp.clicked() {
-                                    *act = Some(Action::WelcomeOpenRecent(idx));
+                                ui.add_space(4.0);
+                                let w0 = ui.available_width();
+                                if bevel_button(
+                                    ui,
+                                    "OPEN FILE... (Ctrl+O)",
+                                    pal,
+                                    false,
+                                    Some(pal.lcyan),
+                                    None,
+                                    Vec2::new(w0, bh),
+                                    fs - 0.5,
+                                )
+                                .clicked()
+                                {
+                                    *act = Some(Action::WelcomeOpenFile);
                                 }
-                                ui.add_space(2.0);
-                            }
-                        }
-                        ui.add_space(4.0);
-                        let w0 = ui.available_width();
-                        if bevel_button(
-                            ui,
-                            "OPEN FILE... (Ctrl+O)",
-                            pal,
-                            false,
-                            Some(pal.lcyan),
-                            None,
-                            Vec2::new(w0, bh),
-                            fs - 0.5,
-                        )
-                        .clicked()
-                        {
-                            *act = Some(Action::WelcomeOpenFile);
-                        }
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("DEMOS")
-                                .font(font_ui_bold(fs - 0.8))
-                                .color(pal.lblue),
-                        );
-                        ui.horizontal(|ui| {
-                            let half = (w0 - 4.0) * 0.5;
-                            if bevel_button(
-                                ui,
-                                "Midnight Acid",
-                                pal,
-                                false,
-                                Some(pal.yellow),
-                                None,
-                                Vec2::new(half, bh),
-                                fs - 0.8,
-                            )
-                            .clicked()
-                            {
-                                *act = Some(Action::WelcomeOpenDemo(0));
-                            }
-                            if bevel_button(
-                                ui,
-                                "Neon Circuit",
-                                pal,
-                                false,
-                                Some(pal.lcyan),
-                                None,
-                                Vec2::new(half, bh),
-                                fs - 0.8,
-                            )
-                            .clicked()
-                            {
-                                *act = Some(Action::WelcomeOpenDemo(1));
-                            }
-                        });
-                        if bevel_button(
-                            ui,
-                            "Firebreather",
-                            pal,
-                            false,
-                            Some(pal.lred),
-                            None,
-                            Vec2::new(w0, bh),
-                            fs - 0.8,
-                        )
-                        .clicked()
-                        {
-                            *act = Some(Action::WelcomeOpenDemo(2));
-                        }
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new("DEMOS")
+                                        .font(font_ui_bold(fs - 0.8))
+                                        .color(pal.lblue),
+                                );
+                                ui.horizontal(|ui| {
+                                    let half = (w0 - 4.0) * 0.5;
+                                    if bevel_button(
+                                        ui,
+                                        "Midnight Acid",
+                                        pal,
+                                        false,
+                                        Some(pal.yellow),
+                                        None,
+                                        Vec2::new(half, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::WelcomeOpenDemo(0));
+                                    }
+                                    if bevel_button(
+                                        ui,
+                                        "Neon Circuit",
+                                        pal,
+                                        false,
+                                        Some(pal.lcyan),
+                                        None,
+                                        Vec2::new(half, bh),
+                                        fs - 0.8,
+                                    )
+                                    .clicked()
+                                    {
+                                        *act = Some(Action::WelcomeOpenDemo(1));
+                                    }
+                                });
+                                if bevel_button(
+                                    ui,
+                                    "Firebreather",
+                                    pal,
+                                    false,
+                                    Some(pal.lred),
+                                    None,
+                                    Vec2::new(w0, bh),
+                                    fs - 0.8,
+                                )
+                                .clicked()
+                                {
+                                    *act = Some(Action::WelcomeOpenDemo(2));
+                                }
+                            })
+                            .response
+                            .rect
+                            .height();
                     });
 
                 // Right column: Project templates with descriptions.
@@ -2374,63 +2384,70 @@ pub(super) fn draw_welcome(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(6.0))
                     .show(&mut cols[1], |ui| {
-                        ui.set_min_height(col_h - 14.0);
-                        ui.label(
-                            egui::RichText::new("START NEW FROM TEMPLATE")
-                                .font(font_ui_bold(fs - 0.5))
-                                .color(pal.lblue),
-                        );
-                        ui.add_space(4.0);
-                        let card_h = ((col_h - 46.0) / PROJECT_TEMPLATES.len().max(1) as f32 - 5.0)
-                            .clamp(36.0 * sc, 56.0 * sc);
-                        for (idx, (t_title, t_desc)) in PROJECT_TEMPLATES.iter().enumerate() {
-                            let (rr, resp) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), card_h),
-                                Sense::click(),
-                            );
-                            let is_acid = idx == 1;
-                            let bg = if resp.hovered() {
-                                pal.btn_bg_hover
-                            } else if is_acid {
-                                mix(pal.scope_bg, pal.yellow, 0.12)
-                            } else {
-                                mix(pal.scope_bg, pal.panel_bg, 0.45)
-                            };
-                            let border = if resp.hovered() {
-                                pal.yellow
-                            } else if is_acid {
-                                mix(pal.yellow, pal.panel_line_dim, 0.4)
-                            } else {
-                                pal.panel_line_dim
-                            };
-                            let p = ui.painter();
-                            p.rect_filled(rr, 0.0, bg);
-                            p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, border));
-                            p.text(
-                                Pos2::new(rr.min.x + 8.0, rr.min.y + card_h * 0.34),
-                                Align2::LEFT_CENTER,
-                                *t_title,
-                                font_ui_bold(fs),
-                                if is_acid || resp.hovered() {
-                                    pal.yellow
-                                } else {
-                                    pal.white
-                                },
-                            );
-                            p.text(
-                                Pos2::new(rr.min.x + 8.0, rr.min.y + card_h * 0.70),
-                                Align2::LEFT_CENTER,
-                                *t_desc,
-                                font_ui(fs - 0.8),
-                                mix(pal.lcyan, pal.lgray, 0.45),
-                            );
-                            if resp.clicked() {
-                                *act = Some(Action::WelcomeNewTemplate(idx as u8));
-                            }
-                            ui.add_space(5.0);
-                        }
+                        ui.set_min_height(wel_prev_h.0);
+                        wel_r_h = ui
+                            .vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new("START NEW FROM TEMPLATE")
+                                        .font(font_ui_bold(fs - 0.5))
+                                        .color(pal.lblue),
+                                );
+                                ui.add_space(4.0);
+                                let card_h = (42.0 * sc).round();
+                                for (idx, (t_title, t_desc)) in PROJECT_TEMPLATES.iter().enumerate()
+                                {
+                                    let (rr, resp) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), card_h),
+                                        Sense::click(),
+                                    );
+                                    let is_acid = idx == 1;
+                                    let bg = if resp.hovered() {
+                                        pal.btn_bg_hover
+                                    } else if is_acid {
+                                        mix(pal.scope_bg, pal.yellow, 0.12)
+                                    } else {
+                                        mix(pal.scope_bg, pal.panel_bg, 0.45)
+                                    };
+                                    let border = if resp.hovered() {
+                                        pal.yellow
+                                    } else if is_acid {
+                                        mix(pal.yellow, pal.panel_line_dim, 0.4)
+                                    } else {
+                                        pal.panel_line_dim
+                                    };
+                                    let p = ui.painter();
+                                    p.rect_filled(rr, 0.0, bg);
+                                    p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, border));
+                                    p.text(
+                                        Pos2::new(rr.min.x + 8.0, rr.min.y + card_h * 0.34),
+                                        Align2::LEFT_CENTER,
+                                        *t_title,
+                                        font_ui_bold(fs),
+                                        if is_acid || resp.hovered() {
+                                            pal.yellow
+                                        } else {
+                                            pal.white
+                                        },
+                                    );
+                                    p.text(
+                                        Pos2::new(rr.min.x + 8.0, rr.min.y + card_h * 0.70),
+                                        Align2::LEFT_CENTER,
+                                        *t_desc,
+                                        font_ui(fs - 0.8),
+                                        mix(pal.lcyan, pal.lgray, 0.45),
+                                    );
+                                    if resp.clicked() {
+                                        *act = Some(Action::WelcomeNewTemplate(idx as u8));
+                                    }
+                                    ui.add_space(5.0);
+                                }
+                            })
+                            .response
+                            .rect
+                            .height();
                     });
             });
+            store_sibling_pair_heights(ctx, "lt_welcome_pair_h", wel_prev_h, wel_l_h, wel_r_h);
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -2777,7 +2794,7 @@ pub(super) fn draw_import_notes(
         ctx,
         "lt_dlg_impnotes",
         "IMPORT NOTES",
-        Vec2::new(640.0 * sc, 360.0 * sc),
+        Vec2::new(640.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -2802,7 +2819,7 @@ pub(super) fn draw_import_notes(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_impnotes_scroll")
                         .max_height(252.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 3.0;
                             for line in &lines {
@@ -2881,7 +2898,7 @@ pub(super) fn draw_song_list(
         ctx,
         "lt_dlg_songlist",
         "SONG / SONGS IN FOLDER",
-        Vec2::new(620.0 * sc, 452.0 * sc),
+        Vec2::new(620.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -2985,7 +3002,7 @@ pub(super) fn draw_song_list(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_songlist_scroll")
                         .max_height(256.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             if total == 0 {

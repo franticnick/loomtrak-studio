@@ -55,6 +55,29 @@ pub(super) fn show_modal_frame(
     )
 }
 
+/// Previous-frame natural outer heights `(left, right)` for side-by-side cards
+/// so each card stretches only to the taller sibling and shrinks immediately.
+pub(super) fn sibling_pair_heights(ctx: &egui::Context, key: &str) -> (f32, f32) {
+    ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::new(key)))
+        .unwrap_or((0.0, 0.0))
+}
+
+pub(super) fn store_sibling_pair_heights(
+    ctx: &egui::Context,
+    key: &str,
+    prev: (f32, f32),
+    nat_a: f32,
+    nat_b: f32,
+) {
+    let next = (nat_a.round(), nat_b.round());
+    if (next.0 - prev.0).abs() > 1.0 || (next.1 - prev.1).abs() > 1.0 {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(key), next));
+        ctx.request_repaint();
+    }
+}
+
+const MODAL_ANCHOR_TRACK_ID: &str = "lt_modal_anchor_track";
+
 /// Extended modal frame supporting right-aligned header metadata and optional
 /// draggable title-bar positioning (persisted in `ctx.data` under `drag_id`).
 #[allow(clippy::too_many_arguments)]
@@ -75,6 +98,7 @@ pub(super) fn show_modal_frame_ex(
     let tok = Tokens::from_scale(sc);
     let auto_h = size.y <= 0.0;
     let last_h_id = egui::Id::new((id, "auto_h"));
+    let anchor_id = egui::Id::new((id, "anchor_y"));
     let mw = size.x.min((win.width() - 24.0).max(240.0)).round();
     let mh = if auto_h {
         ctx.data(|d| d.get_temp::<f32>(last_h_id))
@@ -84,10 +108,32 @@ pub(super) fn show_modal_frame_ex(
     } else {
         size.y.min((win.height() - 24.0).max(160.0)).round()
     };
-    let default_pos = Pos2::new(
-        (win.center().x - mw * 0.5).max(8.0).round(),
-        (win.center().y - mh * 0.5).max(8.0).round(),
-    );
+    let centered_y = (win.center().y - mh * 0.5).max(8.0).round();
+    let prev_anchor = if auto_h && drag_id.is_none() {
+        ctx.data(|d| d.get_temp::<(f32, f32, bool)>(anchor_id))
+    } else {
+        None
+    };
+    // Center on open; once settled, keep the top Y pinned so tab bars, titles,
+    // and filter inputs never jump under the cursor when content height changes.
+    let (default_y, next_anchor_settled) = if auto_h && drag_id.is_none() {
+        match prev_anchor {
+            Some((saved_win_h, saved_y, settled)) => {
+                if (saved_win_h - win.height()).abs() > 1.0 || !settled {
+                    (centered_y, true)
+                } else {
+                    (
+                        saved_y.min((win.height() - mh - 12.0).max(8.0)).round(),
+                        true,
+                    )
+                }
+            }
+            None => (centered_y, false),
+        }
+    } else {
+        (centered_y, false)
+    };
+    let default_pos = Pos2::new((win.center().x - mw * 0.5).max(8.0).round(), default_y);
     let mut pos = drag_id
         .and_then(|did| ctx.data(|d| d.get_temp::<Pos2>(did)))
         .unwrap_or(default_pos);
@@ -259,6 +305,9 @@ pub(super) fn show_modal_frame_ex(
             if auto_h {
                 let measured = fresp.response.rect.height().round();
                 ctx.data_mut(|d| d.insert_temp(last_h_id, measured));
+                if (measured - mh).abs() > 1.0 {
+                    ctx.request_repaint();
+                }
             }
         });
 
@@ -266,6 +315,11 @@ pub(super) fn show_modal_frame_ex(
         if next_pos != pos {
             ctx.data_mut(|d| d.insert_temp(did, next_pos));
         }
+    } else if auto_h {
+        ctx.data_mut(|d| {
+            d.insert_temp(anchor_id, (win.height(), pos.y, next_anchor_settled));
+            d.insert_temp(egui::Id::new(MODAL_ANCHOR_TRACK_ID), Some(anchor_id));
+        });
     }
 
     (closed, help_clicked)
@@ -287,6 +341,19 @@ pub fn draw_active_dialog(
     }
     if !matches!(&app.dialog, Some(Dialog::SoundLab(st)) if st.preset_save_prompt.is_some()) {
         ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SL_SAVE_FOCUS_INIT_ID)));
+    }
+
+    let track_key = egui::Id::new(MODAL_ANCHOR_TRACK_ID);
+    let disc_key = egui::Id::new("lt_modal_last_disc");
+    let cur_disc = app.dialog.as_ref().map(std::mem::discriminant);
+    let prev_disc = ctx.data(|d| d.get_temp::<Option<std::mem::Discriminant<Dialog>>>(disc_key));
+    if prev_disc != Some(cur_disc) {
+        if let Some(Some(old_anchor)) =
+            ctx.data_mut(|d| d.remove_temp::<Option<egui::Id>>(track_key))
+        {
+            ctx.data_mut(|d| d.remove_temp::<(f32, f32, bool)>(old_anchor));
+        }
+        ctx.data_mut(|d| d.insert_temp(disc_key, cur_disc));
     }
 
     let Some(dialog) = app.dialog.clone() else {

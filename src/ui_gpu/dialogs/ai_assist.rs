@@ -147,6 +147,9 @@ pub(super) fn draw_ai_assist(
     let mut resize_reset = false;
     let mut prompt_resize_delta = 0.0_f32;
     let mut prompt_resize_reset = false;
+    let below_chat_key = egui::Id::new("lt_ai_below_chat_h");
+    let mut chat_bottom_y: Option<f32> = None;
+    let mut chat_overhead = 0.0_f32;
 
     let (closed, help) = show_modal_frame_ex(
         ctx,
@@ -294,13 +297,16 @@ pub(super) fn draw_ai_assist(
 
             ui.add_enabled_ui(!has_pending_write, |ui| {
             if tab == AiTab::Chat {
-                // Compute chat height dynamically so resizing the modal or prompt box
-                // keeps every control cleanly aligned with zero dead space.
-                let fixed_below_chat = prompt_h + (if has_pending_write { 10.0 } else { 114.0 }) * sc;
-                let chat_h = (ui.available_height() - fixed_below_chat).max(72.0 * sc);
+                // Measure exact height below the chat log from the previous frame so
+                // resizing the modal, prompt box, or DPI never leaves dead bottom space.
+                let cached_below = ctx
+                    .data(|d| d.get_temp::<f32>(below_chat_key))
+                    .unwrap_or(prompt_h + 52.0 + 36.0 * sc);
+                let chat_h = (ui.available_height() - cached_below).max(72.0 * sc);
+                let chat_top_y = ui.cursor().top();
 
                 // Selectable chat log with YOU > / AI > accent bars.
-                egui::Frame::none()
+                let chat_frame = egui::Frame::none()
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(4.0))
@@ -358,6 +364,8 @@ pub(super) fn draw_ai_assist(
                                 }
                             });
                     });
+                chat_bottom_y = Some(chat_frame.response.rect.max.y);
+                chat_overhead = (chat_frame.response.rect.max.y - chat_top_y - chat_h).max(0.0);
 
                 // Live progress / tok/s / setup status strip + OPEN SETTINGS CTA.
                 ui.add_space(4.0);
@@ -701,7 +709,7 @@ pub(super) fn draw_ai_assist(
 
             // Footer with shortcut hint, char count, CLOSE, and window resize grip.
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            let footer_resp = ui.horizontal(|ui| {
                 let footer_hint = if tab == AiTab::Chat {
                     format!(
                         "{} chars · Enter send · Shift+Enter newline · Ctrl+V paste",
@@ -760,6 +768,15 @@ pub(super) fn draw_ai_assist(
                     }
                 });
             });
+            if let Some(c_bot) = chat_bottom_y {
+                let below = (footer_resp.response.rect.max.y - c_bot).max(0.0);
+                let measured = (below + chat_overhead).round();
+                let prev = ctx.data(|d| d.get_temp::<f32>(below_chat_key));
+                if prev.is_none_or(|p| (p - measured).abs() > 1.0) {
+                    ctx.data_mut(|d| d.insert_temp(below_chat_key, measured));
+                    ctx.request_repaint();
+                }
+            }
         },
     );
 

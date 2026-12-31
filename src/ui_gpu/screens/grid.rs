@@ -7,7 +7,7 @@
 //!   FX & Acid A/S badges)
 //! - Horizontal LOOM3 Acid 303-style sequencer with live vector rotary knobs
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -36,9 +36,56 @@ use crate::ui_gpu::widgets::{
 
 const PALETTE_POS_ID: &str = "lt_grid_palette_pos";
 const NOTE_BTN_RECT_ID: &str = "lt_grid_note_btn_rect";
-const PENDING_TOGGLE_ID: &str = "lt_grid_pending_toggle";
 const DRAG_SEL_ID: &str = "lt_grid_drag_sel";
-const DBL_CLICK_WINDOW: Duration = Duration::from_millis(240);
+const VEL_DRAG_ID: &str = "lt_grid_vel_drag";
+const INSPECT_FX_DRAG_ID: &str = "lt_grid_inspect_fx_drag";
+const INSPECT_FX_POPUP_ID: &str = "lt_grid_inspect_fx_popup";
+
+#[derive(Clone)]
+struct InspectFxDrag {
+    pat_idx: usize,
+    before_pat: crate::model::Pattern,
+    changed: bool,
+}
+
+impl Default for InspectFxDrag {
+    fn default() -> Self {
+        Self {
+            pat_idx: 0,
+            before_pat: crate::model::Pattern::new(1, 1),
+            changed: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct GridVelDrag {
+    page: usize,
+    col: usize,
+    step: usize,
+    pat_idx: usize,
+    grid_idx: usize,
+    cell_rect: Rect,
+    before_pat: Option<crate::model::Pattern>,
+    last_level: u8,
+    changed: bool,
+}
+
+impl Default for GridVelDrag {
+    fn default() -> Self {
+        Self {
+            page: 0,
+            col: 0,
+            step: 0,
+            pat_idx: 0,
+            grid_idx: 0,
+            cell_rect: Rect::NOTHING,
+            before_pat: None,
+            last_level: 1,
+            changed: false,
+        }
+    }
+}
 
 fn take_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
@@ -1290,25 +1337,6 @@ fn draw_grid_setup(
 
 // ── Vertical Step Sequencer View ────────────────────────────────────────────
 
-#[derive(Clone, Copy)]
-struct PendingToggle {
-    page: usize,
-    col: usize,
-    row: usize,
-    at: Instant,
-}
-
-impl Default for PendingToggle {
-    fn default() -> Self {
-        Self {
-            page: 0,
-            col: 0,
-            row: 0,
-            at: Instant::now(),
-        }
-    }
-}
-
 fn draw_grid_editor(
     ui: &mut Ui,
     inner: Rect,
@@ -1346,23 +1374,6 @@ fn draw_grid_editor(
         (0, 0)
     };
     let sel_bounds = app.grid_sel.map(|s| s.bounds());
-
-    // Commit any deferred single-click toggle on a lit cell once the double-click window passes.
-    if let Some(pending) = ui
-        .ctx()
-        .data(|d| d.get_temp::<PendingToggle>(egui::Id::new(PENDING_TOGGLE_ID)))
-    {
-        if pending.at.elapsed() >= DBL_CLICK_WINDOW {
-            ui.ctx()
-                .data_mut(|d| d.remove_temp::<PendingToggle>(egui::Id::new(PENDING_TOGGLE_ID)));
-            app.grid_page = pending.page;
-            app.grid_toggle_step(pending.col, pending.row);
-            dirty = true;
-        } else {
-            ui.ctx()
-                .request_repaint_after(DBL_CLICK_WINDOW.saturating_sub(pending.at.elapsed()));
-        }
-    }
 
     let sel_cell = grid_dom::read_step_data(module, grid_idx, pat_idx, sel_col, page, sel_row);
     let sel_has_fx = sel_cell.effect != 0 || sel_cell.param != 0;
@@ -1566,11 +1577,6 @@ fn draw_grid_editor(
                 .data_mut(|d| d.insert_temp(egui::Id::new(NOTE_BTN_RECT_ID), note_resp.rect));
             if note_resp.clicked() {
                 act = Some(Action::GridNotePickerOpen);
-            }
-            if bevel_button(ui, "FX", pal, sel_has_fx, None, None, Vec2::new(0.0, bh), fs - 1.0)
-                .clicked()
-            {
-                act = Some(Action::GridFxOpen);
             }
             let playing_grid = eng.playing && eng.preview_grid_only;
             if bevel_button(
@@ -1858,8 +1864,9 @@ fn draw_grid_editor(
         let play_page = playing_pattern.then_some(eng.row / grid_dom::GRID_STEPS);
         let play_step = playing_pattern.then_some(eng.row % grid_dom::GRID_STEPS);
 
+        let inspector_h = (60.0 * sc).round();
         let hint_h = (28.0 * sc).round();
-        let grid_avail_h = (ui.available_height() - hint_h).max(160.0);
+        let grid_avail_h = (ui.available_height() - inspector_h - hint_h - 8.0).max(150.0);
         let head_h = (28.0 * sc).round();
         let row_h = ((grid_avail_h - head_h - 4.0) / grid_dom::GRID_STEPS as f32)
             .clamp(14.0, 26.0)
@@ -1901,6 +1908,7 @@ fn draw_grid_editor(
         let primary_released = ui.input(|i| i.pointer.any_released());
 
         let scroll_out = sa.show(&mut g_ui, |ui| {
+            let grid_w = (gutter_w + col_w * vis_cols.len() as f32 - 2.0).max(gutter_w);
             let total_w = (gutter_w + col_w * vis_cols.len() as f32).max(g_outer.width() - 6.0);
             let total_h = head_h + row_h * grid_dom::GRID_STEPS as f32 + 2.0;
             let (area, _) = ui.allocate_exact_size(Vec2::new(total_w, total_h), Sense::hover());
@@ -2031,22 +2039,22 @@ fn draw_grid_editor(
                 let beat_group = (step / 4) % 2 == 0;
                 let ry = area.min.y + head_h + step as f32 * row_h;
 
-                // Full-row highlight across entire width (live playhead / active cursor row)
+                // Row highlight across the actual grid columns only.
                 if is_play_row {
                     p.rect_filled(
-                        Rect::from_min_size(Pos2::new(area.min.x, ry), Vec2::new(total_w, row_h)),
+                        Rect::from_min_size(Pos2::new(area.min.x, ry), Vec2::new(grid_w, row_h)),
                         0.0,
                         pal.play_row_bg,
                     );
                 } else if is_sel_row {
                     p.rect_filled(
-                        Rect::from_min_size(Pos2::new(area.min.x, ry), Vec2::new(total_w, row_h)),
+                        Rect::from_min_size(Pos2::new(area.min.x, ry), Vec2::new(grid_w, row_h)),
                         0.0,
                         mix(pal.scope_bg, pal.select_bg, 0.30),
                     );
                 } else if beat_group {
                     p.rect_filled(
-                        Rect::from_min_size(Pos2::new(area.min.x, ry), Vec2::new(total_w, row_h)),
+                        Rect::from_min_size(Pos2::new(area.min.x, ry), Vec2::new(grid_w, row_h)),
                         0.0,
                         mix(pal.scope_bg, pal.row_beat, 0.22),
                     );
@@ -2056,7 +2064,7 @@ fn draw_grid_editor(
                 if step > 0 && is_beat {
                     let dy = snap_px(ry - 0.75, ppp) + 0.5;
                     p.line_segment(
-                        [Pos2::new(area.min.x, dy), Pos2::new(area.min.x + total_w, dy)],
+                        [Pos2::new(area.min.x, dy), Pos2::new(area.min.x + grid_w, dy)],
                         Stroke::new(
                             1.0_f32,
                             if step == 8 {
@@ -2372,11 +2380,8 @@ fn draw_grid_editor(
                         p.rect_stroke(cr.shrink(0.5), 0.0, Stroke::new(2.0_f32, pal.yellow));
                     }
 
-                    // Pointer interactions: Shift+drag block select, click-to-paste, drag paint, double-click clear.
+                    // Pointer interactions: Shift+drag block select, click empty to paint, click lit to select, drag lit to scrub velocity.
                     if valid && resp.drag_started() {
-                        ui.ctx().data_mut(|d| {
-                            d.remove_temp::<PendingToggle>(egui::Id::new(PENDING_TOGGLE_ID));
-                        });
                         if shift_down {
                             let (anchor_col, anchor_row) = match app.grid_sel {
                                 Some(sel) if vc.page == page => (sel.anchor_col, sel.anchor_row),
@@ -2395,16 +2400,66 @@ fn draw_grid_editor(
                             ui.ctx()
                                 .data_mut(|d| d.insert_temp(egui::Id::new(DRAG_SEL_ID), true));
                             dirty = true;
+                        } else if on && !is_off {
+                            let cur_level = step_data.level.clamp(1, grid_dom::GRID_VEL_LEVELS);
+                            let before_pat = eng.module.patterns.get(pat_idx).cloned();
+                            let start_pos = resp.interact_pointer_pos().unwrap_or(cr.center());
+                            let inner_min_x = cr.min.x + 3.0;
+                            let inner_w = (cr.width() - 6.0).max(6.0);
+                            let f = ((start_pos.x - inner_min_x) / inner_w).clamp(0.0, 1.0);
+                            let level = (1.0 + f * (grid_dom::GRID_VEL_LEVELS - 1) as f32)
+                                .round()
+                                .clamp(1.0, grid_dom::GRID_VEL_LEVELS as f32)
+                                as u8;
+                            let mut changed = false;
+                            if level != cur_level {
+                                let delta = level as i32 - cur_level as i32;
+                                let mut e = app.lock();
+                                changed = grid_dom::adjust_velocity_area(
+                                    &mut e.module,
+                                    grid_idx,
+                                    pat_idx,
+                                    vc.page,
+                                    vc.col,
+                                    vc.col,
+                                    step,
+                                    step,
+                                    delta,
+                                ) > 0;
+                            }
+                            app.grid_page = vc.page;
+                            app.grid_col = vc.col;
+                            app.grid_row = step;
+                            if changed {
+                                app.set_status(format!(
+                                    "GRID step velocity {level}/{} (volume {:02X})",
+                                    grid_dom::GRID_VEL_LEVELS,
+                                    grid_dom::velocity_byte(level)
+                                ));
+                            }
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::new(VEL_DRAG_ID),
+                                    GridVelDrag {
+                                        page: vc.page,
+                                        col: vc.col,
+                                        step,
+                                        pat_idx,
+                                        grid_idx,
+                                        cell_rect: cr,
+                                        before_pat,
+                                        last_level: level,
+                                        changed,
+                                    },
+                                );
+                            });
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                            dirty = true;
                         } else {
                             app.grid_page = vc.page;
                             app.grid_begin_paint_drag(vc.col, step);
                             dirty = true;
                         }
-                    } else if valid && resp.double_clicked() {
-                        ui.ctx().data_mut(|d| {
-                            d.remove_temp::<PendingToggle>(egui::Id::new(PENDING_TOGGLE_ID));
-                        });
-                        erase_cell = Some((vc.page, vc.col, step));
                     } else if valid && resp.clicked() {
                         if shift_down {
                             let (anchor_col, anchor_row) = match app.grid_sel {
@@ -2424,54 +2479,15 @@ fn draw_grid_editor(
                         } else if app.grid_sel.is_some() && app.grid_clip.is_some() {
                             paste_cell = Some((vc.page, vc.col, step));
                         } else if on {
-                            // Defer single-click toggle on lit cells so double-click clears cleanly without toggling first.
-                            let prev = ui.ctx().data(|d| {
-                                d.get_temp::<PendingToggle>(egui::Id::new(PENDING_TOGGLE_ID))
-                            });
-                            if let Some(p) = prev {
-                                if p.page == vc.page
-                                    && p.col == vc.col
-                                    && p.row == step
-                                    && p.at.elapsed() <= Duration::from_millis(400)
-                                {
-                                    ui.ctx().data_mut(|d| {
-                                        d.remove_temp::<PendingToggle>(egui::Id::new(
-                                            PENDING_TOGGLE_ID,
-                                        ));
-                                    });
-                                    erase_cell = Some((vc.page, vc.col, step));
-                                } else {
-                                    // Flush the previous pending cell toggle immediately.
-                                    app.grid_page = p.page;
-                                    app.grid_toggle_step(p.col, p.row);
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(
-                                            egui::Id::new(PENDING_TOGGLE_ID),
-                                            PendingToggle {
-                                                page: vc.page,
-                                                col: vc.col,
-                                                row: step,
-                                                at: Instant::now(),
-                                            },
-                                        );
-                                    });
-                                    ui.ctx().request_repaint_after(DBL_CLICK_WINDOW);
-                                    dirty = true;
-                                }
-                            } else {
-                                ui.ctx().data_mut(|d| {
-                                    d.insert_temp(
-                                        egui::Id::new(PENDING_TOGGLE_ID),
-                                        PendingToggle {
-                                            page: vc.page,
-                                            col: vc.col,
-                                            row: step,
-                                            at: Instant::now(),
-                                        },
-                                    );
-                                });
-                                ui.ctx().request_repaint_after(DBL_CLICK_WINDOW);
+                            // Select lit cells on click so the bottom inspector focuses them;
+                            // delete with Delete / Backspace (or CLR STEP).
+                            if app.grid_sel.is_some() {
+                                app.grid_sel = None;
                             }
+                            app.grid_page = vc.page;
+                            app.grid_col = vc.col;
+                            app.grid_row = step;
+                            dirty = true;
                         } else {
                             if app.grid_sel.is_some() {
                                 app.grid_sel = None;
@@ -2508,25 +2524,96 @@ fn draw_grid_editor(
                         }
                     }
                 }
-                // Crisp subtle playhead top/bottom guide lines across the full row.
+                // Crisp subtle playhead top/bottom guide lines across the grid columns.
                 if is_play_row {
                     let play_edge = Stroke::new(1.0_f32, mix(pal.lred, pal.yellow, 0.35));
                     let py0 = snap_px(ry, ppp) + 0.5;
                     let py1 = snap_px(ry + row_h - 1.5, ppp) - 0.5;
                     p.line_segment(
-                        [Pos2::new(area.min.x, py0), Pos2::new(area.min.x + total_w, py0)],
+                        [Pos2::new(area.min.x, py0), Pos2::new(area.min.x + grid_w, py0)],
                         play_edge,
                     );
                     p.line_segment(
-                        [Pos2::new(area.min.x, py1), Pos2::new(area.min.x + total_w, py1)],
+                        [Pos2::new(area.min.x, py1), Pos2::new(area.min.x + grid_w, py1)],
                         play_edge,
                     );
                 }
             }
         });
 
-        // Continue / finish active Shift+drag block selection or plain drag step paint.
-        if app.grid_drag_active && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(DRAG_SEL_ID))).unwrap_or(false) {
+        // Continue / finish active click-and-slide velocity scrub on a lit cell.
+        let vel_drag_id = egui::Id::new(VEL_DRAG_ID);
+        if let Some(mut vd) = ui.ctx().data(|d| d.get_temp::<GridVelDrag>(vel_drag_id)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                let inner_min_x = vd.cell_rect.min.x + 3.0;
+                let inner_w = (vd.cell_rect.width() - 6.0).max(6.0);
+                let f = ((pos.x - inner_min_x) / inner_w).clamp(0.0, 1.0);
+                let level = (1.0 + f * (grid_dom::GRID_VEL_LEVELS - 1) as f32)
+                    .round()
+                    .clamp(1.0, grid_dom::GRID_VEL_LEVELS as f32) as u8;
+                if level != vd.last_level {
+                    let delta = level as i32 - vd.last_level as i32;
+                    let did = {
+                        let mut e = app.lock();
+                        grid_dom::adjust_velocity_area(
+                            &mut e.module,
+                            vd.grid_idx,
+                            vd.pat_idx,
+                            vd.page,
+                            vd.col,
+                            vd.col,
+                            vd.step,
+                            vd.step,
+                            delta,
+                        ) > 0
+                    };
+                    if did {
+                        vd.last_level = level;
+                        vd.changed = true;
+                        app.set_status(format!(
+                            "GRID step velocity {level}/{} (volume {:02X})",
+                            grid_dom::GRID_VEL_LEVELS,
+                            grid_dom::velocity_byte(level)
+                        ));
+                        dirty = true;
+                    }
+                }
+            }
+            // Live floating V1..V8 badge above the scrubbed cell.
+            let badge_pos = Pos2::new(
+                vd.cell_rect.center().x - 18.0 * sc,
+                (vd.cell_rect.min.y - 20.0 * sc).max(4.0),
+            );
+            egui::Area::new(ui.id().with("grid_vel_drag_badge"))
+                .order(egui::Order::Tooltip)
+                .interactable(false)
+                .fixed_pos(badge_pos)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::none()
+                        .fill(pal.panel_bg)
+                        .stroke(Stroke::new(1.0_f32, pal.yellow))
+                        .inner_margin(egui::Margin::symmetric(5.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("V{}", vd.last_level))
+                                    .font(font_mono((mono_fs - 0.5).max(8.5)))
+                                    .color(pal.yellow),
+                            );
+                        });
+                });
+            if primary_released {
+                ui.ctx().data_mut(|d| d.remove_temp::<GridVelDrag>(vel_drag_id));
+                if vd.changed {
+                    if let Some(before) = vd.before_pat {
+                        app.push_undo_labeled(vd.pat_idx, &before, "GRID velocity");
+                    }
+                    dirty = true;
+                }
+            } else {
+                ui.ctx().data_mut(|d| d.insert_temp(vel_drag_id, vd));
+            }
+        } else if app.grid_drag_active && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(DRAG_SEL_ID))).unwrap_or(false) {
             if let Some((hpage, hcol, hstep)) = hovered_cell {
                 if hpage == app.grid_page {
                     if let Some(sel) = app.grid_sel.as_mut() {
@@ -2605,6 +2692,845 @@ fn draw_grid_editor(
             }
         }
 
+        // Always-on bottom Step Inspector strip (Note, Velocity, live FX Assist controls).
+        ui.add_space(4.0);
+        let sel_ch_idx = grid.channel_for_column(sel_col);
+        let sel_pat_row = grid_dom::step_row(page, sel_row);
+        let sel_valid_row = sel_pat_row < rows;
+        let sel_note_ok = sel_cell.on && sel_cell.note != NOTE_OFF && sel_cell.note > 0;
+        let fx_defs = fx_assist::defs();
+        let cur_def_idx = sel_has_fx
+            .then(|| fx_assist::find_def_for(sel_cell.effect, sel_cell.param))
+            .flatten();
+        let mut set_fx_req: Option<(u8, u8, bool, &'static str)> = None;
+        let mut fx_drag_started = false;
+        let mut fx_drag_stopped = false;
+        let mut note_step_req: Option<i32> = None;
+        let mut vel_set_req: Option<u8> = None;
+        let mut fx_box_rect = Rect::NOTHING;
+        let fx_popup_key = egui::Id::new(INSPECT_FX_POPUP_ID);
+        let mut fx_popup_open = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(fx_popup_key))
+            .unwrap_or(false);
+
+        egui::Frame::none()
+            .fill(pal.panel_bg)
+            .stroke(Stroke::new(
+                1.0_f32,
+                if sel_has_fx {
+                    mix(pal.panel_line, pal.lcyan, 0.55)
+                } else {
+                    pal.panel_line
+                },
+            ))
+            .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+            .show(ui, |ui| {
+                ui.set_width((ui.available_width()).max(200.0));
+                ui.set_min_height((inspector_h - 10.0).max(40.0));
+                let row_bh = (19.0 * sc).round();
+                let small_fs = (fs - 1.4).max(8.2);
+
+                // Row 1: Step badge · Note stepper · V1..V8 velocity pills · FX cycle · ALL FX… · CLR
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "CH{:02} · S{:02} ({sel_row:02X})",
+                            sel_ch_idx + 1,
+                            sel_row + 1
+                        ))
+                        .font(font_mono((mono_fs - 0.6).max(8.2)))
+                        .color(pal.yellow),
+                    );
+                    ui.add_space(4.0);
+
+                    // NOTE stepper (only active on lit non-OFF steps)
+                    ui.label(
+                        egui::RichText::new("NOTE")
+                            .font(font_ui_bold(small_fs - 0.4))
+                            .color(if sel_note_ok { pal.lblue } else { pal.dgray }),
+                    );
+                    if bevel_button(
+                        ui,
+                        "<",
+                        pal,
+                        false,
+                        Some(if sel_note_ok { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(16.0 * sc, row_bh),
+                        small_fs,
+                    )
+                    .clicked()
+                        && sel_note_ok
+                    {
+                        note_step_req = Some(-1);
+                    }
+                    let note_disp = if sel_cell.note == NOTE_OFF {
+                        "OFF".to_string()
+                    } else if sel_note_ok {
+                        note_to_string(sel_cell.note)
+                    } else {
+                        "---".to_string()
+                    };
+                    let (nr, _) =
+                        ui.allocate_exact_size(Vec2::new(32.0 * sc, row_bh), Sense::hover());
+                    let np = ui.painter();
+                    np.rect_filled(nr, 0.0, pal.scope_bg);
+                    np.rect_stroke(nr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                    np.text(
+                        nr.center(),
+                        Align2::CENTER_CENTER,
+                        note_disp,
+                        font_mono((mono_fs - 0.8).max(8.0)),
+                        if sel_cell.note == NOTE_OFF {
+                            pal.lred
+                        } else if sel_note_ok {
+                            pal.lcyan
+                        } else {
+                            pal.dgray
+                        },
+                    );
+                    if bevel_button(
+                        ui,
+                        ">",
+                        pal,
+                        false,
+                        Some(if sel_note_ok { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(16.0 * sc, row_bh),
+                        small_fs,
+                    )
+                    .clicked()
+                        && sel_note_ok
+                    {
+                        note_step_req = Some(1);
+                    }
+
+                    ui.add_space(6.0);
+                    // V1..V8 velocity pills
+                    let vel_ok = sel_cell.on && sel_cell.note != NOTE_OFF;
+                    ui.label(
+                        egui::RichText::new("VEL")
+                            .font(font_ui_bold(small_fs - 0.4))
+                            .color(if vel_ok { pal.lblue } else { pal.dgray }),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 1.5;
+                        for lvl in 1..=grid_dom::GRID_VEL_LEVELS {
+                            let is_cur_v = vel_ok && sel_cell.level == lvl;
+                            let is_fill = vel_ok && sel_cell.level >= lvl;
+                            let fg = if !vel_ok {
+                                pal.dgray
+                            } else if is_cur_v {
+                                pal.black
+                            } else if is_fill {
+                                pal.yellow
+                            } else {
+                                pal.lgray
+                            };
+                            let bg = is_cur_v
+                                .then_some(pal.yellow)
+                                .or_else(|| is_fill.then_some(mix(pal.scope_bg, pal.yellow, 0.22)));
+                            if bevel_button(
+                                ui,
+                                &format!("{lvl}"),
+                                pal,
+                                is_cur_v,
+                                Some(fg),
+                                bg,
+                                Vec2::new(15.0 * sc, row_bh),
+                                small_fs - 0.6,
+                            )
+                            .clicked()
+                                && vel_ok
+                                && sel_cell.level != lvl
+                            {
+                                vel_set_req = Some(lvl);
+                            }
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    // FX selector stepper
+                    ui.label(
+                        egui::RichText::new("FX")
+                            .font(font_ui_bold(small_fs - 0.4))
+                            .color(if sel_has_fx { pal.lcyan } else { pal.lblue }),
+                    );
+                    if bevel_button(
+                        ui,
+                        "<",
+                        pal,
+                        false,
+                        Some(if sel_valid_row { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(16.0 * sc, row_bh),
+                        small_fs,
+                    )
+                    .clicked()
+                        && sel_valid_row
+                        && !fx_defs.is_empty()
+                    {
+                        let next_idx = match cur_def_idx {
+                            Some(0) => None,
+                            Some(i) => Some(i - 1),
+                            None => Some(fx_defs.len() - 1),
+                        };
+                        if let Some(ni) = next_idx {
+                            let d = &fx_defs[ni];
+                            set_fx_req = Some((d.effect, d.default_param, true, "GRID FX"));
+                        } else {
+                            set_fx_req = Some((0, 0, true, "clear GRID FX"));
+                        }
+                    }
+                    let fx_lbl = if let Some(di) = cur_def_idx {
+                        let d = &fx_defs[di];
+                        format!("{} {}", grid_fx_code(sel_cell.effect, sel_cell.param), d.name)
+                    } else if sel_has_fx {
+                        grid_fx_code(sel_cell.effect, sel_cell.param)
+                    } else {
+                        "NONE".to_string()
+                    };
+                    let fx_col = cur_def_idx
+                        .map(|di| mapped(app.theme, fx_assist::category_color(fx_defs[di].category)))
+                        .unwrap_or(pal.dgray);
+                    let (fr, f_resp) = ui.allocate_exact_size(
+                        Vec2::new(124.0 * sc, row_bh),
+                        Sense::click(),
+                    );
+                    fx_box_rect = fr;
+                    let fp = ui.painter();
+                    fp.rect_filled(
+                        fr,
+                        0.0,
+                        if fx_popup_open {
+                            pal.select_bg
+                        } else if f_resp.hovered() {
+                            pal.btn_bg_hover
+                        } else {
+                            pal.scope_bg
+                        },
+                    );
+                    fp.rect_stroke(
+                        fr,
+                        0.0,
+                        Stroke::new(
+                            1.0_f32,
+                            if fx_popup_open || f_resp.hovered() {
+                                pal.yellow
+                            } else if sel_has_fx {
+                                fx_col
+                            } else {
+                                pal.panel_line_dim
+                            },
+                        ),
+                    );
+                    let text_clip = Rect::from_min_max(
+                        fr.min + Vec2::new(4.0, 1.0),
+                        Pos2::new(fr.max.x - 14.0, fr.max.y - 1.0),
+                    );
+                    fp.with_clip_rect(text_clip).text(
+                        Pos2::new(text_clip.center().x, fr.center().y),
+                        Align2::CENTER_CENTER,
+                        fx_lbl,
+                        font_mono((mono_fs - 0.8).max(8.0)),
+                        if f_resp.hovered() || fx_popup_open {
+                            pal.yellow
+                        } else if sel_has_fx {
+                            fx_col
+                        } else {
+                            pal.dgray
+                        },
+                    );
+                    // Small vector dropdown chevron on the right edge.
+                    let cx = fr.max.x - 7.5;
+                    let cy = fr.center().y;
+                    let chev_col = if f_resp.hovered() || fx_popup_open {
+                        pal.yellow
+                    } else {
+                        pal.lgray
+                    };
+                    fp.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(cx - 3.0, cy - 1.5),
+                            Pos2::new(cx + 3.0, cy - 1.5),
+                            Pos2::new(cx, cy + 2.0),
+                        ],
+                        chev_col,
+                        Stroke::NONE,
+                    ));
+                    if f_resp.hovered() {
+                        app.hover_hint = Some(
+                            "Click to choose an effect · Use < > to cycle · Shift+Enter for full FX Assist"
+                                .to_string(),
+                        );
+                    }
+                    if f_resp.clicked() && sel_valid_row && !fx_defs.is_empty() {
+                        fx_popup_open = !fx_popup_open;
+                        ui.ctx()
+                            .data_mut(|d| d.insert_temp(fx_popup_key, fx_popup_open));
+                        dirty = true;
+                    }
+                    if bevel_button(
+                        ui,
+                        ">",
+                        pal,
+                        false,
+                        Some(if sel_valid_row { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(16.0 * sc, row_bh),
+                        small_fs,
+                    )
+                    .clicked()
+                        && sel_valid_row
+                        && !fx_defs.is_empty()
+                    {
+                        let next_idx = match cur_def_idx {
+                            Some(i) if i + 1 < fx_defs.len() => Some(i + 1),
+                            Some(_) => None,
+                            None => Some(0),
+                        };
+                        if let Some(ni) = next_idx {
+                            let d = &fx_defs[ni];
+                            set_fx_req = Some((d.effect, d.default_param, true, "GRID FX"));
+                        } else {
+                            set_fx_req = Some((0, 0, true, "clear GRID FX"));
+                        }
+                    }
+                    if sel_has_fx
+                        && bevel_button(
+                            ui,
+                            "CLR FX",
+                            pal,
+                            false,
+                            Some(pal.lred),
+                            None,
+                            Vec2::new(0.0, row_bh),
+                            small_fs,
+                        )
+                        .clicked()
+                    {
+                        set_fx_req = Some((0, 0, true, "clear GRID FX"));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_clear = sel_valid_row && (sel_cell.on || sel_has_fx);
+                        if bevel_button(
+                            ui,
+                            "CLR STEP",
+                            pal,
+                            false,
+                            Some(if can_clear { pal.lred } else { pal.dgray }),
+                            None,
+                            Vec2::new(0.0, row_bh),
+                            small_fs,
+                        )
+                        .clicked()
+                            && can_clear
+                        {
+                            erase_cell = Some((page, sel_col, sel_row));
+                        }
+                    });
+                });
+
+                ui.add_space(4.0);
+
+                // Row 2: Live FX parameter slider(s) + quick preset chips (or starter chips when empty).
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    if let Some(di) = cur_def_idx {
+                        let def = &fx_defs[di];
+                        let cat_col = mapped(app.theme, fx_assist::category_color(def.category));
+                        for (ci, cdef) in def.controls.iter().enumerate() {
+                            let val = cdef.field.get(sel_cell.param);
+                            let max_v = cdef.field.max().max(1);
+                            let step_v = cdef.step.max(1) as i32;
+                            let vtxt = fx_assist::format_control_value(def, cdef, val);
+                            ui.label(
+                                egui::RichText::new(cdef.label)
+                                    .font(font_ui_bold(small_fs - 0.3))
+                                    .color(cat_col),
+                            );
+                            if bevel_button(
+                                ui,
+                                "-",
+                                pal,
+                                false,
+                                None,
+                                None,
+                                Vec2::new(18.0 * sc, row_bh - 2.0),
+                                small_fs,
+                            )
+                            .clicked()
+                            {
+                                let nv = (val as i32 - step_v).clamp(0, max_v as i32) as u8;
+                                let np = cdef.field.set(sel_cell.param, nv);
+                                set_fx_req = Some((def.effect, np, true, "GRID FX"));
+                            }
+                            let sl_w = (if def.controls.len() > 1 { 88.0 } else { 150.0 }) * sc;
+                            let (sr, s_resp) = ui.allocate_exact_size(
+                                Vec2::new(sl_w, (13.0 * sc).round()),
+                                Sense::click_and_drag(),
+                            );
+                            let sp = ui.painter();
+                            sp.rect_filled(sr, 0.0, pal.scope_bg);
+                            sp.rect_stroke(
+                                sr,
+                                0.0,
+                                Stroke::new(
+                                    1.0_f32,
+                                    if s_resp.hovered() || s_resp.dragged() {
+                                        pal.yellow
+                                    } else {
+                                        pal.panel_line_dim
+                                    },
+                                ),
+                            );
+                            let frac = (val as f32 / max_v as f32).clamp(0.0, 1.0);
+                            let fill_w = (frac * (sr.width() - 2.0)).round();
+                            if fill_w > 0.0 {
+                                sp.rect_filled(
+                                    Rect::from_min_size(
+                                        Pos2::new(sr.min.x + 1.0, sr.min.y + 1.0),
+                                        Vec2::new(fill_w, sr.height() - 2.0),
+                                    ),
+                                    0.0,
+                                    mix(pal.scope_bg, cat_col, 0.72),
+                                );
+                            }
+                            let tx = (sr.min.x + fill_w - 2.0).clamp(sr.min.x, sr.max.x - 4.0);
+                            sp.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(tx, sr.min.y - 1.0),
+                                    Vec2::new(4.0, sr.height() + 2.0),
+                                ),
+                                0.0,
+                                pal.yellow,
+                            );
+                            if s_resp.drag_started() {
+                                fx_drag_started = true;
+                            }
+                            if s_resp.clicked() || s_resp.dragged() {
+                                if let Some(pos) = s_resp.interact_pointer_pos() {
+                                    let f = ((pos.x - sr.min.x) / sr.width().max(1.0))
+                                        .clamp(0.0, 1.0);
+                                    let raw = (f * max_v as f32).round() as i32;
+                                    let snapped = ((raw + step_v / 2) / step_v) * step_v;
+                                    let nv = snapped.clamp(0, max_v as i32) as u8;
+                                    let np = cdef.field.set(sel_cell.param, nv);
+                                    if np != sel_cell.param {
+                                        let push_undo = !s_resp.dragged()
+                                            && !ui.ctx().data(|d| {
+                                                d.get_temp::<InspectFxDrag>(egui::Id::new(
+                                                    INSPECT_FX_DRAG_ID,
+                                                ))
+                                                .is_some()
+                                            });
+                                        set_fx_req =
+                                            Some((def.effect, np, push_undo, "GRID FX"));
+                                    }
+                                }
+                            }
+                            if s_resp.drag_stopped() {
+                                fx_drag_stopped = true;
+                            }
+                            if bevel_button(
+                                ui,
+                                "+",
+                                pal,
+                                false,
+                                None,
+                                None,
+                                Vec2::new(18.0 * sc, row_bh - 2.0),
+                                small_fs,
+                            )
+                            .clicked()
+                            {
+                                let nv = (val as i32 + step_v).clamp(0, max_v as i32) as u8;
+                                let np = cdef.field.set(sel_cell.param, nv);
+                                set_fx_req = Some((def.effect, np, true, "GRID FX"));
+                            }
+                            ui.label(
+                                egui::RichText::new(vtxt)
+                                    .font(font_mono((mono_fs - 1.0).max(7.8)))
+                                    .color(pal.white),
+                            );
+                            if ci + 1 < def.controls.len() {
+                                ui.add_space(6.0);
+                            }
+                        }
+                        let presets = fx_assist::presets_for(di);
+                        if !presets.is_empty() {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new("PRESETS")
+                                    .font(font_ui_bold((small_fs - 0.8).max(7.5)))
+                                    .color(pal.dgray),
+                            );
+                            for (pval, plbl) in presets.iter().take(4) {
+                                if bevel_button(
+                                    ui,
+                                    plbl,
+                                    pal,
+                                    *pval == sel_cell.param,
+                                    Some(if *pval == sel_cell.param {
+                                        pal.yellow
+                                    } else {
+                                        pal.lgray
+                                    }),
+                                    None,
+                                    Vec2::new(0.0, row_bh - 2.0),
+                                    small_fs - 0.4,
+                                )
+                                .clicked()
+                                    && *pval != sel_cell.param
+                                {
+                                    set_fx_req = Some((def.effect, *pval, true, "GRID FX preset"));
+                                }
+                            }
+                        }
+                    } else if sel_has_fx {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Custom FX {} — click the FX box to choose or CLR FX to remove.",
+                                grid_fx_code(sel_cell.effect, sel_cell.param)
+                            ))
+                            .font(font_mono((mono_fs - 0.8).max(8.0)))
+                            .color(pal.lcyan),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Quick FX:")
+                                .font(font_ui_bold((small_fs - 0.2).max(8.0)))
+                                .color(pal.dgray),
+                        );
+                        for (code, label) in [
+                            ("R", "R Retrig"),
+                            ("E9", "E9 Rpt"),
+                            ("ED", "ED Delay"),
+                            ("EC", "EC Cut"),
+                            ("0", "0 Arp"),
+                        ] {
+                            if let Some(di) = fx_assist::def_index(code) {
+                                let d = &fx_defs[di];
+                                let col =
+                                    mapped(app.theme, fx_assist::category_color(d.category));
+                                if bevel_button(
+                                    ui,
+                                    label,
+                                    pal,
+                                    false,
+                                    Some(if sel_valid_row { col } else { pal.dgray }),
+                                    None,
+                                    Vec2::new(0.0, row_bh - 2.0),
+                                    small_fs - 0.2,
+                                )
+                                .clicked()
+                                    && sel_valid_row
+                                {
+                                    set_fx_req =
+                                        Some((d.effect, d.default_param, true, "GRID FX"));
+                                }
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new("· or click the FX box to browse all")
+                                .font(font_ui((small_fs - 0.6).max(7.8)))
+                                .color(pal.dgray),
+                        );
+                    }
+                });
+            });
+
+        // Floating FX Picker popup anchored above the Step Inspector FX box.
+        if fx_popup_open && app.dialog.is_none() && app.context_help.is_none() {
+            let win = ui.ctx().screen_rect();
+            let pop_w = (368.0 * sc).min((win.width() - 24.0).max(220.0)).round();
+            let list_max_h = (252.0 * sc).min((win.height() - 120.0).max(120.0)).round();
+            let est_h = list_max_h + 52.0 * sc;
+            let px = fx_box_rect
+                .min
+                .x
+                .clamp(8.0, (win.width() - pop_w - 8.0).max(8.0))
+                .round();
+            let py = (fx_box_rect.min.y - est_h - 4.0)
+                .clamp(8.0, (win.height() - est_h - 8.0).max(8.0))
+                .round();
+            let mut close_pop = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let pop_resp = egui::Area::new(egui::Id::new("lt_grid_fx_picker_area"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(Pos2::new(px, py))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::none()
+                        .fill(pal.panel_bg)
+                        .stroke(Stroke::new(1.2_f32, pal.yellow))
+                        .inner_margin(egui::Margin::same(6.0))
+                        .show(ui, |ui| {
+                            ui.set_width(pop_w - 12.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "CH{:02} · S{:02} FX",
+                                        sel_ch_idx + 1,
+                                        sel_row + 1
+                                    ))
+                                    .font(font_ui_bold((fs - 1.0).max(8.5)))
+                                    .color(pal.yellow),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if bevel_button(
+                                            ui,
+                                            "X",
+                                            pal,
+                                            false,
+                                            Some(pal.lred),
+                                            None,
+                                            Vec2::new(18.0 * sc, (16.0 * sc).round()),
+                                            (fs - 1.6).max(7.8),
+                                        )
+                                        .clicked()
+                                        {
+                                            close_pop = true;
+                                        }
+                                        if sel_has_fx
+                                            && bevel_button(
+                                                ui,
+                                                "NONE",
+                                                pal,
+                                                false,
+                                                Some(pal.lgray),
+                                                None,
+                                                Vec2::new(42.0 * sc, (16.0 * sc).round()),
+                                                (fs - 1.6).max(7.8),
+                                            )
+                                            .clicked()
+                                        {
+                                            set_fx_req = Some((0, 0, true, "clear GRID FX"));
+                                            close_pop = true;
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("lt_grid_fx_pop_scroll")
+                                .max_height(list_max_h)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    let gap = 3.0;
+                                    let col_w = ((ui.available_width() - gap - 4.0) * 0.5).floor();
+                                    let rows_n = fx_defs.len().div_ceil(2);
+                                    let rh = (18.0 * sc).round();
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        for col_i in 0..2 {
+                                            ui.vertical(|ui| {
+                                                ui.set_width(col_w);
+                                                ui.spacing_mut().item_spacing.y = 2.0;
+                                                for row_i in 0..rows_n {
+                                                    let idx = col_i * rows_n + row_i;
+                                                    let Some(d) = fx_defs.get(idx) else {
+                                                        break;
+                                                    };
+                                                    let is_cur = cur_def_idx == Some(idx);
+                                                    let cat_col = mapped(
+                                                        app.theme,
+                                                        fx_assist::category_color(d.category),
+                                                    );
+                                                    let (rr, r_resp) = ui.allocate_exact_size(
+                                                        Vec2::new(col_w, rh),
+                                                        Sense::click(),
+                                                    );
+                                                    let rp = ui.painter();
+                                                    rp.rect_filled(
+                                                        rr,
+                                                        0.0,
+                                                        if is_cur {
+                                                            pal.select_bg
+                                                        } else if r_resp.hovered() {
+                                                            pal.btn_bg_hover
+                                                        } else {
+                                                            pal.scope_bg
+                                                        },
+                                                    );
+                                                    rp.rect_stroke(
+                                                        rr,
+                                                        0.0,
+                                                        Stroke::new(
+                                                            1.0_f32,
+                                                            if is_cur || r_resp.hovered() {
+                                                                pal.yellow
+                                                            } else {
+                                                                pal.panel_line_dim
+                                                            },
+                                                        ),
+                                                    );
+                                                    rp.rect_filled(
+                                                        Rect::from_min_size(
+                                                            Pos2::new(rr.min.x + 1.0, rr.min.y + 2.0),
+                                                            Vec2::new(3.0, rr.height() - 4.0),
+                                                        ),
+                                                        0.0,
+                                                        cat_col,
+                                                    );
+                                                    rp.with_clip_rect(rr.shrink(2.0)).text(
+                                                        Pos2::new(rr.min.x + 7.0, rr.center().y),
+                                                        Align2::LEFT_CENTER,
+                                                        format!("{} {}", d.code, d.name),
+                                                        font_mono((mono_fs - 0.8).max(8.0)),
+                                                        if is_cur { pal.yellow } else { pal.white },
+                                                    );
+                                                    if r_resp.hovered() {
+                                                        app.hover_hint = Some(format!(
+                                                            "{} {} — {}",
+                                                            d.code, d.name, d.desc
+                                                        ));
+                                                    }
+                                                    if r_resp.clicked() {
+                                                        set_fx_req = Some((
+                                                            d.effect,
+                                                            d.default_param,
+                                                            true,
+                                                            "GRID FX",
+                                                        ));
+                                                        close_pop = true;
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    });
+                                });
+                        });
+                });
+            // Dismiss when clicking outside both the popup and the trigger box.
+            let clicked_outside = ui.input(|i| i.pointer.any_click())
+                && ui
+                    .input(|i| i.pointer.interact_pos())
+                    .is_some_and(|p| !pop_resp.response.rect.contains(p) && !fx_box_rect.contains(p));
+            if close_pop || clicked_outside {
+                ui.ctx().data_mut(|d| d.insert_temp(fx_popup_key, false));
+                dirty = true;
+            }
+        } else if fx_popup_open {
+            ui.ctx().data_mut(|d| d.insert_temp(fx_popup_key, false));
+        }
+
+        // Apply Step Inspector mutations with clean undo history.
+        let fx_drag_id = egui::Id::new(INSPECT_FX_DRAG_ID);
+        if fx_drag_started {
+            if let Some(before) = eng.module.patterns.get(pat_idx).cloned() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        fx_drag_id,
+                        InspectFxDrag {
+                            pat_idx,
+                            before_pat: before,
+                            changed: false,
+                        },
+                    );
+                });
+            }
+        }
+        if let Some((eff, prm, push_undo, lbl)) = set_fx_req {
+            if sel_valid_row && sel_ch_idx < module.channels {
+                let before = push_undo
+                    .then(|| eng.module.patterns.get(pat_idx).cloned())
+                    .flatten();
+                let changed = {
+                    let mut e = app.lock();
+                    let chs = e.module.channels;
+                    if let Some(pat) = e.module.patterns.get_mut(pat_idx) {
+                        if let Some(c) = pat.get_mut(sel_pat_row, sel_ch_idx, chs) {
+                            let did = c.effect != eff || c.param != prm;
+                            if did {
+                                c.effect = eff;
+                                c.param = prm;
+                                e.module.modified = true;
+                            }
+                            did
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    if let Some(b) = before {
+                        app.push_undo_labeled(pat_idx, &b, lbl);
+                    } else if let Some(mut ds) =
+                        ui.ctx().data(|d| d.get_temp::<InspectFxDrag>(fx_drag_id))
+                    {
+                        ds.changed = true;
+                        ui.ctx().data_mut(|d| d.insert_temp(fx_drag_id, ds));
+                    }
+                    dirty = true;
+                }
+            }
+        }
+        if fx_drag_stopped {
+            if let Some(ds) = ui
+                .ctx()
+                .data_mut(|d| d.remove_temp::<InspectFxDrag>(fx_drag_id))
+            {
+                if ds.changed {
+                    app.push_undo_labeled(ds.pat_idx, &ds.before_pat, "GRID FX");
+                    dirty = true;
+                }
+            }
+        }
+        if let Some(step_delta) = note_step_req {
+            let before = eng.module.patterns.get(pat_idx).cloned();
+            let next_note = (sel_cell.note as i32 + step_delta).clamp(1, 96) as u8;
+            let changed = {
+                let mut e = app.lock();
+                grid_dom::set_step_note(
+                    &mut e.module,
+                    grid_idx,
+                    pat_idx,
+                    sel_col,
+                    page,
+                    sel_row,
+                    next_note,
+                )
+            };
+            if changed {
+                if let Some(b) = before {
+                    app.push_undo_labeled(pat_idx, &b, "GRID note");
+                }
+                dirty = true;
+            }
+        }
+        if let Some(lvl) = vel_set_req {
+            let before = eng.module.patterns.get(pat_idx).cloned();
+            let changed = {
+                let mut e = app.lock();
+                grid_dom::set_step_velocity(
+                    &mut e.module,
+                    grid_idx,
+                    pat_idx,
+                    sel_col,
+                    page,
+                    sel_row,
+                    lvl,
+                )
+            };
+            if changed {
+                if let Some(b) = before {
+                    app.push_undo_labeled(pat_idx, &b, "GRID velocity");
+                }
+                app.set_status(format!(
+                    "GRID step velocity {lvl}/{} (volume {:02X})",
+                    grid_dom::GRID_VEL_LEVELS,
+                    grid_dom::velocity_byte(lvl)
+                ));
+                dirty = true;
+            }
+        }
+        ui.add_space(3.0);
+
         let hover_status = hovered_cell.map(|(hp, hc, hr)| {
             let sd = grid_dom::read_step_data(module, grid_idx, pat_idx, hc, hp, hr);
             let ch_n = grid.channel_for_column(hc) + 1;
@@ -2630,7 +3556,7 @@ fn draw_grid_editor(
         } else if let Some(ref hs) = hover_status {
             hs.as_str()
         } else {
-            "Click/Drag=paint  DblClick/Del=clear  RClick=palette  Shift+Click hdr=mute  Shift+Drag=select"
+            "Click empty=paint  Click lit=select  Drag lit=vel  Del/Bksp=clear  RClick=palette  Shift+Drag=select"
         };
         ui.label(
             egui::RichText::new(hint_line1)

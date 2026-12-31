@@ -25,7 +25,7 @@ Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTr
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v1.0.0</span>
+<span class="lt-pill">v1.0.1</span>
 </div>
 
 </div>

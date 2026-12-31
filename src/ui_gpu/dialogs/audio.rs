@@ -651,7 +651,7 @@ pub(super) fn draw_audio_devices(
         ctx,
         "lt_dlg_adevs",
         "AUDIO OUTPUT DEVICE",
-        Vec2::new(540.0 * sc, 350.0 * sc),
+        Vec2::new(540.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -678,7 +678,7 @@ pub(super) fn draw_audio_devices(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_adevs_scroll")
                         .max_height(225.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             let total = 1 + state.devices.len();
@@ -889,7 +889,7 @@ pub(super) fn draw_audio_record(
         } else {
             "RECORD AUDIO"
         },
-        Vec2::new(620.0 * sc, 410.0 * sc),
+        Vec2::new(620.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -941,7 +941,7 @@ pub(super) fn draw_audio_record(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_arec_devs")
                         .max_height(120.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             for i in 0..(1 + state.devices.len()) {

@@ -17,7 +17,7 @@ use crate::ui_gpu::theme::{
 };
 use crate::ui_gpu::widgets::{bevel_button, draw_icon, VectorIcon};
 
-use super::show_modal_frame;
+use super::{show_modal_frame, sibling_pair_heights, store_sibling_pair_heights};
 
 /// Compact inline search/filter input persisted in `ctx.data_mut` under `id`.
 fn draw_search_filter(
@@ -248,7 +248,6 @@ pub(super) fn draw_lane_picker(
     let vis_rows = items.clamp(4, 10);
     let list_h = (vis_rows as f32 * (row_h + 2.0) + 6.0).round();
     let preview_h = (44.0 * sc).round();
-    let modal_h = (list_h + preview_h + 108.0 * sc).clamp(270.0 * sc, 520.0 * sc);
     let modal_w = (580.0 * sc).round();
 
     let title = format!(
@@ -267,7 +266,7 @@ pub(super) fn draw_lane_picker(
         ctx,
         "lt_dlg_lane",
         &title,
-        Vec2::new(modal_w, modal_h),
+        Vec2::new(modal_w, 0.0),
         pal,
         sc,
         true,
@@ -321,7 +320,7 @@ pub(super) fn draw_lane_picker(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_lane_scroll")
                         .max_height(list_h)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for i in 0..items {
@@ -800,7 +799,7 @@ pub(super) fn draw_grid_instrument_picker(
         ctx,
         "lt_dlg_grid_ins",
         &format!("GRID COLUMN {} INSTRUMENT", state.column + 1),
-        Vec2::new(500.0 * sc, 370.0 * sc),
+        Vec2::new(500.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -822,7 +821,7 @@ pub(super) fn draw_grid_instrument_picker(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_grid_ins_scroll")
                         .max_height(274.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             for (i, ins) in module.instruments.iter().take(total).enumerate() {
@@ -1110,7 +1109,7 @@ pub(super) fn draw_grid_sid_picker(
         ctx,
         "lt_dlg_sid_pick",
         "CUSTOM SID KIT - GROUP + GRID",
-        Vec2::new(580.0 * sc, 420.0 * sc),
+        Vec2::new(580.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -1363,7 +1362,7 @@ pub(super) fn draw_grid_acid_preset(
         ctx,
         "lt_dlg_acid_preset",
         title,
-        Vec2::new(420.0 * sc, 390.0 * sc),
+        Vec2::new(420.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -1394,7 +1393,7 @@ pub(super) fn draw_grid_acid_preset(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_acid_preset_scroll")
                         .max_height(252.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             let mut shown = 0usize;
@@ -1531,7 +1530,7 @@ pub(super) fn draw_grid_select(
         ctx,
         "lt_dlg_grid_sel",
         "GRID INSTRUMENTS",
-        Vec2::new(450.0 * sc, 330.0 * sc),
+        Vec2::new(450.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -1562,7 +1561,7 @@ pub(super) fn draw_grid_select(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_grid_sel_scroll")
                         .max_height(202.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             let mut shown = 0usize;
@@ -1979,7 +1978,7 @@ pub(super) fn draw_starter_layer_picker(
         ctx,
         "lt_dlg_starter",
         &format!("STARTER KIT - ADD LAYER TO I{ins_num:02X}"),
-        Vec2::new(500.0 * sc, 410.0 * sc),
+        Vec2::new(500.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -2001,7 +2000,7 @@ pub(super) fn draw_starter_layer_picker(
                     egui::ScrollArea::vertical()
                         .id_salt("lt_starter_scroll")
                         .max_height(295.0 * sc)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             for i in 0..crate::starter::STARTER_KIT_COUNT {
@@ -2151,7 +2150,9 @@ pub(super) fn draw_pattern_tools(
         |ui| {
             let tools = crate::ui::pattern_tools::TOOLS;
             let list_w = (200.0 * sc).round();
-            let panel_h = (258.0 * sc).round();
+            let pt_prev_h = sibling_pair_heights(ctx, "lt_pat_tools_pair_h");
+            let mut pt_l_h = 0.0_f32;
+            let mut pt_r_h = 0.0_f32;
             ui.horizontal_top(|ui| {
                 // Left tool list
                 egui::Frame::none()
@@ -2159,54 +2160,59 @@ pub(super) fn draw_pattern_tools(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(2.0))
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(list_w - 4.0);
-                            ui.set_min_height(panel_h);
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for (idx, def) in tools.iter().enumerate() {
-                                let selected = idx == state.tool_index;
-                                let (rr, resp) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), (23.0 * sc).round()),
-                                    Sense::click(),
-                                );
-                                let p = ui.painter();
-                                p.rect_filled(
-                                    rr,
-                                    0.0,
-                                    if selected {
-                                        pal.select_bg
-                                    } else if resp.hovered() {
-                                        pal.btn_bg_hover
-                                    } else if idx % 2 == 0 {
-                                        mix(pal.scope_bg, pal.panel_bg, 0.35)
-                                    } else {
-                                        pal.panel_bg
-                                    },
-                                );
-                                p.rect_stroke(
-                                    rr,
-                                    0.0,
-                                    Stroke::new(
-                                        1.0_f32,
-                                        if selected || resp.hovered() {
-                                            pal.yellow
+                        ui.set_min_height((pt_prev_h.1 - 4.0).max(0.0));
+                        let inner_h = ui
+                            .vertical(|ui| {
+                                ui.set_width(list_w - 4.0);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for (idx, def) in tools.iter().enumerate() {
+                                    let selected = idx == state.tool_index;
+                                    let (rr, resp) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), (23.0 * sc).round()),
+                                        Sense::click(),
+                                    );
+                                    let p = ui.painter();
+                                    p.rect_filled(
+                                        rr,
+                                        0.0,
+                                        if selected {
+                                            pal.select_bg
+                                        } else if resp.hovered() {
+                                            pal.btn_bg_hover
+                                        } else if idx % 2 == 0 {
+                                            mix(pal.scope_bg, pal.panel_bg, 0.35)
                                         } else {
-                                            pal.panel_line_dim
+                                            pal.panel_bg
                                         },
-                                    ),
-                                );
-                                p.text(
-                                    Pos2::new(rr.min.x + 8.0, rr.center().y),
-                                    Align2::LEFT_CENTER,
-                                    format!("{} {}", idx + 1, def.name),
-                                    font_ui_bold(fs - 0.5),
-                                    if selected { pal.yellow } else { pal.white },
-                                );
-                                if resp.clicked() {
-                                    *act = Some(Action::PatternToolSelect(idx));
+                                    );
+                                    p.rect_stroke(
+                                        rr,
+                                        0.0,
+                                        Stroke::new(
+                                            1.0_f32,
+                                            if selected || resp.hovered() {
+                                                pal.yellow
+                                            } else {
+                                                pal.panel_line_dim
+                                            },
+                                        ),
+                                    );
+                                    p.text(
+                                        Pos2::new(rr.min.x + 8.0, rr.center().y),
+                                        Align2::LEFT_CENTER,
+                                        format!("{} {}", idx + 1, def.name),
+                                        font_ui_bold(fs - 0.5),
+                                        if selected { pal.yellow } else { pal.white },
+                                    );
+                                    if resp.clicked() {
+                                        *act = Some(Action::PatternToolSelect(idx));
+                                    }
                                 }
-                            }
-                        });
+                            })
+                            .response
+                            .rect
+                            .height();
+                        pt_l_h = inner_h + 4.0;
                     });
 
                 // Right detail panel
@@ -2216,148 +2222,161 @@ pub(super) fn draw_pattern_tools(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(8.0))
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width((rw - 16.0).max(180.0));
-                            ui.set_min_height(panel_h - 14.0);
-                            let def = state.tool();
-                            ui.label(
-                                egui::RichText::new(def.name)
-                                    .font(font_ui_bold(fs + 0.5))
-                                    .color(pal.yellow),
-                            );
-                            ui.label(
-                                egui::RichText::new(def.desc)
-                                    .font(font_ui(fs - 0.5))
-                                    .color(pal.lgray),
-                            );
-                            ui.add_space(4.0);
-                            let (sel_line, sel_col) = match app.pattern_sel {
-                                Some(sel) => {
-                                    let (r0, r1, c0, c1) = sel.bounds();
-                                    (
-                                        format!(
-                                            "Selection rows {:02X}-{:02X}, ch {:02X}-{:02X}",
-                                            r0,
-                                            r1,
-                                            c0 + 1,
-                                            c1 + 1
-                                        ),
-                                        pal.lcyan,
-                                    )
-                                }
-                                None => (
-                                    "No block selection - Esc, then Shift+Arrows".into(),
-                                    pal.lred,
-                                ),
-                            };
-                            ui.label(
-                                egui::RichText::new(sel_line)
-                                    .font(font_mono(fs - 0.5))
-                                    .color(sel_col),
-                            );
-                            ui.add_space(8.0);
-                            if def.controls.is_empty() {
+                        ui.set_min_height((pt_prev_h.0 - 16.0).max(0.0));
+                        let inner_h = ui
+                            .vertical(|ui| {
+                                ui.set_width((rw - 16.0).max(180.0));
+                                let def = state.tool();
                                 ui.label(
-                                    egui::RichText::new(
-                                        "No parameters - Enter applies to the selection.",
-                                    )
-                                    .font(font_ui(fs - 0.8))
-                                    .color(mix(pal.lblue, pal.lgray, 0.35)),
+                                    egui::RichText::new(def.name)
+                                        .font(font_ui_bold(fs + 0.5))
+                                        .color(pal.yellow),
                                 );
-                            }
-                            for (ci, ctrl) in def.controls.iter().enumerate() {
-                                let active = ci == state.active_control;
-                                let val_txt = PatternToolsState::format_param(
-                                    ctrl.param,
-                                    state.get_param(ctrl.param),
+                                ui.label(
+                                    egui::RichText::new(def.desc)
+                                        .font(font_ui(fs - 0.5))
+                                        .color(pal.lgray),
                                 );
-                                ui.horizontal(|ui| {
-                                    ui.add_sized(
-                                        [160.0 * sc, bh],
-                                        egui::Label::new(
-                                            egui::RichText::new(format!(
-                                                "{}{}",
-                                                if active { "> " } else { "  " },
-                                                ctrl.label
-                                            ))
-                                            .font(font_ui_bold(fs - 0.5))
-                                            .color(if active { pal.yellow } else { pal.lblue }),
-                                        ),
-                                    );
-                                    if bevel_button(
-                                        ui,
-                                        "-",
-                                        pal,
-                                        false,
-                                        None,
-                                        None,
-                                        Vec2::new(22.0 * sc, bh),
-                                        fs,
-                                    )
-                                    .clicked()
-                                    {
-                                        *act =
-                                            Some(Action::PatternToolStep(ctrl.param.index(), -1));
+                                ui.add_space(4.0);
+                                let (sel_line, sel_col) = match app.pattern_sel {
+                                    Some(sel) => {
+                                        let (r0, r1, c0, c1) = sel.bounds();
+                                        (
+                                            format!(
+                                                "Selection rows {:02X}-{:02X}, ch {:02X}-{:02X}",
+                                                r0,
+                                                r1,
+                                                c0 + 1,
+                                                c1 + 1
+                                            ),
+                                            pal.lcyan,
+                                        )
                                     }
-                                    let (vr, _) = ui.allocate_exact_size(
-                                        Vec2::new(72.0 * sc, bh),
-                                        Sense::hover(),
+                                    None => (
+                                        "No block selection - Esc, then Shift+Arrows".into(),
+                                        pal.lred,
+                                    ),
+                                };
+                                ui.label(
+                                    egui::RichText::new(sel_line)
+                                        .font(font_mono(fs - 0.5))
+                                        .color(sel_col),
+                                );
+                                ui.add_space(8.0);
+                                if def.controls.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "No parameters - Enter applies to the selection.",
+                                        )
+                                        .font(font_ui(fs - 0.8))
+                                        .color(mix(pal.lblue, pal.lgray, 0.35)),
                                     );
-                                    let vp = ui.painter();
-                                    vp.rect_filled(vr, 0.0, pal.scope_bg);
-                                    vp.rect_stroke(
-                                        vr,
-                                        0.0,
-                                        Stroke::new(
-                                            1.0_f32,
-                                            if active {
-                                                pal.yellow
-                                            } else {
-                                                pal.panel_line_dim
-                                            },
-                                        ),
+                                }
+                                for (ci, ctrl) in def.controls.iter().enumerate() {
+                                    let active = ci == state.active_control;
+                                    let val_txt = PatternToolsState::format_param(
+                                        ctrl.param,
+                                        state.get_param(ctrl.param),
                                     );
-                                    vp.text(
-                                        vr.center(),
-                                        Align2::CENTER_CENTER,
-                                        val_txt,
-                                        font_mono(fs - 0.3),
-                                        if active { pal.yellow } else { pal.white },
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized(
+                                            [160.0 * sc, bh],
+                                            egui::Label::new(
+                                                egui::RichText::new(format!(
+                                                    "{}{}",
+                                                    if active { "> " } else { "  " },
+                                                    ctrl.label
+                                                ))
+                                                .font(font_ui_bold(fs - 0.5))
+                                                .color(if active { pal.yellow } else { pal.lblue }),
+                                            ),
+                                        );
+                                        if bevel_button(
+                                            ui,
+                                            "-",
+                                            pal,
+                                            false,
+                                            None,
+                                            None,
+                                            Vec2::new(22.0 * sc, bh),
+                                            fs,
+                                        )
+                                        .clicked()
+                                        {
+                                            *act = Some(Action::PatternToolStep(
+                                                ctrl.param.index(),
+                                                -1,
+                                            ));
+                                        }
+                                        let (vr, _) = ui.allocate_exact_size(
+                                            Vec2::new(72.0 * sc, bh),
+                                            Sense::hover(),
+                                        );
+                                        let vp = ui.painter();
+                                        vp.rect_filled(vr, 0.0, pal.scope_bg);
+                                        vp.rect_stroke(
+                                            vr,
+                                            0.0,
+                                            Stroke::new(
+                                                1.0_f32,
+                                                if active {
+                                                    pal.yellow
+                                                } else {
+                                                    pal.panel_line_dim
+                                                },
+                                            ),
+                                        );
+                                        vp.text(
+                                            vr.center(),
+                                            Align2::CENTER_CENTER,
+                                            val_txt,
+                                            font_mono(fs - 0.3),
+                                            if active { pal.yellow } else { pal.white },
+                                        );
+                                        if bevel_button(
+                                            ui,
+                                            "+",
+                                            pal,
+                                            false,
+                                            None,
+                                            None,
+                                            Vec2::new(22.0 * sc, bh),
+                                            fs,
+                                        )
+                                        .clicked()
+                                        {
+                                            *act = Some(Action::PatternToolStep(
+                                                ctrl.param.index(),
+                                                1,
+                                            ));
+                                        }
+                                    });
+                                    ui.add_space(3.0);
+                                }
+                                if !state.message.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        egui::RichText::new(&state.message)
+                                            .font(font_ui(fs - 0.8))
+                                            .color(pal.lred),
                                     );
-                                    if bevel_button(
-                                        ui,
-                                        "+",
-                                        pal,
-                                        false,
-                                        None,
-                                        None,
-                                        Vec2::new(22.0 * sc, bh),
-                                        fs,
-                                    )
-                                    .clicked()
-                                    {
-                                        *act = Some(Action::PatternToolStep(ctrl.param.index(), 1));
-                                    }
-                                });
-                                ui.add_space(3.0);
-                            }
-                            if !state.message.is_empty() {
+                                }
                                 ui.add_space(6.0);
                                 ui.label(
-                                    egui::RichText::new(&state.message)
-                                        .font(font_ui(fs - 0.8))
-                                        .color(pal.lred),
-                                );
-                            }
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new("All pattern tools need a block selection.")
+                                    egui::RichText::new(
+                                        "All pattern tools need a block selection.",
+                                    )
                                     .font(font_ui(fs - 1.2))
                                     .color(mix(pal.lblue, pal.dgray, 0.4)),
-                            );
-                        });
+                                );
+                            })
+                            .response
+                            .rect
+                            .height();
+                        pt_r_h = inner_h + 16.0;
                     });
             });
+            store_sibling_pair_heights(ctx, "lt_pat_tools_pair_h", pt_prev_h, pt_l_h, pt_r_h);
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -2448,7 +2467,7 @@ pub(super) fn draw_fx_assist(
         ctx,
         "lt_dlg_fx",
         &title,
-        Vec2::new(684.0 * sc, 356.0 * sc),
+        Vec2::new(684.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -2456,6 +2475,9 @@ pub(super) fn draw_fx_assist(
         |ui| {
             let list_w = (324.0 * sc).round();
             let panel_h = (268.0 * sc).round();
+            let fx_prev_h = sibling_pair_heights(ctx, "lt_fx_pair_h");
+            let mut fx_l_h = 0.0_f32;
+            let mut fx_r_h = 0.0_f32;
             ui.horizontal_top(|ui| {
                 // Left 2-column effect catalog with category color stripe.
                 egui::Frame::none()
@@ -2463,14 +2485,14 @@ pub(super) fn draw_fx_assist(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(4.0))
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
+                        ui.set_min_height((fx_prev_h.1 - 8.0).max(0.0));
+                        let inner_h = ui.vertical(|ui| {
                         ui.set_width(list_w - 8.0);
-                        ui.set_min_height(panel_h);
                         ui.label(egui::RichText::new("EFFECTS").font(font_ui_bold(fs - 0.5)).color(pal.lblue));
                         egui::ScrollArea::vertical()
                             .id_salt("lt_fx_list")
                             .max_height(panel_h - 18.0)
-                            .auto_shrink([false, false])
+                            .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 let gap = 3.0;
                                 let col_w = ((ui.available_width() - gap - 4.0) * 0.5).floor();
@@ -2525,7 +2547,8 @@ pub(super) fn draw_fx_assist(
                                     }
                                 });
                             });
-                        });
+                        }).response.rect.height();
+                        fx_l_h = inner_h + 8.0;
                     });
 
                 // Right detail panel.
@@ -2535,9 +2558,9 @@ pub(super) fn draw_fx_assist(
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
                     .inner_margin(egui::Margin::same(8.0))
                     .show(ui, |ui| {
-                        ui.vertical(|ui| {
+                        ui.set_min_height((fx_prev_h.0 - 16.0).max(0.0));
+                        let inner_h = ui.vertical(|ui| {
                         ui.set_width((rw - 16.0).max(240.0));
-                        ui.set_min_height(panel_h - 8.0);
                         let cat_col = mapped(app.theme, fx_assist::category_color(def.category));
 
                         // Header with code badge, name, category, and CELL readout.
@@ -2680,9 +2703,11 @@ pub(super) fn draw_fx_assist(
                                         .color(mix(pal.lblue, pal.dgray, 0.4)),
                                 );
                             });
-                        });
+                        }).response.rect.height();
+                        fx_r_h = inner_h + 16.0;
                     });
             });
+            store_sibling_pair_heights(ctx, "lt_fx_pair_h", fx_prev_h, fx_l_h, fx_r_h);
 
             ui.add_space(5.0);
             ui.horizontal_wrapped(|ui| {

@@ -4,6 +4,52 @@ Release notes published on GitHub are built from the matching `## vX.Y.Z`
 section below, combined with `.github/release-notes-template.md` (Downloads,
 Highlights and license footer).
 
+## v1.0.1 (2026-12-31)
+
+UI polish, workflow, and CI stability release following **1.0.0**.
+
+- **GRID Step Inspector & direct velocity editing (`src/ui_gpu/screens/grid.rs`):**
+  - Added an always-on bottom **Step Inspector** strip with selected step badge,
+    `NOTE` stepper, `VEL 1..8` quick pills, clickable **`FX` picker popup**
+    (2-column category-colored catalog with descriptions, `NONE`, `Esc`/click-outside
+    close), live `fx_assist` parameter sliders & preset chips, starter FX chips,
+    `CLR FX`, and `CLR STEP`. Removed the redundant top-toolbar `FX` button
+    (`Shift+Enter` still opens the full FX Assist dialog).
+  - Added **click-and-slide velocity scrubbing** (`V1..V8`) on lit cells with
+    `ResizeHorizontal` cursor, live floating `V{level}` badge, and single-step undo.
+  - Clicking a lit cell now **selects** it for inspection instead of toggling/deleting
+    it; use **`Delete`** / **`Backspace`** or **`CLR STEP`** to clear (empty-cell
+    click/drag still paints).
+  - Clamped row highlights, beat dividers, and playhead guide lines to the active
+    grid columns (`grid_w`) so lines never extend past the last column.
+- **Pattern editor channel FX strip & quick popovers (`src/ui_gpu/screens/pattern.rs`):**
+  - Added quick popovers, inline channel mix/routing strip, draggable FX chain,
+    `VIS`/`MANUAL` dialogs, and loop fixes (from `323d352`).
+  - Replaced tiny per-dot `D`/`R` hitboxes next to **`RT`** with a unified target
+    and an **interactive magnified 3×2 FX card** on hover (bridge-anchored so it
+    stays open when moving down onto it) with click-to-toggle, scroll-wheel adjust,
+    and **`MIX`** / **`RT`** buttons.
+  - Pattern view's ghost automation overlay now renders **all** non-empty
+    automation lanes per channel (each in its own parameter color) instead of
+    only the first one.
+- **Routing & Automation (`src/ui_gpu/dialogs/routing.rs`):**
+  - Fixed automation parameter pills (`VOLUME`, `PAN`, `FILTER`, `PWM`, `HPF`) and
+    `< CH >` buttons to **switch between independent lanes** instead of overwriting
+    the current lane's parameter/channel; lazily creates a lane on first click/draw
+    and marks existing lanes with colored indicator dots.
+- **Shrink-to-fit dialogs & layout fixes (`src/ui_gpu/dialogs/*.rs`):**
+  - Converted content-light and list/picker modals (including **Routing & Automation**,
+    **Welcome**, **Scale Editor**, **FX Assist**, **Pattern Tools**, **Audio Device**,
+    **Record Audio**, **Import Notes**, and **Songs in Folder**) to auto-height with
+    `auto_shrink([false, true])`.
+  - Added stable top-anchoring on auto-height dialogs so title bars, tab bars, and
+    search inputs never jump vertically when content changes, plus matched sibling
+    card heights (`max(own, sibling)` instead of `own + sibling`).
+  - Fixed **AI Assist** chat height calculation to measure exact footer height
+    (`lt_ai_below_chat_h`), eliminating dead bottom space across UI scales.
+- **CI stability:** resolved Clippy 1.101.0 / 1.99.0 warnings (`unnecessary_unwrap`
+  in `routing.rs` and `needless_borrows_for_generic_args` in `pattern.rs`).
+
 ## v1.0.0 (2026-12-30)
 
 First public **1.0.0** release of LoomTrak Studio on the modernized native GPU
