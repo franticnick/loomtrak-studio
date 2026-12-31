@@ -25,7 +25,7 @@ Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTr
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v1.0.2</span>
+<span class="lt-pill">v1.0.3</span>
 </div>
 
 </div>
@@ -333,7 +333,7 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| **Pattern editor** — groups, clickable `L3`/`GR` badges, continuous follow, beat/bar bands, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix with mini density bars and inline route/pan controls |
+| **Pattern editor** — groups, clickable `L3`/`GR` badges, continuous follow, beat/bar bands, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix with mini density strips and the same channel header as the Pattern editor |
 | ![Export Studio](assets/screenshots/export-studio.png) | ![Visualizer Lab](assets/screenshots/visualizer.png) |
 | **Export Studio** — DAW & game-engine presets, loop/stem options, live option description and pre-flight QA | **Visualizer Lab** — 3D Terrain, Radial 3D, Cyber City and Classic modes with XY vectorscope and channel mute tiles |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |

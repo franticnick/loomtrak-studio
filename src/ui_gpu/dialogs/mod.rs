@@ -10,6 +10,7 @@ mod audio;
 mod basic;
 mod master_fx;
 mod pickers;
+pub(crate) use pickers::LANE_PICKER_ANCHOR_ID;
 pub(crate) mod routing;
 mod scale_editor;
 mod sound_lab;
@@ -410,9 +411,6 @@ pub fn draw_active_dialog(
         }
         Dialog::LanePicker(state) => {
             dirty |= pickers::draw_lane_picker(ctx, app, eng, &state, pal, sc, &mut act);
-        }
-        Dialog::GridInstrument(state) => {
-            dirty |= pickers::draw_grid_instrument_picker(ctx, eng, &state, pal, sc, &mut act);
         }
         Dialog::GridGen(state) => {
             dirty |= pickers::draw_grid_gen(ctx, &state, pal, sc, &mut act);

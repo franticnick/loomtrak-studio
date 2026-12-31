@@ -73,7 +73,10 @@ impl AgentSession {
                 ));
             }
             suggested.push(Json::str(
-                "Apply one focused change (transform_pattern groove/humanize, apply_transition mute_drop/snare_build/filter_sweep_up, batch_transform, set_master_fx or live set_mixer), analyze again, then export MIDI/WAV/stems when satisfied.",
+                "Before layering new synths or bass, run analyze_timbre {slot, note} to check envelope, centroid, band energy and harmonic/noise balance.",
+            ));
+            suggested.push(Json::str(
+                "Apply one focused change (transform_pattern groove/humanize, apply_transition mute_drop/snare_build/filter_sweep_up, batch_transform, set_master_fx or live set_mixer), audition short sections with export_preview {start_order, seconds, solo_channels}, analyze again, then export MIDI/WAV/stems when satisfied.",
             ));
         }
         let workflow = vec![
@@ -540,12 +543,17 @@ mod tests {
             .get("production_recipes")
             .and_then(Json::as_object)
             .is_some());
-        let suggested = guide
+        let suggested_list = guide
             .get("suggested_next")
             .and_then(Json::as_array)
-            .unwrap()
-            .iter()
-            .any(|v| v.as_str().unwrap_or("").contains("analyze_composition"));
-        assert!(suggested);
+            .unwrap();
+        for needle in ["analyze_composition", "analyze_timbre", "export_preview"] {
+            assert!(
+                suggested_list
+                    .iter()
+                    .any(|v| v.as_str().unwrap_or("").contains(needle)),
+                "expected suggested_next to mention {needle}"
+            );
+        }
     }
 }

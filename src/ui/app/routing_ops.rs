@@ -57,8 +57,6 @@ impl App {
         };
         self.arr_slot_menu = None;
         self.arr_slot_menu_hover = None;
-        self.arr_pan_popup = None;
-        self.arr_pan_drag = false;
         self.routing_knob_drag = None;
         self.cursor_channel = channel;
         if self.screen == Screen::Arranger {
@@ -137,8 +135,6 @@ impl App {
         let _ = seed_val;
         self.arr_slot_menu = None;
         self.arr_slot_menu_hover = None;
-        self.arr_pan_popup = None;
-        self.arr_pan_drag = false;
         self.routing_knob_drag = None;
         self.cursor_channel = ch;
         let mut state = RoutingState {

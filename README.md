@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak--studio-blue.svg)](https://franticnick.github.io/loomtrak-studio/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 1.0.2](https://img.shields.io/badge/version-1.0.2-informational.svg)](Cargo.toml)
+[![Version 1.0.3](https://img.shields.io/badge/version-1.0.3-informational.svg)](Cargo.toml)
 [![Tests: 524 passing](https://img.shields.io/badge/tests-524%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
 [![CI](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml)
@@ -469,9 +469,10 @@ mode.
   **Primary** pattern (`P00`), or silence it (`OFF`). Layer songs without
   duplicating whole patterns; **To Pat** materializes a slot into a new pattern.
   Lanes play in Song, Jam and WAV renders; native **`.ltstudio` projects**
-  preserve them non-destructively. Each
-  channel header shows routing flags (`A`/`B`/`F`/`D`) plus **`ROUTE`**
-  (opens Routing for that channel) and **`PAN`** (quick pan popup) buttons.
+  preserve them non-destructively. Channel columns use the Pattern editor's
+  shared two-row header: `CHxx` with the live scope and grid badge, then
+  `M`/`S`, an inline pan bar, `RT` + six FX dots (quick mix / Routing) and a
+  volume bar; the gutter `MIX` toggle collapses the second row.
 - **Live Jam clip & stem launcher (`Ctrl+J`)** — color-coded clip grid (40
   clips/page) with live progress bars, `NEXT IN Xr` quantize countdown,
   active-channel dots, **`Q:PAT/16r/32r/NOW`** launch quantization (`Shift+Q`),

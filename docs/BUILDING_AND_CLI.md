@@ -311,23 +311,39 @@ icons) into the built site after MkDocs finishes, so Markdown image links like
 
 The images in `assets/screenshots/` are 1280×720 PNGs captured from the native
 GPU UI in the default **Studio Slate** theme. On Linux without a physical
-display, launch each screen or dialog under `xvfb-run` with a clean temp
-`XDG_CONFIG_HOME` (`show_welcome = false`, `check_updates = false`) and capture
-the window with ImageMagick's `import`:
+display, launch each screen or dialog under `xvfb-run` with clean temp XDG
+directories and capture the window with ImageMagick's `import`. Redirect all
+four XDG directories, not only `XDG_CONFIG_HOME`: every GUI start rewrites
+`<XDG_STATE_HOME>/loomtrak-studio/live-mcp.json`, so a capture run against the
+real state directory leaves `mcp --live` pointing at a dead port, and the real
+autosave directory raises the crash-recovery dialog over the capture. Run a
+virtual screen larger than the window (the idle pointer sits at the screen
+center and would hover a cell) and crop afterwards:
 
 ```bash
 BIN=./target/debug/loomtrak-studio
-CFG=/tmp/lt_shot_cfg && mkdir -p "$CFG/loomtrak-studio"
-printf 'show_welcome = false\ncheck_updates = false\nwindow = 1280x720\n' > "$CFG/loomtrak-studio/settings"
-XDG_CONFIG_HOME="$CFG" xvfb-run -a -s "-screen 0 1280x720x24" bash -c \
-  "$BIN --mute-audio --no-midi --theme studio-slate --screen export demos/midnight_acid.ltstudio & PID=\$!; sleep 2; import -window root export-studio.png; kill \$PID"
+ROOT=$(mktemp -d) && mkdir -p "$ROOT"/{config/loomtrak-studio,state,data,cache}
+printf 'show_welcome = false\ncheck_updates = false\nwindow = 1280x720\n' > "$ROOT/config/loomtrak-studio/settings"
+xvfb-run -a -s "-screen 0 2560x1440x24" env XDG_CONFIG_HOME="$ROOT/config" XDG_STATE_HOME="$ROOT/state" \
+  XDG_DATA_HOME="$ROOT/data" XDG_CACHE_HOME="$ROOT/cache" bash -c \
+  "$BIN --mute-audio --no-midi --theme studio-slate --screen export demos/midnight_acid.ltstudio & PID=\$!; sleep 5; import -window root shot.png; kill \$PID"
+convert shot.png -crop 1280x720+0+0 +repage export-studio.png
 ```
 
 Supported screen flags include `pattern`, `instrument`, `sample`, `orders`,
 `arranger`, `grid`, `jam`, `export`, `vis`, `help`, and `tutorial`. Dialog
 flags include `welcome`, `fxassist`, `soundlab`, `masterfx`, `audio`,
 `contexthelp`/`help`, `info`, `songlist`, `lanepicker`, `notes`, `midi`,
-`analysis`, `routing`, `ai`, `aisettings`, `open`, and `save`.
+`analysis`, `routing`, `ai`, `aisettings`, `open`, and `save`. The `notes`
+dialog opens only for a module converted from S3M/IT/SID (it lists the
+conversion notes); with a native `.ltstudio` song the flag only sets a status
+message, so capture `import-notes.png` from such a module instead.
+
+`pattern.png` is published twice more as `pattern-grid-badges.png` and
+`groups.png`, and `grid-editor.png` as `grid-setup.png`; copy those rather than
+re-capturing. `playing.png`, the 960×540 crops (`add-instrument`,
+`grid-step-multipage`, `loom3-acid`, `wav-export`) and
+`assets/screenshots/themes.png` are manual captures outside this procedure.
 
 `assets/screenshots/themes.png` is a labeled 3×5 montage of all 14 `--theme`
 presets (with the final two centered). Re-render affected images whenever UI

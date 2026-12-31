@@ -410,7 +410,6 @@ pub fn draw_instrument_screen(
         || app.chord_type_menu_open
         || app.jam_scale_menu_open
         || app.arr_slot_menu.is_some()
-        || app.arr_pan_popup.is_some()
         || app.grid_note_picker.is_some()
         || app.grid_palette_popup.is_some();
 

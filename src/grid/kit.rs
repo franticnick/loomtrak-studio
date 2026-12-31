@@ -10,8 +10,6 @@ pub const GRID_NOTE: u8 = DEFAULT_GRID_NOTE;
 pub const GRID_VEL_LEVELS: u8 = 8;
 /// Instrument columns visible on the GRID screen at once.
 pub const GRID_VISIBLE_COLS: usize = 10;
-/// Instrument-picker rows visible in the GRID modal.
-pub const GRID_PICKER_VISIBLE: usize = 12;
 
 /// Minimum and maximum columns in a custom SID kit GRID.
 pub const SID_KIT_MIN_COLUMNS: usize = 2;

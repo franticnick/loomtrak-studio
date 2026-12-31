@@ -8,8 +8,7 @@ use crate::audiofile;
 use crate::demo::build_demo_song;
 use crate::engine::{
     Engine, PlayMode, DEFAULT_CHANNEL_PAN, DEFAULT_CHANNEL_VOLUME, DEFAULT_CHANNEL_WIDTH,
-    DEFAULT_MASTER_VOLUME, MAX_CHANNEL_PAN, MAX_CHANNEL_VOLUME, MAX_CHANNEL_WIDTH,
-    MAX_MASTER_VOLUME,
+    DEFAULT_MASTER_VOLUME, MAX_CHANNEL_VOLUME, MAX_CHANNEL_WIDTH, MAX_MASTER_VOLUME,
 };
 use crate::model::*;
 use crate::starter;
@@ -312,8 +311,6 @@ pub struct App {
     pub arranger_clip: Option<ArrangerSlotClip>,
     pub arr_slot_menu: Option<(usize, i32, i32)>,
     pub arr_slot_menu_hover: Option<usize>,
-    pub arr_pan_popup: Option<ArrPanPopup>,
-    pub arr_pan_drag: bool,
     /// Last guided-tutorial lesson index (persists across Ctrl+T toggles).
     pub tutorial_step: usize,
 
@@ -642,8 +639,6 @@ impl App {
             arranger_clip: None,
             arr_slot_menu: None,
             arr_slot_menu_hover: None,
-            arr_pan_popup: None,
-            arr_pan_drag: false,
             tutorial_step: 0,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -987,7 +982,6 @@ impl App {
             Action::GridColumnRemove => {
                 "Remove last GRID column (- LAST); Ctrl+Del removes selected"
             }
-            Action::GridColumnPick(_) => "Change instrument for selected GRID column (I)",
             Action::GridNotePickerOpen => "Pick paint note & scale/key",
             Action::GridFxOpen => "Open FX Assist for selected GRID step",
             Action::GridColumnRoot => "Latch root-note editing for selected column",
@@ -1063,16 +1057,6 @@ impl App {
             Action::ArrangerPasteInsertSlot => "Insert copied slot below cursor (Ctrl+Shift+V)",
             Action::ArrangerPlaySlot(_) => "Play from this slot",
             Action::ArrangerSlotMenuAction(_) => "Run slot action",
-            Action::ArrangerRouteChannel(_) => {
-                "Open Routing for this channel: sends, filter, ducking (CHANNELS tab)"
-            }
-            Action::ArrangerPanChannel(_) => "Open the quick PAN popup for this channel",
-            Action::ArrangerPanPreset(_, 0) => "Pan hard left (0)",
-            Action::ArrangerPanPreset(_, 128) => "Center pan (128)",
-            Action::ArrangerPanPreset(_, 255) => "Pan hard right (255)",
-            Action::ArrangerPanPreset(_, _) => "Set channel pan",
-            Action::ArrangerPanStep(_, d) if *d < 0 => "Pan left",
-            Action::ArrangerPanStep(_, _) => "Pan right",
             Action::Tab(Screen::Jam) => "Live Jam clip & stem launcher (Ctrl+J)",
             Action::JamViewToggle => "Switch between CLIPS launcher and STEMS matrix (Tab)",
             Action::JamQuantizeCycle => {
@@ -1211,8 +1195,6 @@ impl App {
         self.chord_type_menu_hover = None;
         self.theme_menu_open = false;
         self.theme_menu_hover = None;
-        self.arr_pan_popup = None;
-        self.arr_pan_drag = false;
         // Always remember the active tab, even when a dialog supplies the
         // initial help topic. That keeps F1 aware of the currently open tab.
         let mut state = ContextHelpState::new(target);

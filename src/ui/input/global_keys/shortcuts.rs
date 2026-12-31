@@ -140,7 +140,7 @@ impl App {
                 if acid_view {
                     self.open_grid_acid_preset_picker();
                 } else {
-                    self.grid_open_picker(self.grid_col);
+                    self.execute_action(Action::SongInfo);
                 }
             } else {
                 self.execute_action(Action::SongInfo);

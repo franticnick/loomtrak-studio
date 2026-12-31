@@ -1,35 +1,25 @@
 //! Native real-resolution Retro Arcade Song Arranger screen (`ARRANGER` / `Ctrl+Shift+M`).
 //!
-//! Renders the song arrangement as a tactile cartridge deck with mini 8-step
-//! pitch silhouettes, voice-typed channel headers with live micro-oscilloscopes,
-//! clickable song-energy skyline & vertical rail, drag-to-reorder slot rows,
-//! live playhead sweep, and full keyboard/mouse parity with every existing action.
+//! Renders the song arrangement as a tactile cartridge deck with mini 16-step
+//! pitch silhouettes colored by pattern (synth lanes keep their voice color),
+//! voice-typed channel headers with live micro-oscilloscopes, clickable
+//! song-energy skyline & vertical rail, drag-to-reorder slot rows, live playhead
+//! sweep, and full keyboard/mouse parity with every existing action.
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-use crate::engine::{Engine, PlayMode, VisTap, DEFAULT_CHANNEL_PAN, MAX_CHANNEL_PAN};
+use crate::engine::{Engine, PlayMode};
 use crate::model::{LaneRef, Module, MAX_CHANNELS, NOTE_OFF};
 use crate::synth::SoundModel;
-use crate::ui::app::{Action, App, FOLLOW_PAUSED_HINT};
-use crate::ui::layout::{ARR_PAN_STEP, ARR_SLOT_MENU_COUNT};
+use crate::ui::app::{Action, App, Screen, FOLLOW_PAUSED_HINT};
+use crate::ui::layout::ARR_SLOT_MENU_COUNT;
 
+use crate::ui_gpu::channel_header::{self, MIX_ROW_COLLAPSED_ID};
 use crate::ui_gpu::theme::{
     classic_pattern_color, font_mono, font_ui, font_ui_bold, mapped, mix, snap_px, snap_rect,
     Palette,
 };
-use crate::ui_gpu::widgets::{bevel_button, draw_mini_scope, popup_menu, scroll_wheel_steps};
-
-/// 11x7 mini mixer-fader icon for the Arranger `ROUTE` header button.
-/// `d` = fader track, `h` = fader cap.
-const ROUTE_FADERS: [&str; 7] = [
-    ".d...d...d.",
-    ".d..hhh..d.",
-    "hhh.hhh..d.",
-    "hhh..d...d.",
-    ".d...d..hhh",
-    ".d...d..hhh",
-    ".d...d...d.",
-];
+use crate::ui_gpu::widgets::{bevel_button, popup_menu, scroll_wheel_steps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArrVoice {
@@ -49,22 +39,27 @@ impl ArrVoice {
         }
     }
 
-    fn accent(self, theme: crate::ui::theme::Theme, pal: &Palette) -> Option<Color32> {
+    /// Cartridge accent. Synth lanes keep their voice color; sample and empty
+    /// lanes take the classic pattern color, the same rule as the ORDER strip's
+    /// cells, so rows read in the per-pattern palette instead of one flat sample color.
+    fn cell_accent(self, theme: crate::ui::theme::Theme, pal: &Palette, pat_idx: usize) -> Color32 {
         match self {
-            ArrVoice::Acid => Some(mapped(theme, 0xFF8833)),
-            ArrVoice::Sid => Some(pal.lcyan),
-            ArrVoice::Sample => Some(pal.lgreen),
-            ArrVoice::None => None,
+            ArrVoice::Acid => mapped(theme, 0xFF8833),
+            ArrVoice::Sid => pal.lcyan,
+            ArrVoice::Sample | ArrVoice::None => classic_pattern_color(theme, pat_idx),
         }
     }
 }
+
+/// Resolution of the mini pitch silhouette in [`LaneSummary::steps`].
+const LANE_STEPS: usize = 16;
 
 struct LaneSummary {
     note_count: usize,
     total_rows: usize,
     voice: ArrVoice,
-    /// 8-step mini pitch-height silhouette (`Some(0.0..=1.0)` when a note hits in bucket).
-    steps: [Option<f32>; 8],
+    /// 16-step mini pitch-height silhouette (`Some(0.0..=1.0)` when a note hits in bucket).
+    steps: [Option<f32>; LANE_STEPS],
 }
 
 fn instrument_voice(module: &Module, inst_1based: u8) -> ArrVoice {
@@ -95,7 +90,7 @@ fn instrument_voice(module: &Module, inst_1based: u8) -> ArrVoice {
 
 fn analyze_lane(module: &Module, pat_idx: usize, ch: usize, channels: usize) -> LaneSummary {
     let mut note_count = 0usize;
-    let mut steps = [None; 8];
+    let mut steps = [None; LANE_STEPS];
     let mut voice = ArrVoice::None;
     let Some(pat) = module.pattern_at(pat_idx) else {
         return LaneSummary {
@@ -113,7 +108,7 @@ fn analyze_lane(module: &Module, pat_idx: usize, ch: usize, channels: usize) -> 
         }
         if cell.note > 0 && cell.note < NOTE_OFF {
             note_count += 1;
-            let bi = (r * 8 / rows).min(7);
+            let bi = (r * LANE_STEPS / rows).min(LANE_STEPS - 1);
             let pitch = ((cell.note as f32 - 24.0) / 60.0).clamp(0.15, 1.0);
             steps[bi] = Some(steps[bi].map_or(pitch, |p: f32| p.max(pitch)));
         }
@@ -150,202 +145,31 @@ fn slot_energy(module: &Module, slot: usize, channels: usize) -> f32 {
     (hits as f32 / denom).clamp(0.0, 1.0)
 }
 
-/// Draw the Arranger `ROUTE` button with a 3-fader mini mixer icon above `"ROUTE"`.
-fn draw_route_header_button(
-    p: &egui::Painter,
-    rect: Rect,
-    active: bool,
-    hovered: bool,
-    pal: &Palette,
-    theme: crate::ui::theme::Theme,
-    fs: f32,
-) {
-    let (bg, track, hi, lo, icon_fg, text_fg) = if active {
-        (
-            mapped(theme, 0x006A84),
-            mapped(theme, 0x00465A),
-            pal.white,
-            pal.lcyan,
-            pal.yellow,
-            pal.yellow,
-        )
-    } else if hovered {
-        (
-            mix(mapped(theme, 0x0A2E3C), pal.white, 0.14),
-            mapped(theme, 0x164E5E),
-            pal.yellow,
-            mapped(theme, 0x0A5868),
-            pal.lcyan,
-            pal.white,
-        )
-    } else {
-        (
-            mapped(theme, 0x0A2E3C),
-            mapped(theme, 0x164E5E),
-            pal.lcyan,
-            mapped(theme, 0x0A5868),
-            pal.lcyan,
-            pal.lgray,
-        )
-    };
-    p.rect_filled(rect, 0.0, bg);
-    p.line_segment(
-        [rect.left_top(), rect.right_top()],
-        Stroke::new(1.0_f32, hi),
-    );
-    p.line_segment(
-        [rect.left_top(), rect.left_bottom()],
-        Stroke::new(1.0_f32, hi),
-    );
-    p.line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0_f32, lo),
-    );
-    p.line_segment(
-        [rect.right_top(), rect.right_bottom()],
-        Stroke::new(1.0_f32, lo),
-    );
+/// Radius of the vector override star that precedes the `Pxx` stamp on lane overrides.
+const OVERRIDE_STAR_R: f32 = 2.75;
 
-    let icon_h = 7.0;
-    let icon_w = 11.0;
-    let pix = ((rect.height() - fs - 4.0) / icon_h).clamp(1.0, 1.5);
-    let ix = rect.center().x - icon_w * pix * 0.5;
-    let iy = rect.min.y + 2.5;
-    for (row, bits) in ROUTE_FADERS.iter().enumerate() {
-        for (col, ch) in bits.chars().enumerate() {
-            let color = match ch {
-                'd' => track,
-                'h' => icon_fg,
-                _ => continue,
-            };
-            p.rect_filled(
-                Rect::from_min_size(
-                    Pos2::new(ix + col as f32 * pix, iy + row as f32 * pix),
-                    Vec2::splat(pix),
-                ),
-                0.0,
-                color,
-            );
-        }
-    }
-    p.text(
-        Pos2::new(rect.center().x, rect.max.y - fs * 0.55 - 1.0),
-        Align2::CENTER_CENTER,
-        "ROUTE",
-        font_ui_bold(fs),
-        text_fg,
-    );
-}
-
-/// Draw the Arranger `PAN` button with a recessed horizontal stereo track,
-/// center detent ticks (when panned off-center), and `"PAN"` cleanly below.
-#[allow(clippy::too_many_arguments)]
-fn draw_pan_header_button(
-    p: &egui::Painter,
-    rect: Rect,
-    pan: u8,
-    active: bool,
-    hovered: bool,
-    pal: &Palette,
-    theme: crate::ui::theme::Theme,
-    fs: f32,
-) {
-    let (bg, track, hi, lo, thumb, text_fg) = if active {
-        (
-            mapped(theme, 0x7A1868),
-            mapped(theme, 0x521248),
-            pal.white,
-            pal.lmagenta,
-            pal.yellow,
-            pal.yellow,
-        )
-    } else if hovered {
-        (
-            mix(mapped(theme, 0x2E102C), pal.white, 0.14),
-            mapped(theme, 0x1C081C),
-            pal.yellow,
-            mapped(theme, 0x5E1256),
-            pal.yellow,
-            pal.white,
-        )
-    } else {
-        (
-            mapped(theme, 0x2E102C),
-            mapped(theme, 0x1C081C),
-            pal.lmagenta,
-            mapped(theme, 0x5E1256),
-            pal.yellow,
-            pal.lgray,
-        )
-    };
-    p.rect_filled(rect, 0.0, bg);
-    p.line_segment(
-        [rect.left_top(), rect.right_top()],
-        Stroke::new(1.0_f32, hi),
-    );
-    p.line_segment(
-        [rect.left_top(), rect.left_bottom()],
-        Stroke::new(1.0_f32, hi),
-    );
-    p.line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0_f32, lo),
-    );
-    p.line_segment(
-        [rect.right_top(), rect.right_bottom()],
-        Stroke::new(1.0_f32, lo),
-    );
-
-    let bar_w = (rect.width() - 10.0).clamp(16.0, 26.0).round();
-    let bar_h = 4.0;
-    let bar_x = (rect.center().x - bar_w * 0.5).round();
-    let bar_y = (rect.min.y + 4.0).round();
-    let bar_r = Rect::from_min_size(Pos2::new(bar_x, bar_y), Vec2::new(bar_w, bar_h));
-    p.rect_filled(bar_r, 0.0, track);
-    p.rect_stroke(bar_r, 0.0, Stroke::new(1.0_f32, hi));
-
-    let center_x = bar_r.center().x;
-    if active {
+/// Crisp 6-spoke override star. ProFont's `*` is a hairline mark above cap height
+/// that anti-aliases away at UI sizes, so the marker is drawn as vector strokes
+/// (the same approach as the replaced glyphs in `widgets`).
+fn draw_override_star(p: &egui::Painter, center: Pos2, color: Color32) {
+    let r = OVERRIDE_STAR_R;
+    let stroke = Stroke::new(1.0_f32, color);
+    for (dx, dy) in [
+        (1.0_f32, 0.0_f32),
+        (0.5_f32, 0.866_f32),
+        (-0.5_f32, 0.866_f32),
+    ] {
         p.line_segment(
             [
-                Pos2::new(center_x, bar_r.min.y - 2.0),
-                Pos2::new(center_x, bar_r.min.y),
+                Pos2::new(center.x - dx * r, center.y - dy * r),
+                Pos2::new(center.x + dx * r, center.y + dy * r),
             ],
-            Stroke::new(1.0_f32, hi),
-        );
-        p.line_segment(
-            [
-                Pos2::new(center_x, bar_r.max.y),
-                Pos2::new(center_x, bar_r.max.y + 2.0),
-            ],
-            Stroke::new(1.0_f32, hi),
+            stroke,
         );
     }
-    let frac = (pan as f32 / MAX_CHANNEL_PAN as f32).clamp(0.0, 1.0);
-    let tx = bar_r.min.x + 1.0 + frac * (bar_r.width() - 5.0).max(0.0);
-    let thumb_r = Rect::from_min_size(
-        Pos2::new(tx, bar_r.min.y - 1.5),
-        Vec2::new(3.0, bar_h + 3.0),
-    );
-    p.rect_filled(thumb_r, 0.0, thumb);
-    p.line_segment(
-        [
-            Pos2::new(thumb_r.center().x, thumb_r.min.y - 1.0),
-            Pos2::new(thumb_r.center().x, thumb_r.max.y + 1.0),
-        ],
-        Stroke::new(1.0_f32, thumb),
-    );
-
-    p.text(
-        Pos2::new(rect.center().x, rect.max.y - fs * 0.55 - 1.0),
-        Align2::CENTER_CENTER,
-        "PAN",
-        font_ui_bold(fs),
-        text_fg,
-    );
 }
 
-/// Draw an arcade cartridge block representing one `(slot, channel)` lane cell.
+/// Draw a cartridge block representing one `(slot, channel)` lane cell.
 #[allow(clippy::too_many_arguments)]
 fn draw_cartridge_cell(
     p: &egui::Painter,
@@ -357,13 +181,12 @@ fn draw_cartridge_cell(
     hovered: bool,
     is_playing_slot: bool,
     vu: f32,
-    compact: bool,
     reduced_motion: bool,
     theme: crate::ui::theme::Theme,
     pal: &Palette,
     mono_fs: f32,
 ) {
-    let label_fs = (mono_fs - if compact { 1.0 } else { 1.4 }).max(7.5);
+    let label_fs = (mono_fs - 1.0).max(7.5);
     match lane {
         LaneRef::Off => {
             let bg = if selected {
@@ -410,15 +233,14 @@ fn draw_cartridge_cell(
             p.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                if compact { "OFF" } else { "× OFF" },
+                "OFF",
                 font_mono(label_fs),
                 if selected { pal.yellow } else { pal.lred },
             );
         }
         LaneRef::Primary | LaneRef::Pattern(_) => {
             let is_override = matches!(lane, LaneRef::Pattern(_));
-            let pat_col = classic_pattern_color(theme, pat_idx);
-            let accent = summary.voice.accent(theme, pal).unwrap_or(pat_col);
+            let accent = summary.voice.cell_accent(theme, pal, pat_idx);
             let empty = summary.note_count == 0 && !is_override;
             let pulse = if is_playing_slot && !reduced_motion && !empty {
                 (vu * 0.42).clamp(0.0, 0.42)
@@ -453,7 +275,7 @@ fn draw_cartridge_cell(
                 );
                 // Quiet recessed bay dots (zero repeated Pxx clutter!).
                 let dot_col = mix(bg, pal.dgray, if pal.is_light { 0.45 } else { 0.38 });
-                let dots = if compact { 3 } else { 4 };
+                let dots = 3;
                 for di in 0..dots {
                     let frac = (di as f32 + 1.0) / (dots as f32 + 1.0);
                     p.rect_filled(
@@ -479,15 +301,17 @@ fn draw_cartridge_cell(
 
             let density =
                 (summary.note_count as f32 / (summary.total_rows as f32 * 0.40)).clamp(0.18, 1.0);
+            // Same curve as the ORDER strip cells; overrides run a step hotter so
+            // they stand out from the row's primary pattern color.
             let tint_amt = if is_override {
-                0.24 + density * 0.14 + pulse * 0.55
+                0.26 + density * 0.22 + pulse * 0.55
             } else {
-                0.12 + density * 0.16 + pulse * 0.55
+                0.14 + density * 0.24 + pulse * 0.55
             };
             let bg = if selected {
                 mix(pal.select_bg, accent, 0.25)
             } else {
-                mix(pal.scope_bg, accent, tint_amt.clamp(0.10, 0.62))
+                mix(pal.scope_bg, accent, tint_amt.clamp(0.14, 0.68))
             };
             p.rect_filled(rect, 0.0, bg);
 
@@ -514,20 +338,17 @@ fn draw_cartridge_cell(
                 accent,
             );
 
-            // Mini 8-step pitch-mapped piano-roll silhouette bars!
-            let bar_area = if compact {
-                Rect::from_min_max(
-                    Pos2::new(rect.min.x + 42.0, rect.min.y + 3.0),
-                    Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0),
-                )
-            } else {
-                Rect::from_min_max(
-                    Pos2::new(rect.min.x + 5.0, rect.min.y + rect.height() * 0.44),
-                    Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0),
-                )
-            };
+            // Mini pitch-mapped piano-roll silhouette bars beside the left stamp.
+            let bar_area = Rect::from_min_max(
+                Pos2::new(rect.min.x + 42.0, rect.min.y + 3.0),
+                Pos2::new(rect.max.x - 4.0, rect.max.y - 3.0),
+            );
             if bar_area.width() >= 18.0 && bar_area.height() >= 5.0 {
-                let bw = ((bar_area.width() - 7.0) / 8.0).max(1.5);
+                // All 16 steps while bars stay legible; fold pairs into 8 on narrow cells.
+                let full_bw = (bar_area.width() - (LANE_STEPS - 1) as f32) / LANE_STEPS as f32;
+                let fold = if full_bw >= 4.0 { 1 } else { 2 };
+                let cols = LANE_STEPS / fold;
+                let bw = ((bar_area.width() - (cols - 1) as f32) / cols as f32).max(1.5);
                 let step_col = mix(
                     accent,
                     pal.white,
@@ -538,9 +359,13 @@ fn draw_cartridge_cell(
                     },
                 );
                 let ghost_col = mix(bg, accent, if pal.is_light { 0.18 } else { 0.12 });
-                for (bi, step_opt) in summary.steps.iter().enumerate() {
-                    let bx = bar_area.min.x + bi as f32 * (bw + 1.0);
-                    if let Some(pitch) = *step_opt {
+                for (ci, chunk) in summary.steps.chunks_exact(fold).enumerate() {
+                    let bx = bar_area.min.x + ci as f32 * (bw + 1.0);
+                    let pitch = chunk
+                        .iter()
+                        .filter_map(|step| *step)
+                        .fold(0.0_f32, f32::max);
+                    if pitch > 0.0 {
                         let bh = (bar_area.height() * (0.35 + 0.65 * pitch)).round().max(2.0);
                         let by = bar_area.max.y - bh;
                         p.rect_filled(
@@ -561,12 +386,8 @@ fn draw_cartridge_cell(
                 }
             }
 
-            // Crisp cartridge stamp: `P00` / `*P01` + optional voice dot.
-            let label = if is_override {
-                format!("*P{pat_idx:02X}")
-            } else {
-                format!("P{pat_idx:02X}")
-            };
+            // Cartridge stamp: `P00`, or `*P01` (vector star) on a lane override.
+            let stamp = format!("P{pat_idx:02X}");
             let label_fg = if selected {
                 pal.yellow
             } else if is_override {
@@ -574,57 +395,27 @@ fn draw_cartridge_cell(
             } else {
                 pal.white
             };
-            if compact {
-                p.text(
-                    Pos2::new(rect.min.x + 6.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    label,
-                    font_mono(label_fs),
-                    label_fg,
-                );
+            // The star and a 2px gap precede the stamp on override cartridges.
+            let star_w = if is_override {
+                OVERRIDE_STAR_R * 2.0 + 2.0
             } else {
-                p.text(
-                    Pos2::new(rect.min.x + 6.0, rect.min.y + 7.5),
-                    Align2::LEFT_CENTER,
-                    label,
-                    font_mono(label_fs),
+                0.0
+            };
+            let tx = rect.min.x + 6.0 + star_w;
+            if is_override {
+                draw_override_star(
+                    p,
+                    Pos2::new(tx - 2.0 - OVERRIDE_STAR_R, rect.center().y),
                     label_fg,
                 );
-                if summary.note_count > 0 {
-                    p.text(
-                        Pos2::new(rect.max.x - 4.0, rect.min.y + 7.5),
-                        Align2::RIGHT_CENTER,
-                        format!("{}", summary.note_count),
-                        font_mono((label_fs - 1.0).max(7.0)),
-                        if is_playing_slot && pulse > 0.10 {
-                            pal.yellow
-                        } else {
-                            mix(pal.lgray, accent, 0.35)
-                        },
-                    );
-                }
             }
-
-            // Corner brackets on override ("power-up") cartridges.
-            if is_override && !compact {
-                let cl = 4.0_f32;
-                let cc = if selected { pal.yellow } else { accent };
-                let br = rect.max;
-                p.line_segment(
-                    [
-                        Pos2::new(br.x - cl, br.y - 0.5),
-                        Pos2::new(br.x - 0.5, br.y - 0.5),
-                    ],
-                    Stroke::new(1.5_f32, cc),
-                );
-                p.line_segment(
-                    [
-                        Pos2::new(br.x - 0.5, br.y - cl),
-                        Pos2::new(br.x - 0.5, br.y - 0.5),
-                    ],
-                    Stroke::new(1.5_f32, cc),
-                );
-            }
+            p.text(
+                Pos2::new(tx, rect.center().y),
+                Align2::LEFT_CENTER,
+                stamp,
+                font_mono(label_fs),
+                label_fg,
+            );
 
             // Outer border.
             let border = if selected {
@@ -669,7 +460,6 @@ pub fn draw_arranger_screen(
     let mut toggle_lane_off: Option<(usize, usize, bool)> = None;
     let mut pending_reorder: Option<(usize, usize)> = None;
     let mut open_slot_menu: Option<(usize, Pos2)> = None;
-    let mut header_btns: Vec<(usize, Rect, Rect)> = Vec::new();
     let mut gutter_rects: Vec<(usize, Rect)> = Vec::new();
     let mut hover_info: Option<String> = None;
 
@@ -682,11 +472,6 @@ pub fn draw_arranger_screen(
     let restart_pos = module.restart_pos as usize;
     let ppp = ui.ctx().pixels_per_point();
 
-    let compact_id = egui::Id::new("lt_arr_compact");
-    let compact = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(compact_id))
-        .unwrap_or(false);
     let drag_slot_id = egui::Id::new("lt_arr_slot_drag");
 
     let fs = (11.0 * sc).clamp(9.5, 13.5);
@@ -814,29 +599,6 @@ pub fn draw_arranger_screen(
             }
         }
 
-        // View density toggle (`CART` arcade cards vs `TIGHT` compact rows).
-        let (sep, _) = ui.allocate_exact_size(Vec2::new(4.0, bh - 4.0), Sense::hover());
-        ui.painter().vline(
-            sep.center().x,
-            sep.min.y..=sep.max.y,
-            Stroke::new(1.0_f32, pal.panel_line_dim),
-        );
-        if bevel_button(
-            ui,
-            if compact { "COMPACT" } else { "ARCADE" },
-            pal,
-            !compact,
-            Some(if compact { pal.lgray } else { pal.yellow }),
-            None,
-            Vec2::new(58.0 * sc, bh),
-            fs - 1.0,
-        )
-        .clicked()
-        {
-            ui.ctx().data_mut(|d| d.insert_temp(compact_id, !compact));
-            *dirty = true;
-        }
-
         // Inline clickable Song Energy Skyline when there is spare width.
         let rem_w = ui.available_width();
         if !wrap_tb && rem_w >= 86.0 * sc && orders > 0 {
@@ -891,17 +653,19 @@ pub fn draw_arranger_screen(
         Pos2::new(rect.min.x, toolbar_rect.max.y),
         Pos2::new(rect.max.x, rect.max.y - footer_h),
     );
-    let colhead_h = if compact {
-        (50.0 * sc).clamp(44.0, 58.0).round()
+    let ch_hdr_h = (19.0 * sc).round();
+    let mix_row_collapsed = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(MIX_ROW_COLLAPSED_ID)))
+        .unwrap_or(false);
+    let mix_h = if mix_row_collapsed {
+        0.0
     } else {
-        (60.0 * sc).clamp(54.0, 68.0).round()
+        (17.0 * sc).round()
     };
+    let colhead_h = ch_hdr_h + mix_h;
     let gutter_w = (62.0 * sc).clamp(54.0, 76.0).round();
-    let row_h = if compact {
-        (22.0 * sc).clamp(19.0, 26.0).round()
-    } else {
-        (34.0 * sc).clamp(29.0, 40.0).round()
-    };
+    let row_h = (22.0 * sc).clamp(19.0, 26.0).round();
     let energy_rail_w = (8.0 * sc).round().max(7.0);
     let vscroll_w = (10.0 * sc).round();
     let hscroll_h = (12.0 * sc).round();
@@ -1004,10 +768,7 @@ pub fn draw_arranger_screen(
     p.rect_filled(grid_rect, 0.0, pal.scope_bg);
 
     // Mouse wheel scrolling over grid.
-    if app.arr_slot_menu.is_none()
-        && app.arr_pan_popup.is_none()
-        && ui.rect_contains_pointer(grid_rect)
-    {
+    if app.arr_slot_menu.is_none() && ui.rect_contains_pointer(grid_rect) {
         let (sx, sy, shift) = ui.input(|i| {
             (
                 i.smooth_scroll_delta.x,
@@ -1045,256 +806,140 @@ pub fn draw_arranger_screen(
         }
     }
 
-    // Detect dominant voice per channel for header badges & color rails.
-    let sel_pat = module.pattern_for_order(slot);
-    let ch_voices: Vec<ArrVoice> = (0..channels)
-        .map(|ch| {
-            let v = analyze_lane(module, sel_pat, ch, channels).voice;
-            if v != ArrVoice::None {
-                return v;
-            }
-            for oi in 0..orders.min(8) {
-                let pi = match module.lane_ref(oi, ch) {
-                    LaneRef::Off => continue,
-                    LaneRef::Primary => module.pattern_for_order(oi),
-                    LaneRef::Pattern(p) => p as usize,
-                };
-                let vv = analyze_lane(module, pi, ch, channels).voice;
-                if vv != ArrVoice::None {
-                    return vv;
-                }
-            }
-            ArrVoice::None
-        })
-        .collect();
+    // ── Shared Channel Header Strip (same widget as the Pattern Editor) ──
+    let ch_top = cols_hdr_rect.min.y;
+    let mix_top = ch_top + ch_hdr_h;
+    let rows_top = mix_top + mix_h;
+    let ptr_pos = ui.input(|i| i.pointer.hover_pos());
+    let voice_pat = module.pattern_at(module.pattern_for_order(slot));
+    let mut ch_hdr_centers: Vec<(usize, f32)> = Vec::new();
+    let mut hovered_sc_arcs: Option<(usize, Option<usize>, Vec<usize>)> = None;
 
-    // ── Sticky Top-Left Corner (`STAGE`) ────────────────────────────────
-    let hdr_bg = mix(
-        pal.panel_bg,
-        pal.black,
-        if pal.is_light { 0.06 } else { 0.35 },
+    // Header backgrounds (top row + mix row) match the Pattern Editor.
+    let hdr_w = (body_right - (grid_rect.min.x + 1.0)).max(0.0);
+    p.rect_filled(
+        Rect::from_min_size(
+            Pos2::new(grid_rect.min.x + 1.0, ch_top),
+            Vec2::new(hdr_w, ch_hdr_h + mix_h),
+        ),
+        0.0,
+        pal.panel_bg2,
     );
-    p.rect_filled(corner_rect, 0.0, hdr_bg);
+    if !mix_row_collapsed {
+        p.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(grid_rect.min.x + 1.0, mix_top),
+                Vec2::new(hdr_w, mix_h),
+            ),
+            0.0,
+            mix(pal.scope_bg, pal.panel_bg, 0.55),
+        );
+        p.line_segment(
+            [
+                Pos2::new(grid_rect.min.x + 1.0, mix_top - 0.5),
+                Pos2::new(body_right, mix_top - 0.5),
+            ],
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+        );
+    }
     p.line_segment(
         [
-            Pos2::new(corner_rect.min.x, corner_rect.max.y - 0.5),
-            Pos2::new(corner_rect.max.x, corner_rect.max.y - 0.5),
+            Pos2::new(grid_rect.min.x + 1.0, rows_top - 0.5),
+            Pos2::new(body_right, rows_top - 0.5),
         ],
         Stroke::new(1.0_f32, pal.panel_line),
     );
+    // Sticky corner: SLOT label + the shared MIX collapse toggle.
     p.text(
-        Pos2::new(corner_rect.center().x, corner_rect.center().y - 6.0),
+        Pos2::new(corner_rect.center().x, ch_top + ch_hdr_h * 0.5),
         Align2::CENTER_CENTER,
         "SLOT",
         font_ui_bold(fs - 0.5),
         pal.yellow,
     );
-    p.text(
-        Pos2::new(corner_rect.center().x, corner_rect.center().y + 7.0),
-        Align2::CENTER_CENTER,
-        "DRAG",
-        font_mono((mono_fs - 2.6).max(7.0)),
-        pal.dgray,
-    );
+    if channel_header::draw_mix_row_toggle(
+        ui,
+        app,
+        pal,
+        sc,
+        corner_rect.min.x,
+        gutter_w,
+        ch_top,
+        ch_hdr_h,
+        mix_top,
+        mix_h,
+        mix_row_collapsed,
+    ) {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(MIX_ROW_COLLAPSED_ID), !mix_row_collapsed));
+        dirty = true;
+    }
 
-    // ── Sticky Column Header Strip (voice badge + micro-scope + ROUTE/PAN)
-    let hp = p.with_clip_rect(snap_rect(cols_hdr_rect, ppp));
-    hp.rect_filled(cols_hdr_rect, 0.0, hdr_bg);
-    hp.line_segment(
-        [
-            Pos2::new(cols_hdr_rect.min.x, cols_hdr_rect.max.y - 0.5),
-            Pos2::new(cols_hdr_rect.max.x, cols_hdr_rect.max.y - 0.5),
-        ],
-        Stroke::new(1.0_f32, pal.panel_line),
-    );
-    let btn_h = (20.0 * sc).clamp(18.0, 24.0).round();
-    let btn_y = cols_hdr_rect.max.y - btn_h - 4.0;
-    let btn_fs = (fs - 2.2).clamp(8.0, 10.0);
-    let ptr_pos = ui.input(|i| i.pointer.hover_pos());
-    let mut scope_buf = [0.0f32; 512];
-
+    let hdr_clip = snap_rect(cols_hdr_rect, ppp);
+    let hp = p.with_clip_rect(hdr_clip);
     for ch in scroll_x_idx..channels {
-        let x = snap_px(cols_hdr_rect.min.x + ch as f32 * cell_w - scroll_x, ppp);
-        if x >= cols_hdr_rect.max.x {
+        let x0 = snap_px(cols_hdr_rect.min.x + ch as f32 * cell_w - scroll_x, ppp);
+        if x0 >= cols_hdr_rect.max.x {
             break;
         }
-        let ch_cur = ch == app.cursor_channel;
-        let send_a = module.channel_send_a.get(ch).copied().unwrap_or(0) > 0;
-        let send_b = module.channel_send_b.get(ch).copied().unwrap_or(0) > 0;
-        let filter_on = module.channel_filter.get(ch).copied().unwrap_or(100) < 100;
-        let duck_on = module.channel_duck.get(ch).is_some_and(|d| d.is_active());
-        let pan = eng
-            .channel_pan
-            .get(ch)
-            .copied()
-            .unwrap_or(DEFAULT_CHANNEL_PAN);
-        let muted = eng.mute.get(ch).copied().unwrap_or(false);
-        let soloed = eng.solo.get(ch).copied().unwrap_or(false);
-        let voice = ch_voices[ch];
-        let v_col = if muted {
-            pal.lred
-        } else {
-            voice.accent(app.theme, pal).unwrap_or(pal.lblue)
-        };
-
-        // Top-left clickable CHxx label (click = mute, Shift+click = solo).
-        let ch_hdr_hit = Rect::from_min_size(
-            Pos2::new(x + 2.0, cols_hdr_rect.min.y + 1.0),
-            Vec2::new((44.0 * sc).min(cell_w - 6.0), (14.0 * sc).round()),
+        let x1 = snap_px(
+            cols_hdr_rect.min.x + (ch + 1) as f32 * cell_w - scroll_x,
+            ppp,
         );
-        let ch_txt = if soloed {
-            format!("S{:02}", ch + 1)
-        } else {
-            format!("CH{:02}", ch + 1)
-        };
-        hp.text(
-            Pos2::new(x + 4.0, cols_hdr_rect.min.y + 8.5 * sc),
-            Align2::LEFT_CENTER,
-            ch_txt,
-            font_mono(mono_fs - 0.8),
-            if muted {
-                pal.lred
-            } else if soloed {
-                pal.lgreen
-            } else if ch_cur {
-                pal.yellow
-            } else {
-                pal.lblue
+        hp.line_segment(
+            [Pos2::new(x0, ch_top), Pos2::new(x0, rows_top)],
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+        );
+        let outcome = channel_header::draw_channel_header(
+            ui,
+            app,
+            eng,
+            pal,
+            sc,
+            channel_header::ChannelHeader {
+                ch,
+                x0,
+                x1,
+                ch_top,
+                ch_hdr_h,
+                mix_top,
+                mix_h,
+                mix_row_collapsed,
+                header_slot: slot,
+                voice_pat,
+                clip: Some(hdr_clip),
             },
         );
-        if ch_hdr_hit.intersect(cols_hdr_rect).is_positive() {
-            let cresp = ui.interact(
-                ch_hdr_hit.intersect(cols_hdr_rect),
-                ui.id().with(("arr_ch_ms", ch)),
-                Sense::click(),
-            );
-            if cresp.clicked() {
-                let shift = ui.input(|i| i.modifiers.shift);
-                act = Some(if shift {
-                    Action::ChannelSolo(ch)
-                } else {
-                    Action::ChannelMute(ch)
-                });
-            }
-            if cresp.hovered() {
-                hover_info = Some(format!(
-                    "CH{:02} ({}) — Click: Mute · Shift+Click: Solo",
-                    ch + 1,
-                    if voice == ArrVoice::None {
-                        "Empty"
-                    } else {
-                        voice.tag()
-                    }
-                ));
-            }
+        ch_hdr_centers.push((ch, outcome.center_x));
+        dirty |= outcome.dirty;
+        if let Some(a) = outcome.action {
+            act = Some(a);
         }
-
-        // Voice tag badge + routing flags (A/B/F/D).
-        let mut fx = x + cell_w - 4.0;
-        for (flag, on, col) in [
-            ("D", duck_on, pal.lred),
-            ("F", filter_on, pal.yellow),
-            ("B", send_b, pal.lcyan),
-            ("A", send_a, pal.lcyan),
-        ] {
-            if on {
-                hp.text(
-                    Pos2::new(fx, cols_hdr_rect.min.y + 8.5 * sc),
-                    Align2::RIGHT_CENTER,
-                    flag,
-                    font_mono((mono_fs - 2.4).max(7.5)),
-                    col,
-                );
-                fx -= 8.0 * sc;
-            }
+        if let Some(sc_h) = outcome.hovered_sc {
+            hovered_sc_arcs = Some(sc_h);
         }
-        let vtag = voice.tag();
-        if !vtag.is_empty() && fx - (x + 36.0 * sc) > 18.0 {
-            let tag_r = Rect::from_min_size(
-                Pos2::new(fx - 20.0 * sc, cols_hdr_rect.min.y + 2.5 * sc),
-                Vec2::new(20.0 * sc, 11.5 * sc),
-            );
-            hp.rect_filled(
-                tag_r,
-                0.0,
-                mix(pal.scope_bg, v_col, if pal.is_light { 0.16 } else { 0.25 }),
-            );
-            hp.rect_stroke(tag_r, 0.0, Stroke::new(1.0_f32, v_col));
-            hp.text(
-                tag_r.center(),
-                Align2::CENTER_CENTER,
-                vtag,
-                font_mono((mono_fs - 3.2).max(7.0)),
-                v_col,
-            );
-        }
-
-        // Live micro-oscilloscope trace between label row and ROUTE/PAN buttons.
-        if !compact {
-            let scope_r = Rect::from_min_max(
-                Pos2::new(x + 3.0, cols_hdr_rect.min.y + 16.0 * sc),
-                Pos2::new(x + cell_w - 3.0, btn_y - 3.0),
-            );
-            if scope_r.height() >= 8.0 {
-                VisTap::latest(eng.vis.channel(ch), eng.vis.pos, &mut scope_buf);
-                draw_mini_scope(&hp, scope_r, &scope_buf, v_col, pal);
-            }
-        }
-
-        // Subtle 2px voice-colored rail along header bottom.
-        hp.rect_filled(
-            Rect::from_min_size(
-                Pos2::new(x + 1.0, cols_hdr_rect.max.y - 2.5),
-                Vec2::new(cell_w - 2.0, 2.0),
-            ),
-            0.0,
-            v_col,
-        );
-
-        // ROUTE button with 3-fader mini mixer icon.
-        let rw = ((cell_w - 6.0) * 0.56).floor();
-        let route_rect = Rect::from_min_size(Pos2::new(x + 2.0, btn_y), Vec2::new(rw, btn_h));
-        let route_active = send_a || send_b || filter_on || duck_on;
-        let route_clip = route_rect.intersect(cols_hdr_rect);
-        let r_hov = ptr_pos.is_some_and(|pp| route_clip.contains(pp));
-        draw_route_header_button(&hp, route_rect, route_active, r_hov, pal, app.theme, btn_fs);
-        if route_clip.is_positive() {
-            let r_resp = ui.interact(route_clip, ui.id().with(("arr_route", ch)), Sense::click());
-            if r_resp.clicked() {
-                act = Some(Action::ArrangerRouteChannel(ch));
-            }
-        }
-
-        // PAN button with recessed horizontal stereo track.
-        let pw = (cell_w - 6.0) - rw - 2.0;
-        let pan_rect = Rect::from_min_size(
-            Pos2::new(route_rect.max.x + 2.0, btn_y),
-            Vec2::new(pw, btn_h),
-        );
-        let pan_active = pan != DEFAULT_CHANNEL_PAN;
-        let pan_clip = pan_rect.intersect(cols_hdr_rect);
-        let p_hov = ptr_pos.is_some_and(|pp| pan_clip.contains(pp));
-        draw_pan_header_button(
-            &hp, pan_rect, pan, pan_active, p_hov, pal, app.theme, btn_fs,
-        );
-        if app.arr_pan_popup.is_some_and(|pop| pop.channel == ch) {
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new(("lt_anchor_rect", "arr_pan_popup")), pan_rect);
-            });
-        }
-        if pan_clip.is_positive() {
-            let p_resp = ui.interact(pan_clip, ui.id().with(("arr_pan", ch)), Sense::click());
-            if p_resp.clicked() {
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(egui::Id::new(("lt_anchor_rect", "arr_pan_popup")), pan_rect);
-                });
-                act = Some(Action::ArrangerPanChannel(ch));
-            }
-        }
-        if route_clip.is_positive() || pan_clip.is_positive() {
-            header_btns.push((ch, route_clip, pan_clip));
+        if let Some(clicked_ch) = outcome.body_click {
+            app.select_arranger_cell(slot, clicked_ch);
+            app.set_status(format!(
+                "Selected CH{:02} in slot {:02X} - M/S: mute/solo, RT: routing, drag pan bar",
+                clicked_ch + 1,
+                slot
+            ));
+            dirty = true;
         }
     }
+
+    // Sidechain hover connection arcs linking trigger and ducked channel headers.
+    channel_header::draw_sidechain_arcs(
+        ui,
+        hovered_sc_arcs,
+        &ch_hdr_centers,
+        ch_top,
+        grid_rect.min.y,
+        pal,
+        sc,
+        app.theme,
+    );
 
     // ── Sticky Left Slot Gutter + Cartridge Matrix Body ─────────────────
     let gp = p.with_clip_rect(snap_rect(gutter_body_rect, ppp));
@@ -1334,10 +979,7 @@ pub fn draw_arranger_screen(
                 pal.lred,
             );
             gp.text(
-                Pos2::new(
-                    g_rect.min.x + 6.0,
-                    g_rect.center().y - if compact { 0.0 } else { 4.5 },
-                ),
+                Pos2::new(g_rect.min.x + 6.0, g_rect.center().y),
                 Align2::LEFT_CENTER,
                 "►",
                 font_mono((mono_fs - 1.5).max(8.0)),
@@ -1357,10 +999,7 @@ pub fn draw_arranger_screen(
             );
         }
         gp.text(
-            Pos2::new(
-                g_rect.min.x + 17.0,
-                g_rect.center().y - if compact { 0.0 } else { 4.5 },
-            ),
+            Pos2::new(g_rect.min.x + 17.0, g_rect.center().y),
             Align2::LEFT_CENTER,
             format!("{s_idx:02X}"),
             font_mono(mono_fs - 0.5),
@@ -1370,42 +1009,16 @@ pub fn draw_arranger_screen(
                 pal.lgray
             },
         );
-        // Primary pattern pill + loop restart tag in Arcade mode.
+        // Loop restart tag in gutter.
         let pri_pat = module.pattern_for_order(s_idx);
-        let pri_col = classic_pattern_color(app.theme, pri_pat);
         if is_restart {
             gp.text(
-                Pos2::new(
-                    g_rect.max.x - 4.0,
-                    g_rect.center().y - if compact { 0.0 } else { 4.5 },
-                ),
+                Pos2::new(g_rect.max.x - 4.0, g_rect.center().y),
                 Align2::RIGHT_CENTER,
                 "R",
                 font_mono((mono_fs - 2.6).max(7.0)),
                 pal.lcyan,
             );
-        }
-        if !compact {
-            gp.text(
-                Pos2::new(g_rect.min.x + 17.0, g_rect.center().y + 7.0),
-                Align2::LEFT_CENTER,
-                format!("P{pri_pat:02X}"),
-                font_mono((mono_fs - 3.0).max(7.0)),
-                pri_col,
-            );
-            // Mini horizontal energy bar at bottom of gutter slot.
-            let en = energies.get(s_idx).copied().unwrap_or(0.0);
-            let e_w = ((g_rect.width() - 8.0) * en.sqrt()).max(if en > 0.01 { 3.0 } else { 0.0 });
-            if e_w > 0.0 {
-                gp.rect_filled(
-                    Rect::from_min_size(
-                        Pos2::new(g_rect.min.x + 4.0, g_rect.max.y - 3.0),
-                        Vec2::new(e_w, 2.0),
-                    ),
-                    0.0,
-                    mix(pal.lcyan, pal.yellow, en),
-                );
-            }
         }
 
         let g_clip = g_rect.intersect(gutter_body_rect);
@@ -1501,6 +1114,14 @@ pub fn draw_arranger_screen(
             };
             let summary = analyze_lane(module, pat_idx, ch, channels);
             let selected_cell = is_selected_slot && ch == app.cursor_channel;
+            if selected_cell {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new(crate::ui_gpu::dialogs::LANE_PICKER_ANCHOR_ID),
+                        cell_rect,
+                    )
+                });
+            }
             let cell_clip = cell_rect.intersect(body_rect);
             let hov = dragging_from.is_none() && ptr_pos.is_some_and(|pp| cell_clip.contains(pp));
             let vu = if !eng.mute.get(ch).copied().unwrap_or(false) {
@@ -1519,7 +1140,6 @@ pub fn draw_arranger_screen(
                 hov,
                 is_playing,
                 vu,
-                compact,
                 app.reduced_motion,
                 app.theme,
                 pal,
@@ -1558,6 +1178,12 @@ pub fn draw_arranger_screen(
                     } else if mods.shift {
                         cycle_lane = Some((s_idx, ch, 1));
                     } else {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new(crate::ui_gpu::dialogs::LANE_PICKER_ANCHOR_ID),
+                                cell_rect,
+                            )
+                        });
                         select_cell = Some((s_idx, ch));
                         act = Some(Action::ArrangerPickLane);
                     }
@@ -1850,29 +1476,6 @@ pub fn draw_arranger_screen(
                         app.arr_slot_menu = None;
                         app.arr_slot_menu_hover = None;
                     }
-                } else if let Some(pos) = hit_pos {
-                    if let Some((ch, route_r, pan_r)) = header_btns
-                        .iter()
-                        .find(|(_, rr, pr)| rr.contains(pos) || pr.contains(pos))
-                        .copied()
-                    {
-                        app.arr_slot_menu = None;
-                        app.arr_slot_menu_hover = None;
-                        if route_r.contains(pos) {
-                            act = Some(Action::ArrangerRouteChannel(ch));
-                        } else {
-                            ui.ctx().data_mut(|d| {
-                                d.insert_temp(
-                                    egui::Id::new(("lt_anchor_rect", "arr_pan_popup")),
-                                    pan_r,
-                                );
-                            });
-                            act = Some(Action::ArrangerPanChannel(ch));
-                        }
-                    } else {
-                        app.arr_slot_menu = None;
-                        app.arr_slot_menu_hover = None;
-                    }
                 } else {
                     app.arr_slot_menu = None;
                     app.arr_slot_menu_hover = None;
@@ -1952,164 +1555,38 @@ pub fn draw_arranger_screen(
         );
     }
 
-    // ── Channel PAN Popup ───────────────────────────────────────────────
-    if let Some(popup) = app.arr_pan_popup {
-        if let Some((dismissed, hit_pos, _secondary)) =
-            popup_backdrop_pos(ui.ctx(), "lt_arr_pan_backdrop")
-        {
-            if dismissed {
-                if let Some(pos) = hit_pos {
-                    if let Some((ch, route_r, pan_r)) = header_btns
-                        .iter()
-                        .find(|(_, rr, pr)| rr.contains(pos) || pr.contains(pos))
-                        .copied()
-                    {
-                        if route_r.contains(pos) {
-                            app.arr_pan_popup = None;
-                            app.arr_pan_drag = false;
-                            act = Some(Action::ArrangerRouteChannel(ch));
-                        } else {
-                            ui.ctx().data_mut(|d| {
-                                d.insert_temp(
-                                    egui::Id::new(("lt_anchor_rect", "arr_pan_popup")),
-                                    pan_r,
-                                );
-                            });
-                            act = Some(Action::ArrangerPanChannel(ch));
-                        }
-                    } else {
-                        app.arr_pan_popup = None;
-                        app.arr_pan_drag = false;
-                    }
-                } else {
-                    app.arr_pan_popup = None;
-                    app.arr_pan_drag = false;
+    // ── Compact quick-mix popover opened from the channel header ────────
+    let cell_pop = ui.ctx().data(|d| {
+        d.get_temp::<channel_header::CellPopover>(egui::Id::new(
+            channel_header::FX_VALUE_POPOVER_ID,
+        ))
+    });
+    if let Some(pop) = cell_pop {
+        let invalid = app.dialog.is_some()
+            || app.context_help.is_some()
+            || app.jam_scale_menu_open
+            || app.chord_type_menu_open
+            || app.pattern_menu_open
+            || app.arr_slot_menu.is_some()
+            || app.screen != Screen::Arranger;
+        if invalid {
+            channel_header::clear_cell_popover(ui.ctx());
+        } else {
+            match pop {
+                channel_header::CellPopover::QuickMix(p) => {
+                    let pop_fs = (10.5 * sc).clamp(9.0, 13.0);
+                    dirty |= channel_header::draw_quick_mix_popover(
+                        ui.ctx(),
+                        app,
+                        eng,
+                        p,
+                        pal,
+                        sc,
+                        pop_fs,
+                    );
                 }
-                dirty = true;
+                _ => channel_header::clear_cell_popover(ui.ctx()),
             }
-        }
-        let ch = popup.channel;
-        if ch < channels {
-            let pan = eng
-                .channel_pan
-                .get(ch)
-                .copied()
-                .unwrap_or(DEFAULT_CHANNEL_PAN);
-            let win = ui.ctx().screen_rect();
-            let w = (180.0 * sc).round();
-            let est_h = (82.0 * sc).round();
-            let anchor_opt = ui
-                .ctx()
-                .data(|d| d.get_temp::<Rect>(egui::Id::new(("lt_anchor_rect", "arr_pan_popup"))));
-            let (ax, ay) = if let Some(ar) = anchor_opt {
-                (ar.center().x - w * 0.5, ar.max.y + 4.0)
-            } else {
-                (
-                    body_rect.min.x
-                        + (ch.saturating_sub(scroll_x_idx)) as f32 * cell_w
-                        + cell_w * 0.5
-                        - w * 0.5,
-                    cols_hdr_rect.max.y + 4.0,
-                )
-            };
-            let pos = Pos2::new(
-                ax.clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0)),
-                ay.clamp(
-                    win.min.y + 40.0,
-                    (win.max.y - est_h - 8.0).max(win.min.y + 40.0),
-                ),
-            );
-            let pan_txt = if pan == DEFAULT_CHANNEL_PAN {
-                format!("{pan} C")
-            } else if pan < DEFAULT_CHANNEL_PAN {
-                format!("{pan} L{}", DEFAULT_CHANNEL_PAN - pan)
-            } else {
-                format!("{pan} R{}", pan - DEFAULT_CHANNEL_PAN)
-            };
-            popup_menu(
-                ui.ctx(),
-                "lt_arr_pan_popup",
-                pos,
-                w,
-                &format!("PAN CH{:02}", ch + 1),
-                Some(&pan_txt),
-                pal,
-                sc,
-                |ui| {
-                    ui.add_space(4.0);
-                    let (sr, s_resp) = ui.allocate_exact_size(
-                        Vec2::new(w - 10.0, (14.0 * sc).round()),
-                        Sense::click_and_drag(),
-                    );
-                    let sp = ui.painter();
-                    sp.rect_filled(sr, 0.0, pal.scope_bg);
-                    let center_x = sr.center().x;
-                    let frac = (pan as f32 / MAX_CHANNEL_PAN as f32).clamp(0.0, 1.0);
-                    let thumb_x = sr.min.x + frac * sr.width();
-                    let fill = Rect::from_min_max(
-                        Pos2::new(thumb_x.min(center_x), sr.min.y + 1.0),
-                        Pos2::new(thumb_x.max(center_x), sr.max.y - 1.0),
-                    );
-                    sp.rect_filled(fill, 0.0, pal.lcyan);
-                    sp.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
-                    sp.vline(
-                        center_x,
-                        sr.min.y..=sr.max.y,
-                        Stroke::new(1.0_f32, pal.lblue),
-                    );
-                    sp.rect_filled(
-                        Rect::from_center_size(
-                            Pos2::new(thumb_x, sr.center().y),
-                            Vec2::new(4.0, sr.height() + 2.0),
-                        ),
-                        0.0,
-                        pal.yellow,
-                    );
-                    if (s_resp.clicked() || s_resp.dragged())
-                        && s_resp.interact_pointer_pos().is_some()
-                    {
-                        let px = s_resp.interact_pointer_pos().unwrap().x;
-                        let f = ((px - sr.min.x) / sr.width().max(1.0)).clamp(0.0, 1.0);
-                        let new_pan = (f * MAX_CHANNEL_PAN as f32).round() as u8;
-                        act = Some(Action::ArrangerPanPreset(ch, new_pan));
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 3.0;
-                        let specs: [(&str, Action, bool); 5] = [
-                            ("L", Action::ArrangerPanPreset(ch, 0), pan == 0),
-                            (
-                                "C",
-                                Action::ArrangerPanPreset(ch, DEFAULT_CHANNEL_PAN),
-                                pan == DEFAULT_CHANNEL_PAN,
-                            ),
-                            (
-                                "R",
-                                Action::ArrangerPanPreset(ch, MAX_CHANNEL_PAN),
-                                pan == MAX_CHANNEL_PAN,
-                            ),
-                            ("-", Action::ArrangerPanStep(ch, -ARR_PAN_STEP), false),
-                            ("+", Action::ArrangerPanStep(ch, ARR_PAN_STEP), false),
-                        ];
-                        for (lbl, a, active) in specs {
-                            if bevel_button(
-                                ui,
-                                lbl,
-                                pal,
-                                active,
-                                Some(pal.white),
-                                None,
-                                Vec2::new(28.0 * sc, bh - 2.0),
-                                fs - 1.0,
-                            )
-                            .clicked()
-                            {
-                                act = Some(a);
-                            }
-                        }
-                    });
-                },
-            );
         }
     }
 
@@ -2171,4 +1648,31 @@ fn popup_backdrop_pos(ctx: &egui::Context, id: &str) -> Option<(bool, Option<Pos
             }
         });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn cartridge_accent_is_voice_only_for_synths() {
+        let theme = Theme::StudioSlate;
+        let pal = Palette::from_theme(theme);
+        // Sample and empty lanes take the ORDER strip's per-pattern color.
+        for pat in [0usize, 3, 9] {
+            let pat_col = classic_pattern_color(theme, pat);
+            assert_eq!(ArrVoice::Sample.cell_accent(theme, &pal, pat), pat_col);
+            assert_eq!(ArrVoice::None.cell_accent(theme, &pal, pat), pat_col);
+        }
+        // Synth lanes keep their voice color whatever the pattern.
+        assert_eq!(
+            ArrVoice::Acid.cell_accent(theme, &pal, 3),
+            mapped(theme, 0xFF8833)
+        );
+        assert_eq!(ArrVoice::Sid.cell_accent(theme, &pal, 3), pal.lcyan);
+        // Hover hints still name the lane voice.
+        assert_eq!(ArrVoice::Sample.tag(), "SMP");
+        assert_eq!(ArrVoice::Sid.tag(), "SID");
+    }
 }

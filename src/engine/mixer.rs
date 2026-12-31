@@ -126,7 +126,11 @@ impl Engine {
             let mut chan_vis = [0.0f32; INTERNAL_CHANNELS];
 
             for i in 0..ch_count {
-                let audible = if preview_grid_only || preview_range.is_some() {
+                let audible = if preview_grid_only {
+                    preview_range.is_some_and(|(a, b)| i >= a && i < b)
+                        && !mute[i]
+                        && (!any_solo || solo[i])
+                } else if preview_range.is_some() {
                     preview_range.is_some_and(|(a, b)| i >= a && i < b) && !mute[i]
                 } else {
                     !mute[i] && (!any_solo || solo[i])

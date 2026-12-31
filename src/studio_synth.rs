@@ -546,6 +546,29 @@ impl StudioVoice {
         self.amp_env.stage == EnvStage::Idle && self.amp_env.level <= 0.0001
     }
 
+    /// Live modulator readout for the UI: per LFO `(phase 0..1, depth-scaled
+    /// bipolar value)`. A pure function of the voice's current LFO state, so it
+    /// can be sampled between buffers without touching the audio path.
+    pub fn lfo_state(&self) -> [(f32, f32); 2] {
+        let mut out = [(0.0f32, 0.0f32); 2];
+        for (i, lfo) in [self.patch.lfo1, self.patch.lfo2].iter().enumerate() {
+            let value = if lfo.active() {
+                lfo_wave(lfo.waveform, self.lfo_phase[i], self.lfo_hold[i])
+                    * (lfo.depth as f32 / 100.0)
+            } else {
+                0.0
+            };
+            out[i] = (self.lfo_phase[i], value);
+        }
+        out
+    }
+
+    /// True when both LFOs match `patch`, i.e. a readout taken from this voice
+    /// shows how that patch's modulators are moving right now.
+    pub fn lfos_match(&self, patch: &StudioPatch) -> bool {
+        self.patch.lfo1 == patch.lfo1.clamped() && self.patch.lfo2 == patch.lfo2.clamped()
+    }
+
     #[inline]
     fn next_noise(&mut self) -> f32 {
         let mut x = self.rng;
@@ -1014,6 +1037,40 @@ mod tests {
                 "LFO target {target} produced no audible change (diff {diff})"
             );
         }
+    }
+
+    #[test]
+    fn lfo_state_tracks_phase_and_depth_without_touching_audio() {
+        let mut patch = StudioPatch::default();
+        patch.lfo1 = StudioLfo {
+            waveform: 0,
+            rate: 100,
+            depth: 50,
+            target: STUDIO_LFO_CUTOFF,
+        };
+        let mut voice = StudioVoice::new(patch, 60, 44_100.0);
+        let hz = lfo_rate_hz(100);
+        let (p0, v0) = voice.lfo_state()[0];
+        assert_eq!(p0, 0.0);
+        assert!(v0.abs() < 1e-6, "sine starts at zero");
+        assert_eq!(voice.lfo_state()[1], (0.0, 0.0), "idle LFO2 reads zero");
+
+        let frames = 1_000usize;
+        for _ in 0..frames {
+            let _ = voice.next_frame();
+        }
+        let (p1, v1) = voice.lfo_state()[0];
+        let expected = (frames as f32 * hz / 44_100.0).fract();
+        assert!((p1 - expected).abs() < 1e-3, "phase {p1} vs {expected}");
+        assert!(v1.abs() <= 0.5 + 1e-6, "value stays within the depth");
+        assert!((v1 - (TAU * p1).sin() * 0.5).abs() < 1e-6);
+
+        assert!(voice.lfos_match(&patch));
+        patch.lfo1.rate = 7;
+        assert!(
+            !voice.lfos_match(&patch),
+            "a different LFO is not represented"
+        );
     }
 
     #[test]

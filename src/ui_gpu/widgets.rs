@@ -1324,6 +1324,17 @@ pub fn rotary_knob(
     .value
 }
 
+/// Outer cell size (label, knob body, value pill) of a [`rotary_knob_ex`] drawn
+/// with the same `radius`/`sc`, so neighbouring layout can pack against it.
+pub fn rotary_knob_box_size(radius: f32, sc: f32) -> Vec2 {
+    let label_h = (13.0 * sc).round();
+    let pill_h = (16.0 * sc).round();
+    Vec2::new(
+        ((radius * 2.0 + 22.0 * sc).max(58.0 * sc)).round(),
+        (label_h + radius * 2.0 + 16.0 * sc + pill_h).round(),
+    )
+}
+
 /// Extended rotary knob exposing drag lifecycle (`drag_started`/`drag_stopped`),
 /// keyboard selection corner highlight, accumulated wheel scroll, and `Esc` cancel.
 #[allow(clippy::too_many_arguments)]
@@ -1345,10 +1356,10 @@ pub fn rotary_knob_ex(
     let mut ev = KnobEvent::default();
     let span = (max - min).max(1) as f32;
     let frac = ((value - min) as f32 / span).clamp(0.0, 1.0);
+    let box_size = rotary_knob_box_size(radius, sc);
+    let (box_w, box_h) = (box_size.x, box_size.y);
     let label_h = (13.0 * sc).round();
     let pill_h = (16.0 * sc).round();
-    let box_w = ((radius * 2.0 + 22.0 * sc).max(58.0 * sc)).round();
-    let box_h = (label_h + radius * 2.0 + 16.0 * sc + pill_h).round();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(box_w, box_h), Sense::click_and_drag());
     let p = ui.painter();
 

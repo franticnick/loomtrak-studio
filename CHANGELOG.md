@@ -4,6 +4,59 @@ Release notes published on GitHub are built from the matching `## vX.Y.Z`
 section below, combined with `.github/release-notes-template.md` (Downloads,
 Highlights and license footer).
 
+## v1.0.3 (2026-12-31)
+
+Shared Pattern/Arranger channel headers, compact-only Arranger with an anchored
+**Lane Source** dropdown, GRID solo/mute & dynamic instrument headers, Sound Lab
+Studio live LFO knob clusters, and refreshed screenshots/docs.
+
+- **Shared channel header (`src/ui_gpu/channel_header.rs`, `src/ui_gpu/screens/pattern.rs`, `src/ui_gpu/screens/arranger.rs`):**
+  - Extracted the Pattern editor's two-row channel header (`CHxx` + live scope
+    + grid badge, then `M`/`S`, inline pan bar, `RT` + six FX dots for Quick
+    Mix / Routing, volume bar, and gutter `MIX` collapse toggle) and shared it
+    with the Song Arranger.
+  - Arranger cartridges now follow the ORDER strip's per-pattern color palette
+    (synth lanes keep their voice color) with a hotter override tint and crisp
+    6-spoke vector override star.
+- **Compact-only Arranger & anchored Lane Source dropdown (`src/ui_gpu/screens/arranger.rs`, `src/ui_gpu/dialogs/pickers.rs`, `src/ui_gpu/dialogs/mod.rs`):**
+  - Removed the `ARCADE`/`COMPACT` density toggle and non-compact rendering
+    path; the Arranger always uses compact `22px` rows with `Pxx` stamped on
+    every cell.
+  - Replaced the centered `580px` **Lane Source** modal with a compact `310px`
+    dropdown popover anchored directly beside the clicked/selected lane cell
+    (flips upward near the bottom edge, click-outside or `Esc` to close,
+    `Up`/`Down`/`Enter` navigation with scroll-to-selection). Keeps color
+    coding, voice tag (`L3`/`SID`/`SMP`), 16-step mini silhouette, channel note
+    count, `CUR`/`MAIN` badges, and hazard-striped `× OFF` row.
+- **GRID solo fix, header solo/mute & dynamic instrument labels (`src/engine/mixer.rs`, `src/ui_gpu/screens/grid.rs`, `src/ui_gpu/dialogs/pickers.rs`):**
+  - Fixed `mix_frame()` so `preview_grid_only` playback honors channel `solo`
+    (`!any_solo || solo[i]`) in addition to `mute` and `preview_range`.
+  - Clicking a normal GRID channel header toggles exclusive solo/unsolo (clears
+    mute on solo, shows `S ` yellow styling), and `Shift+click` toggles
+    mute/unmute; multi-page `PG` headers still select their page.
+  - Removed the GRID column-level default-instrument picker modal (`PICK`
+    button, `I` binding, `Dialog::GridInstrument`, `GridColumnPick` /
+    `GridPickColumn` / `GridPickCancel`, `GRID_PICKER_VISIBLE`). Right-clicking
+    a step cell still opens the Sound Palette popup, and `I` in normal GRID
+    opens Song Info (or the acid preset picker in Loom3 acid view).
+    `grid::set_column_instrument` remains available for MCP.
+  - GRID column headers now reflect the actual lit note steps on the current
+    page (default instrument when empty, actual slot/name/color for a single
+    instrument, `CHxx-MIX` / `<Dominant> +N` when mixed, ignoring `NOTE_OFF`).
+- **Sound Lab Studio LFO knob clusters & live indicators (`src/ui_gpu/dialogs/sound_lab.rs`, `src/studio_synth.rs`, `src/engine/mod.rs`, `src/ui_gpu/widgets.rs`):**
+  - Placed LFO1/LFO2 in compact `RATE`/`DEPTH` knob clusters beneath the main
+    Studio knobs with wave, target and `LNK` buttons.
+  - Added `StudioVoice::lfo_state()` / `lfos_match()` and
+    `Engine::studio_lfo_state()` to drive live modulation-span rings on
+    assigned knobs and an orbiting comet on the LFO `RATE` knob while a voice
+    sounds (static under reduced motion).
+- **MCP Core profile & mix feedback (`src/agent_tool_schemas.rs`, `src/agent_tools_guide.rs`, `src/mcp.rs`, `src/mix_analysis/feedback.rs`):**
+  - Added `analyze_masking` and `analyze_timbre` to the Core MCP profile (~28
+    tools) and updated `suggested_next` / mix feedback hints to mention
+    `analyze_timbre`, `analyze_masking`, `set_routing` and `export_preview`.
+- **Docs & screenshots:** refreshed affected screenshots cleanly using
+  isolated temp XDG directories and updated `README.md` / `docs/` to match.
+
 ## v1.0.2 (2026-12-31)
 
 Native-format modernization, the new **Studio** synthesizer with dual assignable

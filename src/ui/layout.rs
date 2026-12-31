@@ -891,17 +891,9 @@ pub const ARR_CELL_W: i32 = 80;
 pub const ARR_VIEW_CHANNELS: usize = 8;
 pub const ARR_HEADER_Y: i32 = 144;
 pub const ARR_COLHEAD_Y: i32 = 160;
-/// Channel header (CHxx + status flags on top, tall ROUTE/PAN icon buttons
-/// below); the 16 slot rows still fit above `STATUS_Y` (194 + 16*20 = 514).
+/// First slot row below the channel header; the 16 slot rows still fit above
+/// `STATUS_Y` (194 + 16*20 = 514).
 pub const ARR_ROWS_Y: i32 = 194;
-// Retro header button geometry inside each 80px channel column: a cyan ROUTE
-// button with an 8x8 sliders glyph and a magenta PAN button with a knob glyph.
-pub const ARR_HEADER_BTN_Y: i32 = 10;
-pub const ARR_HEADER_BTN_H: i32 = 22;
-pub const ARR_ROUTE_BTN_X: i32 = 1;
-pub const ARR_ROUTE_BTN_W: i32 = 47;
-pub const ARR_PAN_BTN_X: i32 = 49;
-pub const ARR_PAN_BTN_W: i32 = 31;
 pub const ARR_ROW_H: i32 = 20;
 pub const ARR_VISIBLE: usize = 16;
 pub const ARR_SCROLL_X: i32 = MAIN_W - 8;
@@ -912,46 +904,6 @@ pub const ARR_SLOT_MENU_W: i32 = 160;
 pub const ARR_SLOT_MENU_HEADER_H: i32 = 14;
 pub const ARR_SLOT_MENU_ROW_H: i32 = 14;
 pub const ARR_SLOT_MENU_COUNT: usize = 10;
-
-// Anchored per-channel PAN popup on the Arranger channel header.
-pub const ARR_PAN_POPUP_W: i32 = 184;
-pub const ARR_PAN_POPUP_H: i32 = 50;
-pub const ARR_PAN_STEP: i32 = 4;
-
-/// Outer rect of the PAN popup anchored below the channel header. `anchor_x`
-/// is the left edge of the clicked PAN button; the rect is clamped to the
-/// main editor width.
-pub fn arr_pan_popup_rect(anchor_x: i32) -> (i32, i32, i32, i32) {
-    let x = anchor_x.clamp(2, (MAIN_W - ARR_PAN_POPUP_W - 2).max(2));
-    let y = (ARR_ROWS_Y + 2).clamp(CONTENT_Y, (STATUS_Y - ARR_PAN_POPUP_H - 2).max(CONTENT_Y));
-    (x, y, ARR_PAN_POPUP_W, ARR_PAN_POPUP_H)
-}
-
-/// Horizontal pan slider inside the PAN popup: `(x, y, w, h)`.
-pub fn arr_pan_slider_rect(anchor_x: i32) -> (i32, i32, i32, i32) {
-    let (x, y, w, _) = arr_pan_popup_rect(anchor_x);
-    (x + 6, y + 19, w - 12, 10)
-}
-
-/// Button geometry inside the PAN popup (L, C, R, -, +), in popup-local order.
-pub fn arr_pan_button_rect(anchor_x: i32, index: usize) -> (i32, i32, i32, i32) {
-    let (x, y, _, _) = arr_pan_popup_rect(anchor_x);
-    let widths = [36, 36, 36, 28, 28];
-    let index = index.min(widths.len() - 1);
-    let mut bx = x + 6;
-    for &bw in &widths[..index] {
-        bx += bw + 2;
-    }
-    (bx, y + 33, widths[index], 12)
-}
-
-/// Map a pointer x coordinate over the PAN slider to a 0..=255 pan value.
-pub fn arr_pan_slider_value(anchor_x: i32, mx: i32) -> u8 {
-    let (sx, _, sw, _) = arr_pan_slider_rect(anchor_x);
-    let span = (sw - 1).max(1) as f32;
-    let t = ((mx - sx).clamp(0, sw - 1)) as f32 / span;
-    (t * 255.0).round().clamp(0.0, 255.0) as u8
-}
 
 pub fn arr_slot_menu_rect(x: i32, y: i32) -> (i32, i32, i32, i32) {
     let h = ARR_SLOT_MENU_HEADER_H + ARR_SLOT_MENU_COUNT as i32 * ARR_SLOT_MENU_ROW_H + 2;

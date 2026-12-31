@@ -227,7 +227,6 @@ impl App {
                 }
                 _ => {}
             },
-            Dialog::GridInstrument(_) => self.handle_grid_picker_key(key),
             Dialog::GridGen(_) => self.handle_grid_gen_key(key, shift),
             Dialog::GridAcidPreset(st) => match key {
                 Key::Escape => self.execute_action(Action::GridAcidPresetCancel),
@@ -485,38 +484,6 @@ impl App {
                     }
                 }
             }
-        }
-    }
-
-    pub(super) fn handle_grid_picker_key(&mut self, key: Key) {
-        match key {
-            Key::Escape => self.execute_action(Action::GridPickCancel),
-            Key::Enter | Key::Space => {
-                let idx = match self.dialog.as_ref() {
-                    Some(Dialog::GridInstrument(st)) => st.selected,
-                    _ => return,
-                };
-                self.grid_apply_picker(idx);
-            }
-            Key::Up => self.grid_picker_move(-1),
-            Key::Down => self.grid_picker_move(1),
-            Key::PageUp => self.grid_picker_move(-(crate::grid::GRID_PICKER_VISIBLE as isize)),
-            Key::PageDown => self.grid_picker_move(crate::grid::GRID_PICKER_VISIBLE as isize),
-            Key::Home => {
-                if let Some(Dialog::GridInstrument(st)) = self.dialog.as_mut() {
-                    st.selected = 0;
-                    st.scroll = 0;
-                }
-            }
-            Key::End => {
-                if let Some(Dialog::GridInstrument(st)) = self.dialog.as_mut() {
-                    st.selected = MAX_INSTRUMENTS - 1;
-                    st.scroll = st
-                        .selected
-                        .saturating_sub(crate::grid::GRID_PICKER_VISIBLE - 1);
-                }
-            }
-            _ => {}
         }
     }
 

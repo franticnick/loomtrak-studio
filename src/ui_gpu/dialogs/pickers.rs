@@ -3,19 +3,23 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::Engine;
-use crate::model::{effect_to_char, note_to_string, LaneRef, MAX_INSTRUMENTS, NOTE_OFF};
+use crate::model::{effect_to_char, note_to_string, LaneRef, NOTE_OFF};
 use crate::preset_store::is_custom_index;
 use crate::synth::SoundModel;
 use crate::ui::app::{
-    AcidPresetTarget, Action, App, GridAcidPresetState, GridGenMode, GridGenState, GridPickerState,
-    GridSelectState, GridSidPickerState, LanePickerState, StarterLayerState,
+    AcidPresetTarget, Action, App, GridAcidPresetState, GridGenMode, GridGenState, GridSelectState,
+    GridSidPickerState, LanePickerState, StarterLayerState,
 };
 use crate::ui::fx_assist::{self, FxAssistState};
 use crate::ui::pattern_tools::PatternToolsState;
 use crate::ui_gpu::theme::{
     classic_pattern_color, font_mono, font_ui, font_ui_bold, mapped, mix, Palette,
 };
-use crate::ui_gpu::widgets::{bevel_button, draw_icon, VectorIcon};
+use crate::ui_gpu::widgets::{bevel_button, draw_icon, popup_backdrop, popup_menu, VectorIcon};
+
+/// Temp egui ID holding the screen-space `Rect` of the active Arranger lane cell
+/// so the Lane Source dropdown anchors directly beside it.
+pub(crate) const LANE_PICKER_ANCHOR_ID: &str = "lt_arr_lane_anchor";
 
 use super::{show_modal_frame, sibling_pair_heights, store_sibling_pair_heights};
 
@@ -98,19 +102,13 @@ fn draw_search_filter(
     query
 }
 
-/// Compact per-channel analysis of a pattern for the Lane Source cartridge picker.
+/// Compact per-channel analysis of a pattern for the Lane Source dropdown.
 struct LanePreview {
-    rows: usize,
-    total_events: usize,
     ch_notes: usize,
-    min_note: u8,
-    max_note: u8,
     voice_tag: &'static str,
     voice_col: Option<Color32>,
-    /// 16-step pitch silhouette for the target channel (`Some(0.15..=1.0)`).
+    /// 16-step pitch silhouette for the target channel (`Some(0.18..=1.0)`).
     steps16: [Option<f32>; 16],
-    /// 32-step high-res silhouette for the bottom inspector strip.
-    steps32: [Option<f32>; 32],
 }
 
 fn analyze_pattern_for_channel(
@@ -121,19 +119,13 @@ fn analyze_pattern_for_channel(
     pal: &Palette,
 ) -> LanePreview {
     let channels = module.channels.max(1);
-    let mut rows = 0usize;
-    let mut total_events = 0usize;
     let mut ch_notes = 0usize;
-    let mut min_note = u8::MAX;
-    let mut max_note = 0u8;
     let mut voice_tag = "";
     let mut voice_col = None;
     let mut steps16 = [None; 16];
-    let mut steps32 = [None; 32];
 
     if let Some(pat) = module.pattern_at(pidx) {
-        rows = pat.rows.max(1);
-        total_events = pat.cells.iter().filter(|c| !c.is_empty()).count();
+        let rows = pat.rows.max(1);
         for r in 0..rows {
             let cell = pat.get(r, ch, channels);
             if voice_tag.is_empty() && cell.instrument > 0 {
@@ -162,26 +154,17 @@ fn analyze_pattern_for_channel(
             }
             if cell.note > 0 && cell.note < NOTE_OFF {
                 ch_notes += 1;
-                min_note = min_note.min(cell.note);
-                max_note = max_note.max(cell.note);
                 let pitch = ((cell.note as f32 - 24.0) / 60.0).clamp(0.18, 1.0);
                 let b16 = (r * 16 / rows).min(15);
-                let b32 = (r * 32 / rows).min(31);
                 steps16[b16] = Some(steps16[b16].map_or(pitch, |p: f32| p.max(pitch)));
-                steps32[b32] = Some(steps32[b32].map_or(pitch, |p: f32| p.max(pitch)));
             }
         }
     }
     LanePreview {
-        rows,
-        total_events,
         ch_notes,
-        min_note,
-        max_note,
         voice_tag,
         voice_col,
         steps16,
-        steps32,
     }
 }
 
@@ -229,702 +212,331 @@ pub(super) fn draw_lane_picker(
     sc: f32,
     act: &mut Option<Action>,
 ) -> bool {
-    let fs = (10.5 * sc).clamp(9.0, 12.5);
-    let mono_fs = (10.0 * sc).clamp(8.5, 12.0);
-    let row_h = (28.0 * sc).round();
+    let mono_fs = (10.0 * sc).clamp(8.5, 11.5);
+    let row_h = (22.0 * sc).round();
     let module = &eng.module;
     let total_pats = module.patterns.len();
     let items = 2 + total_pats;
     let primary = module.pattern_for_order(state.slot);
     let cur_lane = module.lane_ref(state.slot, state.ch);
-    let (cur_txt, cur_col) = match cur_lane {
-        LaneRef::Primary => (format!("PRIMARY (P{primary:02X})"), pal.lcyan),
-        LaneRef::Off => ("OFF (MUTED)".to_string(), pal.lred),
-        LaneRef::Pattern(p) => (format!("*P{p:02X} OVERRIDE"), pal.yellow),
+    let cur_txt = match cur_lane {
+        LaneRef::Primary => format!("PRIMARY (P{primary:02X})"),
+        LaneRef::Off => "OFF".to_string(),
+        LaneRef::Pattern(p) => format!("*P{p:02X}"),
     };
 
-    // Fit height tightly to pattern count so short songs have zero dead void,
-    // while long songs scroll smoothly inside the viewport.
-    let vis_rows = items.clamp(4, 10);
-    let list_h = (vis_rows as f32 * (row_h + 2.0) + 6.0).round();
-    let preview_h = (44.0 * sc).round();
-    let modal_w = (580.0 * sc).round();
+    let width = (310.0 * sc).round();
+    let vis_rows = items.clamp(3, 12);
+    let list_h = (vis_rows as f32 * (row_h + 1.0) + 4.0).round();
+    let hdr_h = (18.0 * sc).round();
+    let est_h = hdr_h + list_h + 4.0;
 
-    let title = format!(
-        "LANE SOURCE   SLOT {:02X}   CH {:02}",
-        state.slot,
-        state.ch + 1
-    );
-    let mut hovered_idx: Option<usize> = None;
+    let win = ctx.screen_rect();
+    let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(LANE_PICKER_ANCHOR_ID)));
+    let pos = if let Some(a) = anchor {
+        let mut y = a.max.y + 1.0;
+        if y + est_h > win.max.y - 8.0 && a.min.y - est_h - 1.0 >= 8.0 {
+            y = a.min.y - est_h - 1.0;
+        }
+        Pos2::new(
+            a.min.x.clamp(8.0, (win.max.x - width - 8.0).max(8.0)),
+            y.clamp(8.0, (win.max.y - est_h - 8.0).max(8.0)),
+        )
+    } else {
+        Pos2::new(
+            ((win.width() - width) * 0.5).max(8.0),
+            ((win.height() - est_h) * 0.5).max(8.0),
+        )
+    };
 
-    // Precompute channel previews once per frame (patterns are cheap to inspect).
+    let title = format!("SLOT {:02X} · CH {:02}", state.slot, state.ch + 1);
     let previews: Vec<LanePreview> = (0..total_pats)
         .map(|pidx| analyze_pattern_for_channel(module, pidx, state.ch, app.theme, pal))
         .collect();
 
-    let (closed, help) = show_modal_frame(
+    if popup_backdrop(ctx, "lt_lane_picker_backdrop") {
+        *act = Some(Action::LanePickCancel);
+        return true;
+    }
+
+    let badge_fs = (mono_fs - 2.3).max(7.0);
+    let draw_badge = |p: &egui::Painter, rr: Rect, bg: Color32, txt: &str, col: Color32| {
+        let bw = if txt.len() > 3 { 32.0 * sc } else { 26.0 * sc };
+        let br = Rect::from_min_size(
+            Pos2::new(rr.max.x - bw - 4.0, rr.center().y - 6.5 * sc),
+            Vec2::new(bw, 13.0 * sc),
+        );
+        p.rect_filled(br, 0.0, mix(bg, col, 0.22));
+        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, col));
+        p.text(
+            br.center(),
+            Align2::CENTER_CENTER,
+            txt,
+            font_mono(badge_fs),
+            col,
+        );
+    };
+
+    popup_menu(
         ctx,
         "lt_dlg_lane",
+        pos,
+        width,
         &title,
-        Vec2::new(modal_w, 0.0),
+        Some(&cur_txt),
         pal,
         sc,
-        true,
-        true,
         |ui| {
-            // Top context strip showing current slot/channel source pill.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(
-                    egui::RichText::new("CURRENT:")
-                        .font(font_mono((mono_fs - 0.8).max(8.0)))
-                        .color(pal.dgray),
+            let mut scroll_area = egui::ScrollArea::vertical()
+                .id_salt("lt_lane_scroll")
+                .max_height(list_h)
+                .auto_shrink([false, true]);
+            if items > vis_rows {
+                scroll_area = scroll_area.scroll_bar_visibility(
+                    egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                 );
-                let pill_w = (128.0 * sc).round();
-                let (pr, _) =
-                    ui.allocate_exact_size(Vec2::new(pill_w, (16.0 * sc).round()), Sense::hover());
-                let pp = ui.painter();
-                pp.rect_filled(
-                    pr,
-                    0.0,
-                    mix(
-                        pal.scope_bg,
-                        cur_col,
-                        if pal.is_light { 0.14 } else { 0.22 },
-                    ),
-                );
-                pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, cur_col));
-                pp.text(
-                    pr.center(),
-                    Align2::CENTER_CENTER,
-                    cur_txt,
-                    font_mono((mono_fs - 1.0).max(7.5)),
-                    cur_col,
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("CH {:02} cartridge preview", state.ch + 1))
-                            .font(font_ui((fs - 1.2).max(8.5)))
-                            .color(pal.dgray),
-                    );
-                });
-            });
-            ui.add_space(5.0);
-
-            // Cartridge picker list.
-            egui::Frame::none()
-                .fill(pal.scope_bg)
-                .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                .inner_margin(egui::Margin::same(3.0))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("lt_lane_scroll")
-                        .max_height(list_h)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for i in 0..items {
-                                let sel = i == state.selected;
-                                let (rr, resp) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width() - 2.0, row_h),
-                                    Sense::click(),
-                                );
-                                let hov = resp.hovered();
-                                if hov {
-                                    hovered_idx = Some(i);
-                                }
-                                let p = ui.painter();
-                                let is_cur = match (i, cur_lane) {
-                                    (0, LaneRef::Primary) => true,
-                                    (1, LaneRef::Off) => true,
-                                    (n, LaneRef::Pattern(ov)) if n >= 2 => (n - 2) == ov as usize,
-                                    _ => false,
-                                };
-
-                                match i {
-                                    0 => {
-                                        let pv = previews.get(primary);
-                                        let accent =
-                                            pv.and_then(|x| x.voice_col).unwrap_or(pal.lcyan);
-                                        let bg = if sel {
-                                            mix(pal.select_bg, accent, 0.25)
-                                        } else if hov {
-                                            mix(pal.btn_bg_hover, accent, 0.14)
-                                        } else {
-                                            mix(
-                                                pal.scope_bg,
-                                                accent,
-                                                if pal.is_light { 0.10 } else { 0.14 },
-                                            )
-                                        };
-                                        p.rect_filled(rr, 0.0, bg);
-                                        p.rect_filled(
-                                            Rect::from_min_size(
-                                                rr.min,
-                                                Vec2::new(3.5, rr.height()),
-                                            ),
-                                            0.0,
-                                            accent,
-                                        );
-                                        p.rect_stroke(
-                                            rr,
-                                            0.0,
-                                            Stroke::new(
-                                                if sel { 1.25_f32 } else { 1.0_f32 },
-                                                if sel {
-                                                    pal.yellow
-                                                } else if hov {
-                                                    pal.white
-                                                } else {
-                                                    accent
-                                                },
-                                            ),
-                                        );
-                                        p.text(
-                                            Pos2::new(rr.min.x + 10.0, rr.center().y),
-                                            Align2::LEFT_CENTER,
-                                            format!("PRIMARY  (P{primary:02X})"),
-                                            font_mono(mono_fs),
-                                            if sel { pal.yellow } else { pal.white },
-                                        );
-                                        if let Some(pv) = pv {
-                                            let bars_r = Rect::from_min_size(
-                                                Pos2::new(rr.min.x + 150.0 * sc, rr.min.y + 5.0),
-                                                Vec2::new(150.0 * sc, rr.height() - 10.0),
-                                            );
-                                            draw_mini_step_bars(
-                                                p,
-                                                bars_r,
-                                                &pv.steps16,
-                                                accent,
-                                                bg,
-                                                pal,
-                                            );
-                                            p.text(
-                                                Pos2::new(bars_r.max.x + 12.0, rr.center().y),
-                                                Align2::LEFT_CENTER,
-                                                format!("{} ch notes", pv.ch_notes),
-                                                font_mono((mono_fs - 0.8).max(8.0)),
-                                                if pv.ch_notes > 0 {
-                                                    pal.lgray
-                                                } else {
-                                                    pal.dgray
-                                                },
-                                            );
-                                        }
-                                        if is_cur {
-                                            let br = Rect::from_min_size(
-                                                Pos2::new(
-                                                    rr.max.x - 36.0 * sc,
-                                                    rr.center().y - 7.5 * sc,
-                                                ),
-                                                Vec2::new(30.0 * sc, 15.0 * sc),
-                                            );
-                                            p.rect_filled(br, 0.0, mix(bg, pal.lcyan, 0.25));
-                                            p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.lcyan));
-                                            p.text(
-                                                br.center(),
-                                                Align2::CENTER_CENTER,
-                                                "CUR",
-                                                font_mono((mono_fs - 2.4).max(7.0)),
-                                                pal.lcyan,
-                                            );
-                                        }
-                                    }
-                                    1 => {
-                                        let bg = if sel {
-                                            mix(pal.select_bg, pal.red, 0.25)
-                                        } else if hov {
-                                            mix(pal.btn_bg_hover, pal.red, 0.16)
-                                        } else {
-                                            mix(
-                                                pal.scope_bg,
-                                                pal.red,
-                                                if pal.is_light { 0.08 } else { 0.14 },
-                                            )
-                                        };
-                                        p.rect_filled(rr, 0.0, bg);
-                                        // Diagonal hazard stripe ticks for muted/OFF bay.
-                                        let stripe_col = mix(
-                                            bg,
-                                            pal.red,
-                                            if pal.is_light { 0.16 } else { 0.22 },
-                                        );
-                                        let mut sx = rr.min.x - rr.height();
-                                        while sx < rr.max.x {
-                                            let x0 = sx.max(rr.min.x);
-                                            let y0 = rr.min.y + (x0 - sx);
-                                            let x1 = (sx + rr.height()).min(rr.max.x);
-                                            let y1 = rr.min.y + (x1 - sx);
-                                            if x1 > x0 && y1 <= rr.max.y {
-                                                p.line_segment(
-                                                    [Pos2::new(x0, y0), Pos2::new(x1, y1)],
-                                                    Stroke::new(1.0_f32, stripe_col),
-                                                );
-                                            }
-                                            sx += 10.0;
-                                        }
-                                        p.rect_filled(
-                                            Rect::from_min_size(
-                                                rr.min,
-                                                Vec2::new(3.5, rr.height()),
-                                            ),
-                                            0.0,
-                                            pal.lred,
-                                        );
-                                        p.rect_stroke(
-                                            rr,
-                                            0.0,
-                                            Stroke::new(
-                                                if sel { 1.25_f32 } else { 1.0_f32 },
-                                                if sel {
-                                                    pal.yellow
-                                                } else if hov {
-                                                    pal.white
-                                                } else {
-                                                    pal.panel_line_dim
-                                                },
-                                            ),
-                                        );
-                                        p.text(
-                                            Pos2::new(rr.min.x + 10.0, rr.center().y),
-                                            Align2::LEFT_CENTER,
-                                            format!(
-                                                "× OFF    silence CH {:02} in this slot",
-                                                state.ch + 1
-                                            ),
-                                            font_mono(mono_fs),
-                                            if sel { pal.yellow } else { pal.lred },
-                                        );
-                                        if is_cur {
-                                            let br = Rect::from_min_size(
-                                                Pos2::new(
-                                                    rr.max.x - 36.0 * sc,
-                                                    rr.center().y - 7.5 * sc,
-                                                ),
-                                                Vec2::new(30.0 * sc, 15.0 * sc),
-                                            );
-                                            p.rect_filled(br, 0.0, mix(bg, pal.lred, 0.25));
-                                            p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.lred));
-                                            p.text(
-                                                br.center(),
-                                                Align2::CENTER_CENTER,
-                                                "CUR",
-                                                font_mono((mono_fs - 2.4).max(7.0)),
-                                                pal.lred,
-                                            );
-                                        }
-                                    }
-                                    n => {
-                                        let pidx = n - 2;
-                                        let pv = &previews[pidx];
-                                        let pat_col = classic_pattern_color(app.theme, pidx);
-                                        let accent = pv.voice_col.unwrap_or(pat_col);
-                                        let empty = pv.ch_notes == 0;
-                                        let bg = if sel {
-                                            mix(pal.select_bg, accent, 0.22)
-                                        } else if hov {
-                                            mix(pal.btn_bg_hover, accent, 0.14)
-                                        } else if empty {
-                                            mix(pal.scope_bg, pal.panel_bg, 0.35)
-                                        } else {
-                                            mix(
-                                                pal.scope_bg,
-                                                accent,
-                                                if pal.is_light { 0.08 } else { 0.10 },
-                                            )
-                                        };
-                                        p.rect_filled(rr, 0.0, bg);
-                                        p.rect_filled(
-                                            Rect::from_min_size(
-                                                rr.min,
-                                                Vec2::new(
-                                                    if empty { 2.0 } else { 3.5 },
-                                                    rr.height(),
-                                                ),
-                                            ),
-                                            0.0,
-                                            if empty { pal.panel_line_dim } else { accent },
-                                        );
-                                        p.rect_stroke(
-                                            rr,
-                                            0.0,
-                                            Stroke::new(
-                                                if sel { 1.25_f32 } else { 1.0_f32 },
-                                                if sel {
-                                                    pal.yellow
-                                                } else if hov {
-                                                    pal.white
-                                                } else {
-                                                    mix(
-                                                        pal.panel_line_dim,
-                                                        accent,
-                                                        if empty { 0.0 } else { 0.22 },
-                                                    )
-                                                },
-                                            ),
-                                        );
-
-                                        // Pattern code + row count.
-                                        p.text(
-                                            Pos2::new(rr.min.x + 10.0, rr.center().y),
-                                            Align2::LEFT_CENTER,
-                                            format!("P{pidx:02X}"),
-                                            font_mono(mono_fs),
-                                            if sel {
-                                                pal.yellow
-                                            } else if empty {
-                                                pal.dgray
-                                            } else {
-                                                pat_col
-                                            },
-                                        );
-                                        p.text(
-                                            Pos2::new(rr.min.x + 48.0 * sc, rr.center().y),
-                                            Align2::LEFT_CENTER,
-                                            format!("{:2}r", pv.rows),
-                                            font_mono((mono_fs - 1.2).max(7.5)),
-                                            pal.dgray,
-                                        );
-
-                                        // Voice badge (`L3` / `SID` / `SMP`).
-                                        if !pv.voice_tag.is_empty() {
-                                            let vt = Rect::from_min_size(
-                                                Pos2::new(
-                                                    rr.min.x + 82.0 * sc,
-                                                    rr.center().y - 7.0 * sc,
-                                                ),
-                                                Vec2::new(28.0 * sc, 14.0 * sc),
-                                            );
-                                            p.rect_filled(vt, 0.0, mix(bg, accent, 0.22));
-                                            p.rect_stroke(vt, 0.0, Stroke::new(1.0_f32, accent));
-                                            p.text(
-                                                vt.center(),
-                                                Align2::CENTER_CENTER,
-                                                pv.voice_tag,
-                                                font_mono((mono_fs - 2.6).max(7.0)),
-                                                accent,
-                                            );
-                                        }
-
-                                        // 16-step mini piano-roll cartridge bars specifically for state.ch!
-                                        let bars_r = Rect::from_min_size(
-                                            Pos2::new(rr.min.x + 150.0 * sc, rr.min.y + 5.0),
-                                            Vec2::new(150.0 * sc, rr.height() - 10.0),
-                                        );
-                                        draw_mini_step_bars(
-                                            p,
-                                            bars_r,
-                                            &pv.steps16,
-                                            accent,
-                                            bg,
-                                            pal,
-                                        );
-
-                                        // Channel note count vs total pattern events.
-                                        let count_txt = if empty {
-                                            format!("empty  ({} all)", pv.total_events)
-                                        } else {
-                                            format!(
-                                                "{:2} notes  ({} all)",
-                                                pv.ch_notes, pv.total_events
-                                            )
-                                        };
-                                        p.text(
-                                            Pos2::new(bars_r.max.x + 12.0, rr.center().y),
-                                            Align2::LEFT_CENTER,
-                                            count_txt,
-                                            font_mono((mono_fs - 1.0).max(7.5)),
-                                            if empty {
-                                                pal.dgray
-                                            } else if sel {
-                                                pal.white
-                                            } else {
-                                                pal.lgray
-                                            },
-                                        );
-
-                                        // Right-aligned status badge (`CUR` / `MAIN`).
-                                        let badge = if is_cur {
-                                            Some(("CUR", pal.yellow))
-                                        } else if pidx == primary {
-                                            Some(("MAIN", pal.lcyan))
-                                        } else {
-                                            None
-                                        };
-                                        if let Some((btxt, bcol)) = badge {
-                                            let bw =
-                                                if btxt.len() > 3 { 36.0 * sc } else { 30.0 * sc };
-                                            let br = Rect::from_min_size(
-                                                Pos2::new(
-                                                    rr.max.x - bw - 6.0,
-                                                    rr.center().y - 7.5 * sc,
-                                                ),
-                                                Vec2::new(bw, 15.0 * sc),
-                                            );
-                                            p.rect_filled(br, 0.0, mix(bg, bcol, 0.22));
-                                            p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, bcol));
-                                            p.text(
-                                                br.center(),
-                                                Align2::CENTER_CENTER,
-                                                btxt,
-                                                font_mono((mono_fs - 2.4).max(7.0)),
-                                                bcol,
-                                            );
-                                        }
-                                    }
-                                }
-
-                                if resp.clicked() {
-                                    *act = Some(Action::LanePickChoose(i));
-                                }
-                            }
-                        });
-                });
-
-            ui.add_space(5.0);
-
-            // Live 32-step preview card for hovered or selected row.
-            let focus_idx = hovered_idx
-                .unwrap_or(state.selected)
-                .min(items.saturating_sub(1));
-            egui::Frame::none()
-                .fill(mix(pal.scope_bg, pal.panel_bg2, if pal.is_light { 0.35 } else { 0.25 }))
-                .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::symmetric(8.0, 5.0))
-                .show(ui, |ui| {
-                    let (fr, _) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), preview_h - 10.0),
-                        Sense::hover(),
-                    );
-                    let fp = ui.painter();
-                    let pv_info = match focus_idx {
-                        0 => previews.get(primary).map(|pv| (format!("PRIMARY (P{primary:02X})"), pv, pv.voice_col.unwrap_or(pal.lcyan))),
-                        1 => None,
-                        n => previews.get(n - 2).map(|pv| (format!("P{:02X}", n - 2), pv, pv.voice_col.unwrap_or_else(|| classic_pattern_color(app.theme, n - 2)))),
+            }
+            scroll_area.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let sel_sync_id = egui::Id::new("lt_lane_last_sel");
+                let prev_sel = ui.ctx().data(|d| d.get_temp::<usize>(sel_sync_id));
+                let sel_changed = prev_sel != Some(state.selected);
+                if sel_changed {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(sel_sync_id, state.selected));
+                }
+                let row_w = ui.available_width() - if items > vis_rows { 4.0 } else { 2.0 };
+                for i in 0..items {
+                    let sel = i == state.selected;
+                    let is_cur = match (i, cur_lane) {
+                        (0, LaneRef::Primary) => true,
+                        (1, LaneRef::Off) => true,
+                        (n, LaneRef::Pattern(p)) if n >= 2 => n - 2 == p as usize,
+                        _ => false,
                     };
-                    if let Some((name, pv, col)) = pv_info {
-                        let range_txt = if pv.ch_notes > 0 && pv.min_note <= pv.max_note {
-                            format!("{}..{}", note_to_string(pv.min_note), note_to_string(pv.max_note))
-                        } else {
-                            "no notes on this ch".to_string()
-                        };
-                        fp.text(
-                            Pos2::new(fr.min.x, fr.min.y + 6.0),
-                            Align2::LEFT_CENTER,
-                            format!("{name}  ·  CH{:02}  ·  {range_txt}", state.ch + 1),
-                            font_mono((mono_fs - 0.8).max(7.5)),
-                            col,
-                        );
-                        fp.text(
-                            Pos2::new(fr.max.x, fr.min.y + 6.0),
-                            Align2::RIGHT_CENTER,
-                            format!("{} rows  ·  {} total events", pv.rows, pv.total_events),
-                            font_mono((mono_fs - 1.2).max(7.5)),
-                            pal.dgray,
-                        );
-                        let bars_r = Rect::from_min_max(
-                            Pos2::new(fr.min.x, fr.min.y + 16.0),
-                            Pos2::new(fr.max.x, fr.max.y),
-                        );
-                        draw_mini_step_bars(fp, bars_r, &pv.steps32, col, pal.scope_bg, pal);
-                    } else {
-                        fp.text(
-                            fr.center(),
-                            Align2::CENTER_CENTER,
-                            format!("OFF — mutes CH {:02} during SLOT {:02X} without deleting pattern notes", state.ch + 1, state.slot),
-                            font_ui((fs - 0.8).max(8.5)),
-                            pal.lred,
-                        );
+                    let (rr, resp) =
+                        ui.allocate_exact_size(Vec2::new(row_w.max(120.0), row_h), Sense::click());
+                    if sel && sel_changed {
+                        resp.scroll_to_me(None);
                     }
-                });
+                    let hov = resp.hovered();
+                    let p = ui.painter();
 
-            ui.add_space(5.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Enter choose   Up/Down move   Esc cancel")
-                        .font(font_ui(fs - 1.0))
-                        .color(mix(pal.lblue, pal.lgray, 0.35)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if bevel_button(
-                        ui,
-                        "CANCEL",
-                        pal,
-                        false,
-                        None,
-                        None,
-                        Vec2::new(80.0 * sc, 20.0 * sc),
-                        fs - 0.5,
-                    )
-                    .clicked()
-                    {
-                        *act = Some(Action::LanePickCancel);
-                    }
-                });
-            });
-        },
-    );
-    if help {
-        *act = Some(Action::OpenContextHelp);
-    } else if closed {
-        *act = Some(Action::LanePickCancel);
-    }
-    false
-}
-
-pub(super) fn draw_grid_instrument_picker(
-    ctx: &egui::Context,
-    eng: &Engine,
-    state: &GridPickerState,
-    pal: &Palette,
-    sc: f32,
-    act: &mut Option<Action>,
-) -> bool {
-    let mono_fs = (10.0 * sc).clamp(8.5, 12.0);
-    let fs = (10.5 * sc).clamp(9.0, 12.5);
-    let row_h = (19.0 * sc).round();
-    let module = &eng.module;
-    let current = module
-        .grids
-        .get(state.grid)
-        .and_then(|g| g.columns.get(state.column))
-        .copied();
-    let cur_txt = current
-        .map(|i| format!("I{i:02X}"))
-        .unwrap_or_else(|| "--".to_string());
-    let total = MAX_INSTRUMENTS.min(module.instruments.len());
-
-    let (closed, help) = show_modal_frame(
-        ctx,
-        "lt_dlg_grid_ins",
-        &format!("GRID COLUMN {} INSTRUMENT", state.column + 1),
-        Vec2::new(500.0 * sc, 0.0),
-        pal,
-        sc,
-        true,
-        true,
-        |ui| {
-            ui.label(
-                egui::RichText::new(format!(
-                    "Current {cur_txt}   slots 1-{total}/{total}   (click or Enter)"
-                ))
-                .font(font_ui(fs - 0.5))
-                .color(pal.lgray),
-            );
-            ui.add_space(4.0);
-            egui::Frame::none()
-                .fill(pal.scope_bg)
-                .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("lt_grid_ins_scroll")
-                        .max_height(274.0 * sc)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            for (i, ins) in module.instruments.iter().take(total).enumerate() {
-                                let sel = i == state.selected;
-                                let is_current = current == Some((i + 1) as u8);
-                                let (rr, resp) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width() - 4.0, row_h),
-                                    Sense::click(),
-                                );
-                                let p = ui.painter();
-                                p.rect_filled(
+                    match i {
+                        0 => {
+                            let pat_col = classic_pattern_color(app.theme, primary);
+                            let pv = previews.get(primary);
+                            let accent = pv.and_then(|v| v.voice_col).unwrap_or(pat_col);
+                            let bg = if sel {
+                                mix(pal.select_bg, accent, 0.24)
+                            } else if hov {
+                                mix(pal.btn_bg_hover, accent, 0.16)
+                            } else {
+                                mix(pal.scope_bg, accent, if pal.is_light { 0.10 } else { 0.14 })
+                            };
+                            p.rect_filled(rr, 0.0, bg);
+                            p.rect_filled(
+                                Rect::from_min_size(rr.min, Vec2::new(3.0, rr.height())),
+                                0.0,
+                                accent,
+                            );
+                            if sel || hov {
+                                p.rect_stroke(
                                     rr,
                                     0.0,
-                                    if sel {
-                                        pal.select_bg
-                                    } else if resp.hovered() {
-                                        pal.btn_bg_hover
+                                    Stroke::new(1.0_f32, if sel { pal.yellow } else { pal.white }),
+                                );
+                            }
+                            p.text(
+                                Pos2::new(rr.min.x + 8.0, rr.center().y),
+                                Align2::LEFT_CENTER,
+                                format!("PRIMARY (P{primary:02X})"),
+                                font_mono((mono_fs - 0.5).max(8.0)),
+                                if sel { pal.yellow } else { pat_col },
+                            );
+                            if let Some(pv) = pv {
+                                let bars_r = Rect::from_min_size(
+                                    Pos2::new(rr.min.x + 112.0 * sc, rr.min.y + 4.0),
+                                    Vec2::new(92.0 * sc, rr.height() - 8.0),
+                                );
+                                draw_mini_step_bars(p, bars_r, &pv.steps16, accent, bg, pal);
+                                let cnt = if pv.ch_notes == 0 {
+                                    "—".to_string()
+                                } else {
+                                    format!("{}n", pv.ch_notes)
+                                };
+                                p.text(
+                                    Pos2::new(bars_r.max.x + 8.0, rr.center().y),
+                                    Align2::LEFT_CENTER,
+                                    cnt,
+                                    font_mono((mono_fs - 1.2).max(7.5)),
+                                    if pv.ch_notes == 0 {
+                                        pal.dgray
                                     } else {
-                                        pal.scope_bg
+                                        pal.lgray
                                     },
                                 );
-                                if is_current {
-                                    p.text(
-                                        Pos2::new(rr.min.x + 5.0, rr.center().y),
-                                        Align2::LEFT_CENTER,
-                                        "*",
-                                        font_mono(mono_fs),
-                                        if sel { pal.yellow } else { pal.lcyan },
+                            }
+                            if is_cur {
+                                draw_badge(p, rr, bg, "CUR", pal.lcyan);
+                            }
+                        }
+                        1 => {
+                            let bg = if sel {
+                                mix(pal.select_bg, pal.red, 0.25)
+                            } else if hov {
+                                mix(pal.btn_bg_hover, pal.red, 0.16)
+                            } else {
+                                mix(
+                                    pal.scope_bg,
+                                    pal.red,
+                                    if pal.is_light { 0.08 } else { 0.14 },
+                                )
+                            };
+                            p.rect_filled(rr, 0.0, bg);
+                            let stripe_col =
+                                mix(bg, pal.red, if pal.is_light { 0.16 } else { 0.22 });
+                            let mut sx = rr.min.x - rr.height();
+                            while sx < rr.max.x {
+                                let x0 = sx.max(rr.min.x);
+                                let y0 = rr.min.y + (x0 - sx);
+                                let x1 = (sx + rr.height()).min(rr.max.x);
+                                let y1 = rr.min.y + (x1 - sx);
+                                if x1 > x0 && y1 <= rr.max.y {
+                                    p.line_segment(
+                                        [Pos2::new(x0, y0), Pos2::new(x1, y1)],
+                                        Stroke::new(1.0_f32, stripe_col),
                                     );
                                 }
-                                let nm = if !ins.name.is_empty() {
-                                    ins.name.as_str()
-                                } else if let Some(s) =
-                                    ins.samples.iter().find(|s| !s.name.is_empty())
-                                {
-                                    s.name.as_str()
-                                } else if ins.has_samples() {
-                                    "(unnamed)"
-                                } else {
-                                    "--"
-                                };
-                                let s_cnt =
-                                    ins.samples.iter().filter(|s| !s.data.is_empty()).count();
-                                let fg = if sel {
-                                    pal.yellow
-                                } else if is_current {
-                                    pal.lcyan
-                                } else if ins.has_samples() {
-                                    pal.lgray
-                                } else {
-                                    pal.dgray
-                                };
-                                p.text(
-                                    Pos2::new(rr.min.x + 17.0, rr.center().y),
-                                    Align2::LEFT_CENTER,
-                                    format!("{:02X}  {nm}", i + 1),
-                                    font_mono(mono_fs),
-                                    fg,
-                                );
-                                p.text(
-                                    Pos2::new(rr.max.x - 6.0, rr.center().y),
-                                    Align2::RIGHT_CENTER,
-                                    format!("{s_cnt:>2}s"),
-                                    font_mono(mono_fs - 0.5),
-                                    if s_cnt > 0 { pal.lcyan } else { pal.dgray },
-                                );
-                                if resp.clicked() {
-                                    *act = Some(Action::GridPickColumn(i));
-                                }
+                                sx += 9.0;
                             }
-                        });
-                });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Enter assign  Up/Down  PgUp/PgDn  Esc cancel")
-                        .font(font_ui(fs - 1.0))
-                        .color(mix(pal.lblue, pal.lgray, 0.35)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if bevel_button(
-                        ui,
-                        "CANCEL",
-                        pal,
-                        false,
-                        None,
-                        None,
-                        Vec2::new(80.0 * sc, 20.0 * sc),
-                        mono_fs,
-                    )
-                    .clicked()
-                    {
-                        *act = Some(Action::GridPickCancel);
+                            p.rect_filled(
+                                Rect::from_min_size(rr.min, Vec2::new(3.0, rr.height())),
+                                0.0,
+                                pal.lred,
+                            );
+                            if sel || hov {
+                                p.rect_stroke(
+                                    rr,
+                                    0.0,
+                                    Stroke::new(1.0_f32, if sel { pal.yellow } else { pal.white }),
+                                );
+                            }
+                            p.text(
+                                Pos2::new(rr.min.x + 8.0, rr.center().y),
+                                Align2::LEFT_CENTER,
+                                "× OFF",
+                                font_mono((mono_fs - 0.5).max(8.0)),
+                                if sel { pal.yellow } else { pal.lred },
+                            );
+                            p.text(
+                                Pos2::new(rr.min.x + 60.0 * sc, rr.center().y),
+                                Align2::LEFT_CENTER,
+                                "mute lane in slot",
+                                font_mono((mono_fs - 1.4).max(7.5)),
+                                mix(pal.lred, pal.dgray, 0.35),
+                            );
+                            if is_cur {
+                                draw_badge(p, rr, bg, "CUR", pal.lred);
+                            }
+                        }
+                        n => {
+                            let pidx = n - 2;
+                            let pv = &previews[pidx];
+                            let pat_col = classic_pattern_color(app.theme, pidx);
+                            let accent = pv.voice_col.unwrap_or(pat_col);
+                            let empty = pv.ch_notes == 0;
+                            let bg = if sel {
+                                mix(pal.select_bg, accent, 0.22)
+                            } else if hov {
+                                mix(pal.btn_bg_hover, accent, 0.14)
+                            } else if empty {
+                                mix(pal.scope_bg, pal.panel_bg, 0.35)
+                            } else {
+                                mix(pal.scope_bg, accent, if pal.is_light { 0.08 } else { 0.10 })
+                            };
+                            p.rect_filled(rr, 0.0, bg);
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    rr.min,
+                                    Vec2::new(if empty { 2.0 } else { 3.0 }, rr.height()),
+                                ),
+                                0.0,
+                                if empty { pal.panel_line_dim } else { accent },
+                            );
+                            if sel || hov {
+                                p.rect_stroke(
+                                    rr,
+                                    0.0,
+                                    Stroke::new(1.0_f32, if sel { pal.yellow } else { pal.white }),
+                                );
+                            }
+                            p.text(
+                                Pos2::new(rr.min.x + 8.0, rr.center().y),
+                                Align2::LEFT_CENTER,
+                                format!("P{pidx:02X}"),
+                                font_mono((mono_fs - 0.5).max(8.0)),
+                                if sel {
+                                    pal.yellow
+                                } else if empty {
+                                    pal.dgray
+                                } else {
+                                    pat_col
+                                },
+                            );
+                            if !pv.voice_tag.is_empty() {
+                                let vt = Rect::from_min_size(
+                                    Pos2::new(rr.min.x + 42.0 * sc, rr.center().y - 6.0 * sc),
+                                    Vec2::new(26.0 * sc, 12.0 * sc),
+                                );
+                                p.rect_filled(vt, 0.0, mix(bg, accent, 0.22));
+                                p.rect_stroke(vt, 0.0, Stroke::new(1.0_f32, accent));
+                                p.text(
+                                    vt.center(),
+                                    Align2::CENTER_CENTER,
+                                    pv.voice_tag,
+                                    font_mono((mono_fs - 2.6).max(6.8)),
+                                    accent,
+                                );
+                            }
+                            let bars_r = Rect::from_min_size(
+                                Pos2::new(rr.min.x + 76.0 * sc, rr.min.y + 4.0),
+                                Vec2::new(128.0 * sc, rr.height() - 8.0),
+                            );
+                            draw_mini_step_bars(p, bars_r, &pv.steps16, accent, bg, pal);
+                            let cnt = if empty {
+                                "—".to_string()
+                            } else {
+                                format!("{}n", pv.ch_notes)
+                            };
+                            p.text(
+                                Pos2::new(bars_r.max.x + 8.0, rr.center().y),
+                                Align2::LEFT_CENTER,
+                                cnt,
+                                font_mono((mono_fs - 1.2).max(7.5)),
+                                if empty {
+                                    pal.dgray
+                                } else if sel {
+                                    pal.white
+                                } else {
+                                    pal.lgray
+                                },
+                            );
+                            if is_cur {
+                                draw_badge(p, rr, bg, "CUR", pal.yellow);
+                            } else if pidx == primary {
+                                draw_badge(p, rr, bg, "MAIN", pal.lcyan);
+                            }
+                        }
                     }
-                });
+
+                    if resp.clicked() {
+                        *act = Some(Action::LanePickChoose(i));
+                    }
+                }
             });
         },
     );
-    if help {
-        *act = Some(Action::OpenContextHelp);
-    } else if closed {
-        *act = Some(Action::GridPickCancel);
-    }
     false
 }
 

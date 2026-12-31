@@ -165,32 +165,8 @@ impl App {
         false
     }
 
-    /// Navigate/close arranger pan and slot popups.
-    pub(super) fn handle_arranger_popup_keys(&mut self, key: Key, shift: bool) -> bool {
-        if self.arr_pan_popup.is_some() && self.dialog.is_none() && self.context_help.is_none() {
-            let popup = self.arr_pan_popup.unwrap();
-            match key {
-                Key::Escape => {
-                    self.arr_pan_popup = None;
-                    self.arr_pan_drag = false;
-                    return true;
-                }
-                Key::Left | Key::Right => {
-                    let step = if shift {
-                        ARR_PAN_STEP * 4
-                    } else {
-                        ARR_PAN_STEP
-                    };
-                    let delta = if key == Key::Left { -step } else { step };
-                    self.step_arranger_pan(popup.channel, delta);
-                    return true;
-                }
-                _ => {
-                    self.arr_pan_popup = None;
-                    self.arr_pan_drag = false;
-                }
-            }
-        }
+    /// Navigate/close the arranger slot popup.
+    pub(super) fn handle_arranger_popup_keys(&mut self, key: Key) -> bool {
         if self.arr_slot_menu.is_some() {
             let count = ARR_SLOT_MENU_COUNT;
             match key {

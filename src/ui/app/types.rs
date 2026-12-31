@@ -26,14 +26,6 @@ pub enum MixerMode {
     Width,
 }
 
-/// Anchored per-channel PAN popup on the Arranger channel header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ArrPanPopup {
-    pub channel: usize,
-    /// Left x of the channel header's PAN button (anchors/clamps the popup).
-    pub anchor_x: i32,
-}
-
 /// Which mixer fader is currently being dragged with the mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MixerTarget {
@@ -346,12 +338,6 @@ pub enum Action {
     GridColumnAdd,
     /// Detach the last GRID column; channel data is kept.
     GridColumnRemove,
-    /// Open the instrument picker for GRID column `idx`.
-    GridColumnPick(usize),
-    /// Assign instrument slot `idx` to the picker's GRID column.
-    GridPickColumn(usize),
-    /// Close the GRID instrument picker.
-    GridPickCancel,
     /// Select GRID paint instrument `ins` (1-based) and audition it.
     GridPalette(u8),
     /// Select the GRID palette OFF entry to paint key-off cells.
@@ -826,14 +812,6 @@ pub enum Action {
     ArrangerPasteInsertSlot,
     ArrangerPlaySlot(usize),
     ArrangerSlotMenuAction(usize),
-    /// Open the Routing modal focused on this channel from the Arranger header.
-    ArrangerRouteChannel(usize),
-    /// Toggle the anchored PAN popup for this channel.
-    ArrangerPanChannel(usize),
-    /// Set the popup channel's pan to one of the L/C/R presets.
-    ArrangerPanPreset(usize, u8),
-    /// Step the popup channel's pan by a signed delta.
-    ArrangerPanStep(usize, i32),
     LanePickChoose(usize),
     LanePickCancel,
     SongInfo,
@@ -1144,8 +1122,6 @@ pub enum Dialog {
     LanePicker(LanePickerState),
     /// Folder song picker opened by clicking the top-bar song title.
     SongList(SongListState),
-    /// Instrument chooser for one GRID row.
-    GridInstrument(GridPickerState),
     /// GRID rhythm generator (Euclidean / random fill).
     GridGen(GridGenState),
     /// Custom ChipTune/SID kit picker: mark presets and build a Group + GRID.
@@ -1769,14 +1745,6 @@ pub struct SongListState {
     pub scroll: usize,
     /// Folder shown in the picker header.
     pub dir: PathBuf,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GridPickerState {
-    pub grid: usize,
-    pub column: usize,
-    pub selected: usize,
-    pub scroll: usize,
 }
 
 /// Floating GRID sound palette opened by right-clicking the GRID editor.

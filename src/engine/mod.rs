@@ -2220,6 +2220,23 @@ impl Engine {
         matches!(self.active_preview, Some(ActivePreview::Studio(_)))
     }
 
+    /// Live Studio modulator readout for `patch` (per LFO: phase, value).
+    /// Uses the Sound Lab audition voice when one is running, otherwise the
+    /// first sounding song voice whose LFOs match the patch; `None` when no
+    /// matching voice is sounding.
+    pub fn studio_lfo_state(&self, patch: &StudioPatch) -> Option<[(f32, f32); 2]> {
+        if let Some(ActivePreview::Studio(preview)) = &self.active_preview {
+            if preview.voice.lfos_match(patch) {
+                return Some(preview.voice.lfo_state());
+            }
+        }
+        self.studio_voices
+            .iter()
+            .flatten()
+            .find(|state| !state.voice.finished() && state.voice.lfos_match(patch))
+            .map(|state| state.voice.lfo_state())
+    }
+
     /// Update the live Studio preview voice's parameters without cutting it off.
     pub fn update_studio_preview_patch(&mut self, patch: StudioPatch) {
         if let Some(ActivePreview::Studio(preview)) = self.active_preview.as_mut() {

@@ -3558,3 +3558,52 @@ fn channel_fx_order_changes_rendered_audio() {
         "reordering DRV and LPF should audibly change output (max_diff={max_diff})"
     );
 }
+
+#[test]
+fn grid_preview_honors_channel_solo() {
+    let mut m = Module::new(2);
+    m.instruments[0] = Instrument {
+        sample_map: [0; 96],
+        samples: vec![Sample {
+            data: vec![0.5; 2048].into(),
+            volume: 64,
+            loop_start: 0,
+            loop_length: 2048,
+            loop_type: LoopType::Forward,
+            bits: 16,
+            ..Sample::default()
+        }],
+        ..Instrument::default()
+    };
+    let note = Cell {
+        note: 49,
+        instrument: 1,
+        ..Cell::default()
+    };
+    m.patterns[0].set(0, 0, 2, note);
+    m.patterns[0].set(0, 1, 2, note);
+
+    let peak_pair = |solo: [bool; 2]| -> (f32, f32) {
+        let mut e = Engine::new(m.clone(), 44100);
+        e.set_channel_solo(0, solo[0]);
+        e.set_channel_solo(1, solo[1]);
+        e.play_grid_preview(0, 0, 16, 0, 2);
+        let mut buf = vec![0.0f32; 512];
+        e.render(&mut buf);
+        (e.vu_l[0].max(e.vu_r[0]), e.vu_l[1].max(e.vu_r[1]))
+    };
+
+    let (both0, both1) = peak_pair([false, false]);
+    assert!(
+        both0 > 0.05 && both1 > 0.05,
+        "both channels play: {both0}, {both1}"
+    );
+
+    let (s0_0, s0_1) = peak_pair([true, false]);
+    assert!(s0_0 > 0.05, "soloed ch0 should play: {s0_0}");
+    assert_eq!(s0_1, 0.0, "non-soloed ch1 should be silent: {s0_1}");
+
+    let (s1_0, s1_1) = peak_pair([false, true]);
+    assert_eq!(s1_0, 0.0, "non-soloed ch0 should be silent: {s1_0}");
+    assert!(s1_1 > 0.05, "soloed ch1 should play: {s1_1}");
+}

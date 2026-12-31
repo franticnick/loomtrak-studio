@@ -193,7 +193,7 @@ screen or dialog you are looking at instead of dumping a generic key list.
   Orders, Song Arranger, Live Jam, GRID, Tutorial, Visualizer) plus the
   in-overlay Manual, and File open/save/
   project/WAV/MOD/import, FX Assist, Pattern Tools, Sound Lab, WAV export
-  progress, Lane Source picker, GRID instrument picker, Add Instrument chooser,
+  progress, Lane Source dropdown, Add Instrument chooser,
   Song / Songs in Folder, Song Info, Import Notes, Audio Monitor & Limiter,
   Record Audio, Render to Sample, Slice Sample, Confirm, Prompt and Message dialogs.
 
@@ -829,11 +829,15 @@ snapshot.
   polyBLEP oscillators (saw/pulse/triangle/sine/fold, per-osc octave/detune/mix),
   unison with detune, stereo spread, sub/noise, multimode filter with drive plus
   filter/amp ADSRs, key tracking, glide and tuning. Two assignable **LFO**
-  modulators sit in the compact extended strip (6 waveforms, 0.05–20 Hz rate,
-  depth, 30 destinations): click **LNK** on LFO1/LFO2 then click a Studio knob,
-  or cycle destinations with the target button; assigned knobs show colored
-  modulation rings and the compact modal fits its controls without vertical
-  scrollbars at 720p/1080p.
+  modulators (6 waveforms, 0.05–20 Hz rate, depth, 30 destinations) each get a
+  **RATE**/**DEPTH** knob cluster in the row under the main knobs, with the
+  wave, target and **LNK** buttons beside them: click **LNK** on LFO1/LFO2 then
+  click a Studio knob, or cycle destinations with the target button. Assigned
+  knobs show colored modulation rings marking the span being swept, and while a
+  note sounds a marker rides the ring at the live value while a comet orbits the
+  LFO's **RATE** knob in time with the audio (both stay still under reduced
+  motion); the compact modal fits its controls without vertical scrollbars at
+  720p/1080p.
   It is also the editor opened by **New → Synth/Drum/FX/SID/LOOM3** and by
   double-clicking a generated, SID or Loom3 layer in F3 `LAYERS`.
   It is no longer an ambiguous Add/Replace sample dialog:
@@ -1348,7 +1352,7 @@ non-destructive draft audio preview.
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste the selected GRID block (`Ctrl+V` pastes at the cursor) |
 | Left click after copying | Paste the copied block anchored at the clicked cell (notes, instruments/colors and velocities travel; the selection moves to the pasted block, so clicks stamp it again until `Esc`) |
 | `Esc` | Clear the GRID selection (stays on GRID; `Esc` again returns to Pattern); closes setup when open |
-| Column header (`CHxx-II`) / **PICK** / `I` | Open the instrument picker for that column (click a slot or press Enter; Esc cancels) |
+| Column header (`CHxx-II` / `CHxx-MIX`) | Shows the page's actual instrument(s) (default when empty, `<Dominant> +N` when mixed); click to solo/unsolo (exclusive, clears mute on solo), `Shift+click` to mute/unmute (multi-page headers select the page) |
 | **`+ COL`** / `Insert` | Extend the GRID by one column/channel on the right; the new column uses the active palette paint color (falling back to the selected instrument), existing channel data is kept, and stale selection/clipboard/drag state is cleared |
 | **`- LAST`** | Detach the **last** (rightmost) column from the GRID; the channel and its data stay (removing the final column removes the GRID instrument) |
 | **`Delete`** / **`Backspace`** | Clear the selected GRID beat block, or the cursor step when nothing is selected (notes, velocity and FX; undoable) |
@@ -1674,12 +1678,14 @@ actions). Mappings are saved in the same `MIXR` chunk.
 
 The Arranger is a grid of **song slots** (rows, one per order) × **channels**
 (8 columns at a time with the horizontal channel bar). Each cell is a channel
-lane:
+lane, colored by its pattern like the ORDER strip (LOOM3/SID lanes keep their
+voice color) and filled with a 16-step silhouette of the lane's notes:
 
-- **`P00`** — **Primary**: plays that channel from the slot's primary pattern
-  (`orders[slot]`), the pattern still edited in the Pattern screen.
+- **Primary** — plays that channel from the slot's primary pattern
+  (`orders[slot]`), the pattern still edited in the Pattern screen. Each cell
+  is stamped with its `Pxx` pattern index.
 - **`*P03`** — **Pattern override**: borrows this channel column from another
-  source pattern.
+  source pattern; stamped with a star badge.
 - **`OFF`** — silences this channel in this slot.
 
 Example: keep drums on Pattern 00 channels 1–2 for the whole song, then swap
@@ -1690,7 +1696,7 @@ drum data.
 |---|---|
 | `Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End` | Select slot |
 | `Left`/`Right`, `Tab`/`Shift+Tab` | Move channel cursor |
-| `Enter` or click a cell | Open **Lane Source** picker: Primary / OFF / any pattern (with row/event counts) |
+| `Enter` or click a cell | Open **Lane Source** dropdown beside the cell: Primary / OFF / any pattern (16-step silhouette, voice tag, note count, `CUR`/`MAIN` badges; click outside or `Esc` closes) |
 | `Delete`/`Backspace` | Reset lane to Primary |
 | `O` | Toggle lane OFF / Primary |
 | `Insert` | Add slot after selected (copies its lanes) |
@@ -1698,18 +1704,20 @@ drum data.
 | `Ctrl+Up`/`Ctrl+Down` | Move selected slot |
 | `U` or **To Pat** | Materialize resolved slot into a new unique pattern, clear its overrides |
 | Mouse wheel | Scroll slots; horizontal wheel/trackpad pages channels |
-| Buttons | `+Slot`, `-Slot`, `Up`, `Down`, `Pick`, `To Pat`, `Save Proj`; per-channel header `ROUTE` / `PAN` |
+| Buttons | `+Slot`, `-Slot`, `Up`, `Down`, `Pick`, `To Pat`, `Save Proj`; the column headers are the shared Pattern-editor channel header |
 
 Notes:
 
-- Each channel header shows `CHxx` with `A`/`B`/`F`/`D` flags when Send A,
-  Send B, the low-pass filter or ducking is active. **`ROUTE`** opens Routing &
-  Automation on that channel’s `CHANNELS` tab; **`PAN`** opens a quick pan
-  popup (slider, `L`/`C`/`R` presets, `-`/`+` steps; `Left`/`Right` also step
-  and `Esc` closes).
-- Pattern screen channel headers show `Pxx`/`OFF` badges for overridden lanes
-  in the selected slot. The Pattern editor always edits the slot's primary
-  pattern.
+- Channel headers in the Arranger are the very same widget as in the Pattern
+  editor: `CHxx` with the selected slot's `Pxx`/`OFF` lane badge, an `L3` grid
+  badge (click opens GRID) and the live scope on top (click selects the
+  channel, `Shift+click` mutes), then `M`/`S` mute/solo, an inline pan bar
+  (drag, wheel nudges, double-click recentres), `RT` with six FX dots
+  (left-click opens Quick Mix, right-click opens Routing on that channel’s
+  `CHANNELS` tab; hovering the dots shows the `DLY`/`REV`/`FLT`/`EQ`/`DRV`/`DCK`
+  card) and a channel volume bar. The gutter `MIX` toggle collapses the second
+  header row.
+- The Pattern editor always edits the slot's primary pattern.
 - Playback resolves lanes per channel in Song, Play From Cursor, Live Jam and
   WAV/CLI renders. Slot length follows the primary pattern; shorter source
   lanes read as empty rows, longer ones are clipped.

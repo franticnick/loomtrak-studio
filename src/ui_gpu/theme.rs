@@ -231,8 +231,8 @@ impl Palette {
     }
 }
 
-/// Scale factor for the native GPU UI (+25% over `v1.1.3` density).
-pub const FONT_SCALE: f32 = 1.25;
+/// Scale factor for the native GPU UI (+15% over `v1.1.3` density).
+pub const FONT_SCALE: f32 = 1.15;
 
 /// UI font (`ProFont Bold`, MIT) for labels, prose, and help.
 #[inline]

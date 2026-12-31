@@ -358,7 +358,7 @@ pub(crate) fn mix_feedback(
                 "{:.0}% of spectral energy is below 250 Hz; the mix may be boomy or muddy.",
                 low_pct
             ),
-            Some("Lower bass channel volume, shorten bass notes, or trim sub content."),
+            Some("Lower bass channel volume, shorten bass notes, or run analyze_masking and set_routing (HPF/EQ) to trim sub content."),
             None,
         ));
     }
@@ -382,7 +382,7 @@ pub(crate) fn mix_feedback(
                 "{:.0}% of energy sits in 250-500 Hz, which can sound boxy.",
                 low_mid_pct
             ),
-            Some("Thin or re-voice instruments in that region or lower their volume."),
+            Some("Run analyze_masking / analyze_timbre to find overlapping low-mid parts, then use set_routing (EQ) or re-voice/lower offending channels."),
             None,
         ));
     }

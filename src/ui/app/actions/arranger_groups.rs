@@ -35,10 +35,6 @@ impl App {
             Action::ArrangerPasteInsertSlot => self.paste_insert_arranger_slot(),
             Action::ArrangerPlaySlot(slot) => self.play_arranger_slot(slot),
             Action::ArrangerSlotMenuAction(idx) => self.run_arranger_slot_menu_action(idx),
-            Action::ArrangerRouteChannel(ch) => self.open_routing_for_channel(ch),
-            Action::ArrangerPanChannel(ch) => self.toggle_arranger_pan_popup(ch),
-            Action::ArrangerPanPreset(ch, pan) => self.set_arranger_pan(ch, pan),
-            Action::ArrangerPanStep(ch, delta) => self.step_arranger_pan(ch, delta),
             Action::LanePickChoose(choice) => self.lane_picker_apply(choice),
             Action::LanePickCancel => {
                 self.dialog = None;

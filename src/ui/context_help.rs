@@ -153,10 +153,9 @@ impl HelpTarget {
             Dialog::WavExport => HelpTarget::WavExport,
             Dialog::LanePicker(_) => HelpTarget::LanePicker,
             Dialog::SongList(_) => HelpTarget::SongList,
-            Dialog::GridInstrument(_)
-            | Dialog::GridGen(_)
-            | Dialog::GridSidPicker(_)
-            | Dialog::GridSelect(_) => HelpTarget::Grid,
+            Dialog::GridGen(_) | Dialog::GridSidPicker(_) | Dialog::GridSelect(_) => {
+                HelpTarget::Grid
+            }
             Dialog::GridAcidPreset(st) => match st.target {
                 crate::ui::app::AcidPresetTarget::Grid
                 | crate::ui::app::AcidPresetTarget::NewGrid => HelpTarget::Grid,

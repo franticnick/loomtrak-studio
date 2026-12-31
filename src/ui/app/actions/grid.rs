@@ -74,11 +74,6 @@ impl App {
             }
             Action::GridColumnAdd => self.grid_append_column(),
             Action::GridColumnRemove => self.grid_remove_last_column(),
-            Action::GridColumnPick(col) => self.grid_open_picker(col),
-            Action::GridPickColumn(idx) => self.grid_apply_picker(idx),
-            Action::GridPickCancel => {
-                self.dialog = None;
-            }
             Action::GridPalette(ins) => self.grid_select_palette(ins),
             Action::GridPaletteOff => self.grid_choose_palette_off(),
             Action::GridNotePickerOpen => self.grid_open_note_picker(),

@@ -9,7 +9,7 @@ pub enum ToolProfile {
     /// Complete tool catalog (best for large-context cloud models).
     #[default]
     Full,
-    /// Compact ~23-tool catalog + `search_tools` (4-5× smaller context for
+    /// Compact ~28-tool catalog + `search_tools` (4× smaller context for
     /// 7B-14B local models; `call_tool` still accepts every tool name).
     Core,
 }
@@ -132,6 +132,8 @@ pub fn is_core_tool(name: &str) -> bool {
             | "list_scales"
             | "get_mixer_state"
             | "analyze_mix"
+            | "analyze_masking"
+            | "analyze_timbre"
             | "analyze_composition"
             | "new_song"
             | "create_starter"

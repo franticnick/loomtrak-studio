@@ -1498,11 +1498,6 @@ fn draw_grid_editor(
             {
                 act = Some(Action::GridColumnRemove);
             }
-            if bevel_button(ui, "PICK", pal, false, None, None, Vec2::new(0.0, bh), fs - 1.0)
-                .clicked()
-            {
-                act = Some(Action::GridColumnPick(sel_col));
-            }
             let page_nav_on = !mp_mode || pages > GRID_MP_VISIBLE_PAGES;
             let pg_fg = if page_nav_on { pal.lgray } else { pal.dgray };
             if bevel_button(ui, "<PG", pal, false, Some(pg_fg), None, Vec2::new(0.0, bh), fs - 1.0)
@@ -1929,31 +1924,43 @@ fn draw_grid_editor(
 
             // Column / page headers
             for (vi, vc) in vis_cols.iter().enumerate() {
-                let Some(&ins_num) = grid.columns.get(vc.col) else {
+                let Some(&default_ins) = grid.columns.get(vc.col) else {
                     continue;
                 };
-                let ch_num = grid.channel_for_column(vc.col) + 1;
-                let col_color = grid_instrument_color(ins_num);
-                let short_name = module
+                let ch_idx = grid.channel_for_column(vc.col);
+                let ch_num = ch_idx + 1;
+                let summary =
+                    summarize_column_instruments(module, grid_idx, pat_idx, vc.col, vc.page, rows, default_ins);
+                let is_mixed = summary.distinct > 1;
+                let col_color = grid_instrument_color(summary.dominant);
+                let dom_name = module
                     .instruments
-                    .get((ins_num.saturating_sub(1)) as usize)
+                    .get((summary.dominant.saturating_sub(1)) as usize)
                     .map(instrument_display_name)
                     .unwrap_or("--");
-                let short = take_chars(short_name, if mp_mode { 14 } else { 9 });
+                let short = if is_mixed {
+                    let extra = summary.distinct - 1;
+                    let base = take_chars(dom_name, if mp_mode { 11 } else { 6 });
+                    format!("{base} +{extra}")
+                } else {
+                    take_chars(dom_name, if mp_mode { 14 } else { 9 })
+                };
                 let cx = area.min.x + gutter_w + vi as f32 * col_w;
                 let hr = Rect::from_min_size(
                     Pos2::new(cx, area.min.y),
                     Vec2::new(col_w - 2.0, head_h - 2.0),
                 );
                 let resp = ui.interact(hr, ui.id().with(("grid_col_hdr", vc.page, vc.col)), Sense::click());
-                let ch_idx = grid.channel_for_column(vc.col);
                 let ch_muted = eng.mute.get(ch_idx).copied().unwrap_or(false);
+                let ch_soloed = eng.solo.get(ch_idx).copied().unwrap_or(false);
                 let is_sel = vc.col == sel_col && (!mp_mode || vc.page == page);
                 let is_play_pg = play_page == Some(vc.page);
                 let hbg = if is_sel {
                     pal.select_bg
                 } else if ch_muted {
                     mix(pal.panel_bg2, pal.red, 0.16)
+                } else if ch_soloed {
+                    mix(pal.panel_bg2, pal.yellow, 0.18)
                 } else if is_play_pg {
                     mix(pal.play_bg, col_color, 0.18)
                 } else {
@@ -1969,6 +1976,8 @@ fn draw_grid_editor(
                             pal.yellow
                         } else if ch_muted {
                             pal.lred
+                        } else if ch_soloed {
+                            pal.yellow
                         } else if is_play_pg {
                             pal.lcyan
                         } else {
@@ -1976,12 +1985,19 @@ fn draw_grid_editor(
                         },
                     ),
                 );
-                let top_lbl = if mp_mode {
-                    format!("PG {} CH{ch_num:02}-{ins_num:02X}", vc.page + 1)
-                } else if ch_muted {
-                    format!("M CH{ch_num:02}-{ins_num:02X}")
+                let slot_tag = if is_mixed {
+                    "MIX".to_string()
                 } else {
-                    format!("CH{ch_num:02}-{ins_num:02X}")
+                    format!("{:02X}", summary.dominant)
+                };
+                let top_lbl = if mp_mode {
+                    format!("PG {} CH{ch_num:02}-{slot_tag}", vc.page + 1)
+                } else if ch_muted {
+                    format!("M CH{ch_num:02}-{slot_tag}")
+                } else if ch_soloed {
+                    format!("S CH{ch_num:02}-{slot_tag}")
+                } else {
+                    format!("CH{ch_num:02}-{slot_tag}")
                 };
                 p.text(
                     Pos2::new(hr.center().x, hr.min.y + hr.height() * 0.34),
@@ -1990,7 +2006,7 @@ fn draw_grid_editor(
                     font_mono((mono_fs - 2.0).max(8.0)),
                     if ch_muted {
                         pal.lred
-                    } else if is_sel {
+                    } else if ch_soloed || is_sel {
                         pal.yellow
                     } else if is_play_pg {
                         pal.lcyan
@@ -2005,15 +2021,68 @@ fn draw_grid_editor(
                     font_ui((fs - 2.0).max(8.0)),
                     if ch_muted { pal.dgray } else { pal.lgray },
                 );
+                if resp.hovered() {
+                    let ins_desc = if summary.distinct == 0 {
+                        format!("default: {:02X} {dom_name}", summary.dominant)
+                    } else if summary.distinct == 1 {
+                        format!("{:02X} {dom_name}", summary.dominant)
+                    } else {
+                        let extra = summary.distinct - 1;
+                        format!(
+                            "{:02X} {dom_name} + {extra} {}",
+                            summary.dominant,
+                            if extra == 1 { "other" } else { "others" }
+                        )
+                    };
+                    app.hover_hint = Some(if mp_mode {
+                        format!(
+                            "PG {} CH{ch_num:02} ({ins_desc}) · Click: select page · Shift+Click: mute/unmute",
+                            vc.page + 1
+                        )
+                    } else {
+                        format!(
+                            "CH{ch_num:02} ({ins_desc}) · Click: solo/unsolo · Shift+Click: mute/unmute"
+                        )
+                    });
+                }
                 if resp.clicked() {
                     if ui.input(|i| i.modifiers.shift) {
                         act = Some(Action::ChannelMute(ch_idx));
+                    } else if mp_mode {
+                        act = Some(Action::GridPageSelect(vc.page));
                     } else {
-                        act = Some(if mp_mode {
-                            Action::GridPageSelect(vc.page)
-                        } else {
-                            Action::GridColumnPick(vc.col)
-                        });
+                        let solo_status = {
+                            let mut e = app.lock();
+                            let ch_count = e.module.channels.min(MAX_CHANNELS);
+                            if ch_idx < ch_count {
+                                let already_sole = e.solo[ch_idx]
+                                    && e.solo
+                                        .iter()
+                                        .take(ch_count)
+                                        .enumerate()
+                                        .all(|(i, &s)| i == ch_idx || !s);
+                                e.clear_solo();
+                                if already_sole {
+                                    Some(format!(
+                                        "CH{:02} un-soloed - all channels playing",
+                                        ch_idx + 1
+                                    ))
+                                } else {
+                                    e.set_channel_solo(ch_idx, true);
+                                    e.set_channel_mute(ch_idx, false);
+                                    Some(format!(
+                                        "Solo CH{:02} (click again for all channels)",
+                                        ch_idx + 1
+                                    ))
+                                }
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(msg) = solo_status {
+                            app.set_status(msg);
+                        }
+                        dirty = true;
                     }
                 }
             }
@@ -5010,4 +5079,143 @@ fn draw_grid_acid(
         dirty = true;
     }
     dirty
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColumnInstrumentSummary {
+    /// Dominant instrument on this page (or `default_ins` when the column has no note steps).
+    dominant: u8,
+    /// Distinct instruments used by lit note steps on this page (`0` = empty).
+    distinct: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn summarize_column_instruments(
+    module: &Module,
+    grid_idx: usize,
+    pat_idx: usize,
+    col: usize,
+    page: usize,
+    rows: usize,
+    default_ins: u8,
+) -> ColumnInstrumentSummary {
+    let mut counts: Vec<(u8, usize)> = Vec::new();
+    for step in 0..grid_dom::GRID_STEPS {
+        if grid_dom::step_row(page, step) >= rows {
+            continue;
+        }
+        let sd = grid_dom::read_step_data(module, grid_idx, pat_idx, col, page, step);
+        if sd.on && sd.note != NOTE_OFF && sd.instrument > 0 {
+            if let Some((_, c)) = counts.iter_mut().find(|(ins, _)| *ins == sd.instrument) {
+                *c += 1;
+            } else {
+                counts.push((sd.instrument, 1));
+            }
+        }
+    }
+    if counts.is_empty() {
+        return ColumnInstrumentSummary {
+            dominant: default_ins,
+            distinct: 0,
+        };
+    }
+    let dominant = counts
+        .iter()
+        .copied()
+        .max_by_key(|&(ins, count)| (count, ins == default_ins, std::cmp::Reverse(ins)))
+        .map(|(ins, _)| ins)
+        .unwrap_or(default_ins);
+    ColumnInstrumentSummary {
+        dominant,
+        distinct: counts.len(),
+    }
+}
+
+#[cfg(test)]
+mod header_summary_tests {
+    use super::*;
+    use crate::model::{Cell, GridDevice};
+
+    fn test_module() -> Module {
+        let mut m = Module::new(2);
+        m.grids.push(GridDevice {
+            name: "KIT".to_string(),
+            base_channel: 0,
+            columns: vec![1, 2],
+            notes: vec![49, 49],
+            scale_root: 0,
+            scale: 0,
+        });
+        m
+    }
+
+    fn put_note(m: &mut Module, row: usize, ch: usize, note: u8, ins: u8) {
+        m.patterns[0].set(
+            row,
+            ch,
+            2,
+            Cell {
+                note,
+                instrument: ins,
+                ..Cell::default()
+            },
+        );
+    }
+
+    #[test]
+    fn empty_column_falls_back_to_default() {
+        let m = test_module();
+        let s = summarize_column_instruments(&m, 0, 0, 0, 0, 16, 1);
+        assert_eq!(
+            s,
+            ColumnInstrumentSummary {
+                dominant: 1,
+                distinct: 0
+            }
+        );
+    }
+
+    #[test]
+    fn repainted_column_shows_actual_instrument_and_ignores_note_off() {
+        let mut m = test_module();
+        put_note(&mut m, 0, 0, 49, 3);
+        put_note(&mut m, 4, 0, NOTE_OFF, 1);
+        let s = summarize_column_instruments(&m, 0, 0, 0, 0, 16, 1);
+        assert_eq!(
+            s,
+            ColumnInstrumentSummary {
+                dominant: 3,
+                distinct: 1
+            }
+        );
+    }
+
+    #[test]
+    fn mixed_column_picks_dominant_and_prefers_default_on_tie() {
+        let mut m = test_module();
+        put_note(&mut m, 0, 0, 49, 4);
+        put_note(&mut m, 4, 0, 49, 4);
+        put_note(&mut m, 8, 0, 49, 2);
+        let s = summarize_column_instruments(&m, 0, 0, 0, 0, 16, 1);
+        assert_eq!(
+            s,
+            ColumnInstrumentSummary {
+                dominant: 4,
+                distinct: 2
+            }
+        );
+
+        // Tie between default (1) and non-default (4) prefers default.
+        let mut m2 = test_module();
+        put_note(&mut m2, 0, 0, 49, 4);
+        put_note(&mut m2, 4, 0, 49, 1);
+        let s2 = summarize_column_instruments(&m2, 0, 0, 0, 0, 16, 1);
+        assert_eq!(
+            s2,
+            ColumnInstrumentSummary {
+                dominant: 1,
+                distinct: 2
+            }
+        );
+    }
 }

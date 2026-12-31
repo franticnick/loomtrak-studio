@@ -326,7 +326,7 @@ the visual context help overlay. It stays on top of the current screen/dialog
 
 Dialog topics cover File (open/save/project/WAV export/MOD/MIDI export/import),
 FX Assist, Pattern Tools, Sound Lab, WAV export progress, MIDI export scope
-dialog, Mix Analysis report, Lane Source picker, GRID instrument picker, Add
+dialog, Mix Analysis report, Lane Source dropdown, Add
 Instrument chooser, Song / Songs in Folder, Song Info, Import Notes, Audio
 Monitor & Limiter, Record Audio, Render to Sample, Confirm, Prompt and Message
 dialogs. `--dialog help` opens the overlay for the
@@ -1038,7 +1038,7 @@ never clears pattern cells, rewrites channel groups or resets arranger lanes.
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste the selected GRID block (`Ctrl+V` at cursor) |
 | Left click after copying | Paste the copied block anchored at the clicked cell (notes, instruments and velocities travel; selection follows the pasted block; click again to stamp) |
 | `Esc` | Clear the GRID selection before leaving the screen; closes setup when open |
-| Column header (`CHxx-II`) / `PICK` / `I` | Open the default-instrument picker for that column |
+| Column header (`CHxx-II` / `CHxx-MIX`) | Shows the page's actual instrument(s) (default when empty, `<Dominant> +N` when mixed); click to solo/unsolo (exclusive, clears mute on solo), `Shift+click` to mute/unmute (multi-page headers select the page) |
 | `+ COL` / `Insert` | Extend the GRID by one column/channel on the right (existing channel attached, or one trailing channel added); uses the active palette paint color when set, and clears stale selection/clipboard/drag state |
 | `- LAST` | Detach the last (rightmost) column; the channel and its data stay (removing the final column removes the GRID instrument) |
 | `Delete` / `Backspace` | Clear the selected GRID beat block, or the cursor step when nothing is selected (notes, velocity and FX; undoable) |
@@ -1108,7 +1108,7 @@ never clears pattern cells, rewrites channel groups or resets arranger lanes.
   calls `clear_step` and removes it completely. `Enter` toggles paint/clear via
   `click_paint_step_with_note`. Drag paints cells without
   clearing; release records one undo step. Palette membership derives from the
-  column defaults plus the source instrument group; changing a column via PICK
+  column defaults plus the source instrument group; changing a column default via MCP (`set_grid_column_instrument`)
   updates it.
 - **Note & scale picker:** the NOTE button opens a popup listing the active
   GRID's scale notes across two octaves (`scale_notes_in_two_octaves`) with key
@@ -1357,15 +1357,15 @@ that lane.
 |---|---|
 | `Up`/`Down`, `PgUp`/`PgDn`, `Home`/`End` | Select song slot |
 | `Left`/`Right`, `Tab` / `Shift+Tab` | Move the channel cursor across all channels |
-| `Enter` or click a lane cell | Open **Lane Source** picker (Primary / OFF / any source pattern, with row/event counts) |
+| `Enter` or click a lane cell | Open **Lane Source** dropdown beside the cell (Primary / OFF / any source pattern, with 16-step silhouette, voice tag, note count, `CUR`/`MAIN` badges) |
 | `Delete` / `Backspace` | Reset the selected lane to Primary |
 | `O` | Toggle the selected lane between OFF and Primary |
 | `Insert` / `Ctrl+Delete` | Insert a slot (copies the current slot’s lanes) / remove the selected slot |
 | `Ctrl+Up` / `Ctrl+Down` | Move the selected slot up/down |
 | `U` or `To Pat` button | Materialize the resolved slot (primary + lane overrides) into a new unique pattern and clear that slot’s overrides |
 | Mouse wheel | Scroll slots vertically; horizontal wheel/trackpad swipes scroll channels |
-| Header buttons | `+Slot`, `-Slot`, `Up`, `Down`, `Pick`, `To Pat`, `Save Proj`; per-channel `ROUTE` (Routing for that channel) and `PAN` (quick pan popup: slider, L/C/R, −/+, Left/Right) |
-| Channel flags | `A` = Send A, `B` = Send B, `F` = filter closed, `D` = ducking active |
+| Header buttons | `+Slot`, `-Slot`, `Up`, `Down`, `Pick`, `To Pat`, `Save Proj`; the column headers are the Pattern editor's shared channel header |
+| Channel header | Same two-row widget as the Pattern editor: `CHxx` + grid badge + live scope (click selects the channel, `Shift+click` mutes); second row `M`/`S` mute/solo, inline pan bar (drag, wheel nudge, double-click centre), `RT` + six FX dots (left-click Quick Mix popover, right-click Routing for that channel) and a volume bar; gutter `MIX` collapses the second row |
 
 **Playback resolves lanes per channel:** Song, pattern-from-cursor (`F7`), Live
 Jam clips and offline WAV/CLI renders read `Primary`/`Pattern`/`OFF` per channel

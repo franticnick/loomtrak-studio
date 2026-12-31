@@ -22,7 +22,7 @@ impl App {
         if self.handle_jam_scale_menu_key(key) {
             return;
         }
-        if self.handle_arranger_popup_keys(key, shift) {
+        if self.handle_arranger_popup_keys(key) {
             return;
         }
         if self.handle_chord_type_menu_key(key) {

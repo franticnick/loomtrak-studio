@@ -50,8 +50,6 @@ impl App {
                 self.chord_type_menu_open = false;
                 self.arr_slot_menu = None;
                 self.arr_slot_menu_hover = None;
-                self.arr_pan_popup = None;
-                self.arr_pan_drag = false;
                 self.chord_type_menu_hover = None;
                 self.theme_menu_open = false;
                 self.theme_menu_hover = None;

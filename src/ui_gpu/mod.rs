@@ -1,5 +1,6 @@
 //! `eframe`/`egui` (`glow` GPU) window host and native vector UI for LoomTrak Studio.
 
+pub mod channel_header;
 pub mod dialogs;
 pub mod host;
 pub mod screens;

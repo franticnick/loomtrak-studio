@@ -328,12 +328,12 @@ fn sound_lab_studio_compact_modal_shows_lfo_controls() {
             .map(|(_, p, _)| p.y)
             .expect("footer should render");
         // All Studio controls must be visible without depending on either
-        // column's scroll area: the 14 knob-deck knobs plus every compact LFO
-        // and extended-panel row.
+        // column's scroll area: the 14 knob-deck knobs, the LFO1/LFO2 knob
+        // clusters beneath them, and every extended-panel row.
         for label in [
-            "LFO1", "LFO2", "LNK", "F-ATK", "F-SUS", "F-REL", "A-DEC", "A-SUS", "GLIDE", "KEYTRK",
-            "O1", "O2", "DETUNE", "OSC2 MIX", "UNISON", "U-DETUNE", "SPREAD", "SUB", "NOISE",
-            "CUTOFF", "RES", "DRIVE", "FILT ENV", "F-DECAY", "ATTACK", "RELEASE",
+            "LFO1", "LFO2", "LNK", "RATE", "DEPTH", "F-ATK", "F-SUS", "F-REL", "A-DEC", "A-SUS",
+            "GLIDE", "KEYTRK", "O1", "O2", "DETUNE", "OSC2 MIX", "UNISON", "U-DETUNE", "SPREAD",
+            "SUB", "NOISE", "CUTOFF", "RES", "DRIVE", "FILT ENV", "F-DECAY", "ATTACK", "RELEASE",
         ] {
             let hit = texts
                 .iter()
@@ -357,7 +357,10 @@ fn sound_lab_studio_compact_modal_shows_lfo_controls() {
             .find(|(t, _, _)| t.trim() == "LFO2")
             .map(|(_, p, _)| p.y)
             .unwrap();
-        assert!(lfo2_y > lfo1_y, "LFO 1 should sit above LFO 2");
+        assert!(
+            (lfo2_y - lfo1_y).abs() < 1.0,
+            "LFO 1 and LFO 2 share the knob deck's spare row"
+        );
 
         // The dialog should stay at its fixed 500*sc height while using that
         // height down to the inner padding below the keyboard hint row.
@@ -1272,7 +1275,7 @@ fn close_confirm_and_confirm_help_dialogs_are_tightly_proportioned() {
 }
 
 #[test]
-fn arcade_arranger_toggle_mute_and_drag_reorder() {
+fn arranger_mute_and_drag_reorder() {
     use loomtrak_studio::model::LaneRef;
     use loomtrak_studio::ui::theme::Theme;
 
@@ -1292,57 +1295,35 @@ fn arcade_arranger_toggle_mute_and_drag_reorder() {
     app.theme = Theme::GraphiteOrange;
     let mut render_eng = Engine::new(module, 44100);
 
-    // Render Arcade mode on Graphite Orange and verify toolbar toggle + header scopes/badges.
+    // Render Arranger on Graphite Orange and verify density toggle is gone.
     let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     let mut texts = Vec::new();
     collect_text_positions(&out.shapes, &mut texts);
-    let arcade_pos = texts
-        .iter()
-        .find(|(t, _, _)| t == "ARCADE")
-        .expect("missing ARCADE density toggle")
-        .1;
-
-    // Click ARCADE -> toggles to COMPACT mode.
-    let toggle_pt = pos2(arcade_pos.x + 8.0, arcade_pos.y + 4.0);
-    for pressed in [true, false] {
-        let _ = run_events(
-            &ctx,
-            &mut app,
-            &render_eng,
-            1280.0,
-            720.0,
-            vec![
-                egui::Event::PointerMoved(toggle_pt),
-                egui::Event::PointerButton {
-                    pos: toggle_pt,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-    }
-    let out_compact = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
-    let mut compact_texts = Vec::new();
-    collect_text_positions(&out_compact.shapes, &mut compact_texts);
     assert!(
-        compact_texts.iter().any(|(t, _, _)| t == "COMPACT"),
-        "expected density toggle to switch to COMPACT"
+        !texts
+            .iter()
+            .any(|(t, _, _)| t == "ARCADE" || t == "COMPACT"),
+        "ARCADE/COMPACT density toggle should be removed"
     );
 
-    // Ctrl+Click lane cell (slot 0, CH01) inside the Arranger (below the toolbar toggle).
-    let ch1_pos = compact_texts
+    // Ctrl+Click lane cell (slot 0, CH01) inside the Arranger.
+    let mix_pos = texts
         .iter()
-        .find(|(t, pos, _)| t == "CH01" && pos.y > arcade_pos.y)
+        .find(|(t, _, _)| t == "MIX")
+        .expect("missing MIX toggle in Arranger")
+        .1;
+    let ch1_pos = texts
+        .iter()
+        .find(|(t, pos, _)| t == "CH01" && (pos.y - mix_pos.y).abs() < 24.0)
         .expect("missing CH01 header in Arranger")
         .1;
-    let s0_pos = compact_texts
+    let s0_pos = texts
         .iter()
         .find(|(t, pos, _)| t == "00" && pos.y > ch1_pos.y + 20.0 && pos.x < ch1_pos.x)
         .expect("missing slot 00 gutter label")
         .1;
-    let s2_pos = compact_texts
+    let s2_pos = texts
         .iter()
         .find(|(t, pos, _)| t == "02" && pos.y > s0_pos.y && pos.x < ch1_pos.x)
         .expect("missing slot 02 gutter label")
@@ -1440,6 +1421,384 @@ fn arcade_arranger_toggle_mute_and_drag_reorder() {
 }
 
 #[test]
+fn arranger_header_shares_pattern_channel_controls() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Arranger;
+    let w = 1280.0;
+    let h = 720.0;
+    let mut t = 1.0_f64;
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let _ = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let out = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    let mix_pos = texts
+        .iter()
+        .find(|(txt, _, _)| txt == "MIX")
+        .map(|(_, p, _)| *p)
+        .expect("expected the shared MIX collapse toggle in the Arranger gutter");
+    let m_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "M" && (p.y - mix_pos.y).abs() < 8.0 && p.x > mix_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected M mute button in the Arranger channel header");
+    let s_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "S" && (p.y - mix_pos.y).abs() < 8.0 && p.x > m_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected S solo button in the Arranger channel header");
+    let rt_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "RT" && (p.y - mix_pos.y).abs() < 8.0 && p.x > s_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected RT routing button in the Arranger channel header");
+
+    // 0. Clicking a channel label selects that channel (Pattern header behaviour).
+    let ch2_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "CH02" && (p.y - mix_pos.y).abs() < 24.0)
+        .map(|(_, p, _)| *p)
+        .expect("expected CH02 header label in the Arranger");
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(ch2_pos.x + 4.0, ch2_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert_eq!(
+        app.cursor_channel, 1,
+        "clicking CH02 should select the channel"
+    );
+
+    // 1. Clicking M mutes CH01; clicking again unmutes.
+    let m_pt = pos2(m_pos.x + 2.0, m_pos.y + 4.0);
+    send_single_click(&ctx, &mut app, &render_eng, m_pt, &mut t, w, h);
+    assert!(
+        app.lock().mute[0],
+        "expected CH01 to mute from the shared header M button"
+    );
+    send_single_click(&ctx, &mut app, &render_eng, m_pt, &mut t, w, h);
+    assert!(
+        !app.lock().mute[0],
+        "expected CH01 to unmute on second M click"
+    );
+
+    // 2. Clicking S solos CH01.
+    let s_pt = pos2(s_pos.x + 2.0, s_pos.y + 4.0);
+    send_single_click(&ctx, &mut app, &render_eng, s_pt, &mut t, w, h);
+    assert!(
+        app.lock().solo[0],
+        "expected CH01 to solo from the shared header S button"
+    );
+    send_single_click(&ctx, &mut app, &render_eng, s_pt, &mut t, w, h);
+
+    // 3. Left-clicking RT opens the shared Quick Mix popover; Escape closes it.
+    let rt_pt = pos2(rt_pos.x + 3.0, rt_pos.y + 4.0);
+    send_single_click(&ctx, &mut app, &render_eng, rt_pt, &mut t, w, h);
+    assert!(
+        popover_is_open(&ctx),
+        "expected Quick Mix popover on Arranger RT left-click"
+    );
+    // The shared Quick Mix popover is actually drawn by the Arranger screen.
+    t += 0.05;
+    let pop_out = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    let mut pop_texts = Vec::new();
+    collect_text_positions(&pop_out.shapes, &mut pop_texts);
+    assert!(
+        pop_texts
+            .iter()
+            .any(|(txt, _, _)| txt == "CH01 MIX & ROUTING"),
+        "expected the shared Quick Mix popover to draw in the Arranger"
+    );
+    send_esc(&ctx, &mut app, &render_eng, &mut t, w, h);
+    assert!(
+        !popover_is_open(&ctx),
+        "Escape should close the Arranger Quick Mix popover"
+    );
+    // One idle frame so the closed popover's backdrop leaves the hit-test.
+    t += 0.05;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+
+    // 4. Clicking MIX collapses the shared second header row.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(mix_pos.x + 2.0, mix_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    let collapsed = ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_mix_row_collapsed")))
+        .unwrap_or(false);
+    assert!(
+        collapsed,
+        "expected MIX toggle to collapse the Arranger header's second row"
+    );
+}
+
+#[test]
+fn arranger_cartridges_follow_order_strip_colors_and_stamp_every_cell() {
+    use egui::epaint::Shape;
+    use loomtrak_studio::model::{LaneRef, SidPatch};
+    use loomtrak_studio::ui::theme::Theme;
+
+    fn collect_filled(shape: &Shape, out: &mut Vec<(Rect, egui::Color32)>) {
+        match shape {
+            Shape::Rect(r) if r.stroke.width == 0.0 && r.fill.a() > 0 => {
+                out.push((r.rect, r.fill));
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_filled(s, out)),
+            _ => {}
+        }
+    }
+    fn count_segments_inside(shape: &Shape, zone: Rect, out: &mut usize) {
+        match shape {
+            Shape::LineSegment { points, .. } if points.iter().all(|p| zone.contains(*p)) => {
+                *out += 1;
+            }
+            Shape::Vec(shapes) => shapes
+                .iter()
+                .for_each(|s| count_segments_inside(s, zone, out)),
+            _ => {}
+        }
+    }
+
+    /// Cartridge fills per slot row (sorted by channel).
+    struct Grid {
+        cells: Vec<Vec<(Rect, egui::Color32)>>,
+    }
+    fn grid_for(
+        texts: &[(String, Pos2, Rect)],
+        shapes: &[egui::epaint::ClippedShape],
+        ch1: Pos2,
+    ) -> Grid {
+        let gutter_y = |label: &str| {
+            texts
+                .iter()
+                .find(|(t, pos, _)| t == label && pos.y > ch1.y + 20.0 && pos.x < ch1.x)
+                .unwrap_or_else(|| panic!("missing slot {label} gutter label"))
+                .1
+                .y
+        };
+        let row0 = gutter_y("00");
+        let pitch = gutter_y("01") - gutter_y("00");
+        let mut rects = Vec::new();
+        for cs in shapes {
+            collect_filled(&cs.shape, &mut rects);
+        }
+        // One wide fill per channel per row. Cartridges sit 4px apart, so the run
+        // ends at the first wider gap (energy rail, scrollbar, sidebar meters); the
+        // 2px header voice rail is excluded by height.
+        let cells: Vec<Vec<(Rect, egui::Color32)>> = (0..3)
+            .map(|row| {
+                let cy = row0 + row as f32 * pitch;
+                let mut wide: Vec<(Rect, egui::Color32)> = rects
+                    .iter()
+                    .copied()
+                    .filter(|(r, _)| {
+                        (60.0..=400.0).contains(&r.width())
+                            && r.height() >= 12.0
+                            && r.min.x > ch1.x - 10.0
+                            && (r.center().y - cy).abs() < 8.0
+                    })
+                    .collect();
+                wide.sort_by(|a, b| a.0.min.x.total_cmp(&b.0.min.x));
+                let mut lane: Vec<(Rect, egui::Color32)> = Vec::new();
+                for fill in wide {
+                    if lane
+                        .last()
+                        .is_some_and(|(last, _)| fill.0.min.x - last.max.x > 10.0)
+                    {
+                        break;
+                    }
+                    lane.push(fill);
+                }
+                lane
+            })
+            .collect();
+        Grid { cells }
+    }
+
+    // Sample-only module with twin patterns 0/1 (identical lanes tint alike), orders
+    // [P00, P01, P00]; channel 6 plays a SID voice, and slot 1 channel 4 borrows
+    // pattern 0 as a lane override.
+    let ctx = make_ctx();
+    let mut module = build_demo_song();
+    for ins in module.instruments.iter_mut() {
+        ins.sid = None;
+        for s in ins.samples.iter_mut() {
+            s.generator = None;
+        }
+    }
+    while module.patterns.len() < 2 {
+        let mut p = module.patterns[0].clone();
+        p.cells.fill(Default::default());
+        module.patterns.push(p);
+    }
+    module.patterns[1] = module.patterns[0].clone();
+    module.orders = vec![0, 1, 0];
+    module.restart_pos = 0;
+    // Pattern 0's only note in channel 6 uses instrument 8 ("Chime").
+    module.instruments[7].sid = Some(SidPatch::default());
+    assert!(module.set_lane_ref(1, 4, LaneRef::Pattern(0)));
+    assert_eq!(module.arranger_override_count(), 1);
+
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    app.screen = Screen::Arranger;
+    app.theme = Theme::GraphiteOrange;
+    app.selected_order = 0;
+    app.cursor_channel = 0;
+    let render_eng = Engine::new(module, 44100);
+    let (w, h) = (1280.0, 720.0);
+
+    let _ = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let out = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    assert!(
+        !texts
+            .iter()
+            .any(|(t, _, _)| t == "ARCADE" || t == "COMPACT"),
+        "ARCADE/COMPACT density toggle should be removed"
+    );
+    let mix_pos = texts
+        .iter()
+        .find(|(t, _, _)| t == "MIX")
+        .expect("missing MIX toggle")
+        .1;
+    let ch1 = texts
+        .iter()
+        .find(|(t, pos, _)| t == "CH01" && (pos.y - mix_pos.y).abs() < 24.0)
+        .expect("missing CH01 header")
+        .1;
+    let inside = |r: Rect, p: Pos2| r.expand(1.0).contains(p);
+
+    // ── Compact matrix (always on), no pointer ───────────────────────────
+    let g = grid_for(&texts, &out.shapes, ch1);
+    for (row, lane) in g.cells.iter().enumerate() {
+        assert_eq!(
+            lane.len(),
+            8,
+            "row {row}: expected one cartridge per channel"
+        );
+    }
+    let color = |row: usize, ch: usize| g.cells[row][ch].1;
+    // Sample lanes take the pattern color like the ORDER strip: twin slots match,
+    // the other pattern differs.
+    for ch in [1usize, 2, 3, 5, 7] {
+        assert_eq!(color(0, ch), color(2, ch), "slots 0/2 share P00 (ch {ch})");
+        assert_ne!(color(0, ch), color(1, ch), "slot 1 is P01 (ch {ch})");
+    }
+    // A synth voice keeps its own color across patterns...
+    assert_eq!(
+        color(0, 6),
+        color(1, 6),
+        "SID lane ignores the pattern color"
+    );
+    assert_eq!(
+        color(1, 6),
+        color(2, 6),
+        "SID lane ignores the pattern color"
+    );
+    // ...and an override is tinted apart from its row's primary pattern.
+    assert_eq!(color(0, 4), color(2, 4));
+    assert_ne!(color(0, 4), color(1, 4), "override runs a hotter tint");
+
+    // Header: the shared Pattern-style channel header replaces the old
+    // arch-specific ROUTE/PAN buttons and text voice badges. The voice is an
+    // icon beside the scope, not a text tag.
+    let on_header_line = |t: &str| {
+        texts
+            .iter()
+            .any(|(x, p, _)| x == t && (p.y - ch1.y).abs() < 6.0)
+    };
+    assert!(!on_header_line("SID"), "voice is an icon, not a text badge");
+    assert!(!on_header_line("SMP"));
+    assert!(!on_header_line("ROUTE"));
+    assert!(!on_header_line("PAN"));
+    // Second header row (M/S, pan bar, RT + dots, volume) below the CHxx line.
+    let on_mix_row = |t: &str| {
+        texts
+            .iter()
+            .any(|(x, p, _)| x == t && p.x > ch1.x - 1.0 && p.y > ch1.y + 6.0 && p.y < ch1.y + 30.0)
+    };
+    assert!(on_mix_row("M"), "missing M mute button in Arranger header");
+    assert!(on_mix_row("S"), "missing S solo button in Arranger header");
+    assert!(
+        on_mix_row("RT"),
+        "missing RT routing button in Arranger header"
+    );
+    assert!(
+        texts.iter().any(|(x, _, _)| x == "MIX"),
+        "missing shared MIX collapse toggle in Arranger gutter"
+    );
+
+    // Every cartridge is stamped; the override stamp shifts right to make room for its star.
+    let stamp_x = |row: usize, ch: usize| -> f32 {
+        let r = g.cells[row][ch].0;
+        texts
+            .iter()
+            .find(|(t, p, _)| t == "P00" && inside(r, *p))
+            .unwrap_or_else(|| panic!("missing P00 stamp at row {row} ch {ch}"))
+            .1
+            .x
+    };
+    let shift = stamp_x(1, 4) - stamp_x(0, 4);
+    assert!(
+        (shift - 7.5).abs() < 0.6,
+        "override stamp shifted by {shift}px"
+    );
+    let stars_in = |zone: Rect| {
+        let mut n = 0;
+        for cs in &out.shapes {
+            count_segments_inside(&cs.shape, zone, &mut n);
+        }
+        n
+    };
+    let star_zone = |r: Rect| Rect::from_min_size(r.min, vec2(36.0, 18.0));
+    assert_eq!(
+        stars_in(star_zone(g.cells[1][4].0)),
+        3,
+        "override star (6 spokes)"
+    );
+    assert_eq!(
+        stars_in(star_zone(g.cells[0][0].0)),
+        0,
+        "selected primary has no star"
+    );
+    assert_eq!(stars_in(star_zone(g.cells[2][1].0)), 0);
+}
+
+#[test]
 fn lane_picker_shows_channel_previews_and_badges() {
     use loomtrak_studio::ui::theme::Theme;
 
@@ -1462,12 +1821,40 @@ fn lane_picker_shows_channel_previews_and_badges() {
         let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
         let mut texts = Vec::new();
         collect_text_positions(&out.shapes, &mut texts);
-        assert!(texts.iter().any(|(t, _, _)| t == "CURRENT:"));
+        assert!(texts.iter().any(|(t, _, _)| t == "SLOT 00 · CH 01"));
         assert!(texts.iter().any(|(t, _, _)| t == "CUR"));
         assert!(texts.iter().any(|(t, _, _)| t == "MAIN"));
-        assert!(texts.iter().any(|(t, _, _)| t.starts_with("× OFF")));
-        assert!(texts.iter().any(|(t, _, _)| t.contains("total events")));
+        assert!(texts.iter().any(|(t, _, _)| t == "× OFF"));
+        assert!(texts.iter().any(|(t, _, _)| t.starts_with("PRIMARY (P")));
+        assert!(!texts.iter().any(|(t, _, _)| t == "CURRENT:"));
+        assert!(!texts.iter().any(|(t, _, _)| t.contains("total events")));
+        assert!(!texts.iter().any(|(t, _, _)| t == "CANCEL"));
     }
+
+    // Clicking outside the dropdown dismisses it.
+    let outside = pos2(12.0, 12.0);
+    for pressed in [true, false] {
+        let _ = run_events(
+            &ctx,
+            &mut app,
+            &render_eng,
+            1280.0,
+            720.0,
+            vec![
+                egui::Event::PointerMoved(outside),
+                egui::Event::PointerButton {
+                    pos: outside,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(
+        app.dialog.is_none(),
+        "clicking outside Lane Source dropdown should close it"
+    );
 }
 
 #[test]
@@ -2902,4 +3289,172 @@ fn routing_automation_usability_upgrades_work_end_to_end() {
             },
         );
     }
+}
+
+#[test]
+fn grid_channel_header_solo_and_shift_mute() {
+    use loomtrak_studio::model::GridDevice;
+
+    let ctx = make_ctx();
+    let mut module = build_demo_song();
+    module.grids.clear();
+    module.grids.push(GridDevice {
+        name: "TEST KIT".to_string(),
+        base_channel: 0,
+        columns: vec![1, 2],
+        notes: vec![49, 49],
+        scale_root: 0,
+        scale: 0,
+    });
+
+    let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
+    let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
+    app.screen = Screen::Grid;
+    app.grid_index = 0;
+    let mut render_eng = Engine::new(module, 44100);
+    let (w, h) = (1280.0, 720.0);
+    let mut t = 1.0_f64;
+
+    let frame = |ctx: &egui::Context,
+                 app: &mut App,
+                 render_eng: &mut Engine,
+                 eng_arc: &Arc<Mutex<Engine>>,
+                 t: &mut f64| {
+        let snap = eng_arc.lock().unwrap();
+        render_eng.mute = snap.mute;
+        render_eng.solo = snap.solo;
+        *render_eng.module = snap.module.clone();
+        drop(snap);
+        *t += 0.05;
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                time: Some(*t),
+                ..Default::default()
+            },
+            |ctx| {
+                let _ = shell::draw_native_shell(ctx, app, render_eng);
+            },
+        )
+    };
+    let click_hdr = |ctx: &egui::Context,
+                     app: &mut App,
+                     render_eng: &Engine,
+                     pt: Pos2,
+                     mods: egui::Modifiers,
+                     t: &mut f64| {
+        for pressed in [true, false] {
+            *t += 0.05;
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                    time: Some(*t),
+                    modifiers: mods,
+                    events: vec![
+                        egui::Event::PointerMoved(pt),
+                        egui::Event::PointerButton {
+                            pos: pt,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: mods,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    let _ = shell::draw_native_shell(ctx, app, render_eng);
+                },
+            );
+        }
+    };
+
+    let _ = frame(&ctx, &mut app, &mut render_eng, &eng_arc, &mut t);
+    let out = frame(&ctx, &mut app, &mut render_eng, &eng_arc, &mut t);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    assert!(
+        !texts.iter().any(|(txt, _, _)| txt == "PICK"),
+        "GRID toolbar PICK button should be removed"
+    );
+    let ch1 = texts
+        .iter()
+        .find(|(txt, _, _)| txt == "CH01-01")
+        .expect("missing CH01-01 header")
+        .1;
+    let ch2 = texts
+        .iter()
+        .find(|(txt, _, _)| txt == "CH02-02")
+        .expect("missing CH02-02 header")
+        .1;
+    let ch1_pt = pos2(ch1.x + 8.0, ch1.y + 4.0);
+    let ch2_pt = pos2(ch2.x + 8.0, ch2.y + 4.0);
+
+    // Click CH01 -> exclusive solo on CH01.
+    click_hdr(
+        &ctx,
+        &mut app,
+        &render_eng,
+        ch1_pt,
+        egui::Modifiers::NONE,
+        &mut t,
+    );
+    {
+        let e = eng_arc.lock().unwrap();
+        assert!(e.solo[0] && !e.solo[1], "expected CH01 soloed");
+        assert!(!e.mute[0], "soloing CH01 clears its mute");
+    }
+    let out_s1 = frame(&ctx, &mut app, &mut render_eng, &eng_arc, &mut t);
+    let mut t_s1 = Vec::new();
+    collect_text_positions(&out_s1.shapes, &mut t_s1);
+    assert!(
+        t_s1.iter().any(|(txt, _, _)| txt == "S CH01-01"),
+        "expected soloed header label S CH01-01"
+    );
+
+    // Click CH02 -> moves exclusive solo to CH02.
+    click_hdr(
+        &ctx,
+        &mut app,
+        &render_eng,
+        ch2_pt,
+        egui::Modifiers::NONE,
+        &mut t,
+    );
+    {
+        let e = eng_arc.lock().unwrap();
+        assert!(!e.solo[0] && e.solo[1], "expected solo moved to CH02");
+    }
+
+    // Click CH02 again -> clears solo.
+    let _ = frame(&ctx, &mut app, &mut render_eng, &eng_arc, &mut t);
+    click_hdr(
+        &ctx,
+        &mut app,
+        &render_eng,
+        ch2_pt,
+        egui::Modifiers::NONE,
+        &mut t,
+    );
+    {
+        let e = eng_arc.lock().unwrap();
+        assert!(!e.solo[0] && !e.solo[1], "expected solo cleared");
+    }
+
+    // Shift+Click CH01 -> mutes CH01; Shift+Click again -> unmutes CH01.
+    let shift = egui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let _ = frame(&ctx, &mut app, &mut render_eng, &eng_arc, &mut t);
+    click_hdr(&ctx, &mut app, &render_eng, ch1_pt, shift, &mut t);
+    assert!(eng_arc.lock().unwrap().mute[0], "expected CH01 muted");
+    let out_m1 = frame(&ctx, &mut app, &mut render_eng, &eng_arc, &mut t);
+    let mut t_m1 = Vec::new();
+    collect_text_positions(&out_m1.shapes, &mut t_m1);
+    assert!(
+        t_m1.iter().any(|(txt, _, _)| txt == "M CH01-01"),
+        "expected muted header label M CH01-01"
+    );
+    click_hdr(&ctx, &mut app, &render_eng, ch1_pt, shift, &mut t);
+    assert!(!eng_arc.lock().unwrap().mute[0], "expected CH01 unmuted");
 }

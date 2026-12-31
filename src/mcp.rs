@@ -353,13 +353,18 @@ mod tests {
             .and_then(Json::as_array)
             .unwrap();
         assert!(
-            core_tools.len() <= 26,
+            core_tools.len() <= 28,
             "core profile should be compact (got {})",
             core_tools.len()
         );
-        assert!(core_tools
-            .iter()
-            .any(|t| t.get("name").and_then(Json::as_str) == Some("search_tools")));
+        for name in ["search_tools", "analyze_masking", "analyze_timbre"] {
+            assert!(
+                core_tools
+                    .iter()
+                    .any(|t| t.get("name").and_then(Json::as_str) == Some(name)),
+                "expected {name} in Core profile"
+            );
+        }
         assert!(core_tools[0]
             .get("annotations")
             .and_then(|a| a.get("readOnlyHint"))

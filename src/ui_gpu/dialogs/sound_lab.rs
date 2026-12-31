@@ -3,18 +3,20 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::engine::Engine;
-use crate::model::LoopType;
+use crate::model::{LoopType, StudioLfo};
 use crate::synth::{SoundModel, SoundParam};
 use crate::ui::app::{Action, App, Dialog};
 use crate::ui::sound_lab::{SoundLabState, SoundLabTarget};
 use crate::ui_gpu::theme::{font_mono, font_ui, font_ui_bold, mapped, mix, Palette};
 use crate::ui_gpu::widgets::{
-    bevel_button, draw_icon, draw_waveform_pcm, rotary_knob_ex, VectorIcon,
+    bevel_button, draw_icon, draw_waveform_pcm, rotary_knob_box_size, rotary_knob_ex, VectorIcon,
 };
 
 use super::{show_modal_frame, SL_SAVE_FOCUS_INIT_ID};
 
 const SL_LFO_ASSIGN_KEY: &str = "lt_sl_lfo_assign";
+/// Width of the name/wave/target/LNK strip beside a modulator cluster's knobs.
+const LFO_STRIP_W: f32 = 28.0;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_sound_lab(
@@ -84,6 +86,8 @@ pub(super) fn draw_sound_lab(
         None
     };
     let mut knob_lfo_assign: Option<(usize, u8)> = None;
+    // Wave/target edits made from the knob-deck modulator clusters.
+    let mut lfo_deck_edit: Option<(usize, StudioLfo)> = None;
 
     let (closed, help) = show_modal_frame(
         ctx,
@@ -1146,6 +1150,18 @@ pub(super) fn draw_sound_lab(
                             } else {
                                 (deck_max_h - 16.0 * sc).max(110.0 * sc)
                             };
+                            // Live modulator readout from whichever Studio voice is
+                            // sounding this patch (audition voice or a song channel).
+                            let lfo_live = if is_studio && !app.reduced_motion {
+                                eng.studio_lfo_state(&state.params.studio)
+                            } else {
+                                None
+                            };
+                            let live_value = |li: usize, lfo: StudioLfo| -> Option<f32> {
+                                lfo_live
+                                    .filter(|_| lfo.active())
+                                    .map(|states| states[li].1)
+                            };
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0 * sc;
                                 ui.allocate_ui_with_layout(
@@ -1195,6 +1211,9 @@ pub(super) fn draw_sound_lab(
                                                                 param_edit = Some((c.param, next));
                                                             }
                                                             if is_studio {
+                                                                let base_frac = ((v - c.min) as f32
+                                                                    / (c.max - c.min).max(1) as f32)
+                                                                    .clamp(0.0, 1.0);
                                                                 let studio = &state.params.studio;
                                                                 for (li, lfo, col) in [
                                                                     (0usize, studio.lfo1, pal.yellow),
@@ -1215,6 +1234,9 @@ pub(super) fn draw_sound_lab(
                                                                             pal,
                                                                             sc,
                                                                             false,
+                                                                            base_frac,
+                                                                            lfo.depth as f32 / 100.0,
+                                                                            live_value(li, lfo),
                                                                         );
                                                                     }
                                                                 }
@@ -1239,6 +1261,9 @@ pub(super) fn draw_sound_lab(
                                                                             pal,
                                                                             sc,
                                                                             ev.hovered,
+                                                                            base_frac,
+                                                                            0.0,
+                                                                            None,
                                                                         );
                                                                         if ev.clicked {
                                                                             knob_lfo_assign =
@@ -1259,6 +1284,44 @@ pub(super) fn draw_sound_lab(
                                                         }
                                                     });
                                                     ui.add_space(3.0);
+                                                }
+                                                // Modulator deck: LFO1 / LFO2 as knob clusters in
+                                                // the one spare row under the main knobs.
+                                                if is_studio {
+                                                    let studio = state.params.studio;
+                                                    let lfo_r = k_r * 0.9;
+                                                    ui.horizontal_top(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 4.0 * sc;
+                                                        for (li, lfo, col) in [
+                                                            (0usize, studio.lfo1, pal.yellow),
+                                                            (1usize, studio.lfo2, pal.lmagenta),
+                                                        ] {
+                                                            let live = lfo_live
+                                                                .filter(|_| lfo.active())
+                                                                .map(|states| states[li]);
+                                                            let (knob, edited) = draw_lfo_cluster(
+                                                                ui,
+                                                                li,
+                                                                lfo,
+                                                                col,
+                                                                live,
+                                                                &mut lfo_armed,
+                                                                mono_fs,
+                                                                lfo_r,
+                                                                pal,
+                                                                sc,
+                                                            );
+                                                            if let Some(next) = knob {
+                                                                param_edit = Some(next);
+                                                            }
+                                                            if let Some(lfo) = edited {
+                                                                lfo_deck_edit = Some((li, lfo));
+                                                            }
+                                                            if live.is_some() {
+                                                                ui.ctx().request_repaint();
+                                                            }
+                                                        }
+                                                    });
                                                 }
                                             });
                                     },
@@ -1309,240 +1372,12 @@ pub(super) fn draw_sound_lab(
                                                                 - 12.0 * sc)
                                                                 .max(58.0 * sc),
                                                         )
-                                                        .auto_shrink([false, false])
+                                                        .auto_shrink([false, true])
                                                         .show(ui, |ui| {
                                                             ui.spacing_mut().item_spacing.y = 1.0;
                                                             ui.spacing_mut().interact_size.y =
                                                                 (14.0 * sc).max(12.0);
-                                                            let lf_sz =
-                                                                (mono_fs - 1.5).max(7.4);
-                                                            let btn_fs =
-                                                                (lf_sz - 0.6).max(6.8);
-                                                            for li in 0..2usize {
-                                                                let mut lfo = if li == 0 {
-                                                                    sp.lfo1
-                                                                } else {
-                                                                    sp.lfo2
-                                                                };
-                                                                let col = if li == 0 {
-                                                                    pal.yellow
-                                                                } else {
-                                                                    pal.lmagenta
-                                                                };
-                                                                ui.horizontal(|ui| {
-                                                                    ui.spacing_mut().item_spacing.x =
-                                                                        1.5 * sc;
-                                                                    ui.spacing_mut()
-                                                                        .slider_width =
-                                                                        (30.0 * sc).max(22.0);
-                                                                    ui.label(
-                                                                        egui::RichText::new(format!(
-                                                                            "LFO{}",
-                                                                            li + 1
-                                                                        ))
-                                                                        .font(font_mono(lf_sz))
-                                                                        .color(if lfo.active() {
-                                                                            col
-                                                                        } else {
-                                                                            pal.lgray
-                                                                        }),
-                                                                    )
-                                                                    .on_hover_text(format!(
-                                                                        "LFO {}: {:.2} Hz, depth {}%",
-                                                                        li + 1,
-                                                                        crate::studio_synth::lfo_rate_hz(
-                                                                            lfo.rate
-                                                                        ),
-                                                                        lfo.depth
-                                                                    ));
-                                                                    if bevel_button(
-                                                                        ui,
-                                                                        crate::studio_synth::lfo_wave_short(
-                                                                            lfo.waveform,
-                                                                        ),
-                                                                        pal,
-                                                                        false,
-                                                                        Some(col),
-                                                                        None,
-                                                                        Vec2::new(
-                                                                            30.0 * sc,
-                                                                            14.0 * sc,
-                                                                        ),
-                                                                        btn_fs,
-                                                                    )
-                                                                    .on_hover_text(
-                                                                        "Cycle LFO waveform (sine, triangle, saw up/down, square, random)",
-                                                                    )
-                                                                    .clicked()
-                                                                    {
-                                                                        lfo.waveform =
-                                                                            (lfo.waveform + 1) % 6;
-                                                                        changed = true;
-                                                                    }
-                                                                    if bevel_button(
-                                                                        ui,
-                                                                        crate::studio_synth::lfo_target_short(
-                                                                            lfo.target,
-                                                                        ),
-                                                                        pal,
-                                                                        false,
-                                                                        Some(if lfo.target == 0 {
-                                                                            pal.lgray
-                                                                        } else {
-                                                                            col
-                                                                        }),
-                                                                        None,
-                                                                        Vec2::new(
-                                                                            30.0 * sc,
-                                                                            14.0 * sc,
-                                                                        ),
-                                                                        btn_fs,
-                                                                    )
-                                                                    .on_hover_text(
-                                                                        "Cycle LFO destination (cutoff, pitch, filter/env, oscillators, level, unison, pan, ...)",
-                                                                    )
-                                                                    .clicked()
-                                                                    {
-                                                                        lfo.target =
-                                                                            (lfo.target + 1) % 30;
-                                                                        changed = true;
-                                                                    }
-                                                                    let armed_here =
-                                                                        lfo_armed == Some(li);
-                                                                    let link = bevel_button(
-                                                                        ui,
-                                                                        if armed_here {
-                                                                            "PICK"
-                                                                        } else {
-                                                                            "LNK"
-                                                                        },
-                                                                        pal,
-                                                                        armed_here,
-                                                                        Some(if armed_here {
-                                                                            pal.yellow
-                                                                        } else {
-                                                                            pal.lgray
-                                                                        }),
-                                                                        None,
-                                                                        Vec2::new(
-                                                                            30.0 * sc,
-                                                                            14.0 * sc,
-                                                                        ),
-                                                                        btn_fs,
-                                                                    )
-                                                                    .on_hover_text(
-                                                                        "Click LNK, then click a Studio knob to assign this LFO",
-                                                                    );
-                                                                    if link.clicked() {
-                                                                        if armed_here {
-                                                                            lfo_armed = None;
-                                                                            ctx.data_mut(|d| {
-                                                                                d.insert_temp(
-                                                                                    egui::Id::new(
-                                                                                        SL_LFO_ASSIGN_KEY,
-                                                                                    ),
-                                                                                    -1i32,
-                                                                                )
-                                                                            });
-                                                                        } else {
-                                                                            lfo_armed = Some(li);
-                                                                            ctx.data_mut(|d| {
-                                                                                d.insert_temp(
-                                                                                    egui::Id::new(
-                                                                                        SL_LFO_ASSIGN_KEY,
-                                                                                    ),
-                                                                                    li as i32,
-                                                                                )
-                                                                            });
-                                                                        }
-                                                                    }
-                                                                    let mut rv = lfo.rate as i32;
-                                                                    if ui
-                                                                        .add_sized(
-                                                                            Vec2::new(
-                                                                                30.0 * sc,
-                                                                                13.0 * sc,
-                                                                            ),
-                                                                            egui::Slider::new(
-                                                                                &mut rv,
-                                                                                0..=100,
-                                                                            )
-                                                                            .show_value(false),
-                                                                        )
-                                                                        .on_hover_text(format!(
-                                                                            "Rate: {:.2} Hz",
-                                                                            crate::studio_synth::lfo_rate_hz(
-                                                                                rv as u8
-                                                                            )
-                                                                        ))
-                                                                        .changed()
-                                                                    {
-                                                                        lfo.rate = rv as u8;
-                                                                        changed = true;
-                                                                    }
-                                                                    ui.label(
-                                                                        egui::RichText::new(format!(
-                                                                            "{:.1}",
-                                                                            crate::studio_synth::lfo_rate_hz(
-                                                                                lfo.rate
-                                                                            )
-                                                                        ))
-                                                                        .font(font_mono(
-                                                                            (lf_sz - 0.5).max(6.6),
-                                                                        ))
-                                                                        .color(col),
-                                                                    )
-                                                                    .on_hover_text(format!(
-                                                                        "LFO {} rate: {:.2} Hz",
-                                                                        li + 1,
-                                                                        crate::studio_synth::lfo_rate_hz(
-                                                                            lfo.rate
-                                                                        )
-                                                                    ));
-                                                                    let mut dv = lfo.depth as i32;
-                                                                    if ui
-                                                                        .add_sized(
-                                                                            Vec2::new(
-                                                                                30.0 * sc,
-                                                                                13.0 * sc,
-                                                                            ),
-                                                                            egui::Slider::new(
-                                                                                &mut dv,
-                                                                                0..=100,
-                                                                            )
-                                                                            .show_value(false),
-                                                                        )
-                                                                        .on_hover_text(format!(
-                                                                            "Depth: {}%",
-                                                                            dv
-                                                                        ))
-                                                                        .changed()
-                                                                    {
-                                                                        lfo.depth = dv as u8;
-                                                                        changed = true;
-                                                                    }
-                                                                    ui.label(
-                                                                        egui::RichText::new(format!(
-                                                                            "{:>2}",
-                                                                            lfo.depth
-                                                                        ))
-                                                                        .font(font_mono(
-                                                                            (lf_sz - 0.5).max(6.6),
-                                                                        ))
-                                                                        .color(col),
-                                                                    )
-                                                                    .on_hover_text(format!(
-                                                                        "LFO {} depth: {}%",
-                                                                        li + 1,
-                                                                        lfo.depth
-                                                                    ));
-                                                                });
-                                                                if li == 0 {
-                                                                    sp.lfo1 = lfo;
-                                                                } else {
-                                                                    sp.lfo2 = lfo;
-                                                                }
-                                                            }
+                                                            let btn_fs = (mono_fs - 2.1).max(6.8);
                                                             macro_rules! mini_u8 {
                                                                 ($cell:expr, $lbl:literal, $field:ident) => {
                                                                     $cell.horizontal(|ui| {
@@ -2008,6 +1843,17 @@ pub(super) fn draw_sound_lab(
         },
     );
 
+    // Fold modulator-strip edits (wave/target) into the patch edit so both the
+    // deck clusters and the extended panel apply in the same frame.
+    if let Some((li, lfo)) = lfo_deck_edit.take() {
+        let mut patch = studio_extra_edit.take().unwrap_or(state.params.studio);
+        if li == 0 {
+            patch.lfo1 = lfo;
+        } else {
+            patch.lfo2 = lfo;
+        }
+        studio_extra_edit = Some(patch.clamped());
+    }
     if let Some(patch) = studio_extra_edit {
         if let Some(Dialog::SoundLab(st)) = app.dialog.as_mut() {
             st.params.studio = patch;
@@ -2076,7 +1922,9 @@ fn curve_fill_mesh(pts: &[Pos2], baseline_y: f32, color: Color32) -> egui::epain
     mesh
 }
 
-/// Draw a colored modulation ring and LFO index badge around a Studio knob.
+/// Draw a colored modulation ring and LFO index badge around a Studio knob,
+/// plus the span the modulator sweeps around the knob's value and, while a
+/// Studio voice sounds, a marker riding the ring at the live position.
 #[allow(clippy::too_many_arguments)]
 fn draw_lfo_ring(
     p: &egui::Painter,
@@ -2088,8 +1936,23 @@ fn draw_lfo_ring(
     pal: &Palette,
     sc: f32,
     pick_hover: bool,
+    base_frac: f32,
+    depth_frac: f32,
+    live_value: Option<f32>,
 ) {
     let ring_r = radius + (8.0 + lane as f32 * 2.4) * sc;
+    // The DSP adds the bipolar LFO value over a span of 50 of the knob's range.
+    if depth_frac > 0.0 {
+        let half = depth_frac * 0.5;
+        stroke_knob_arc(
+            p,
+            center,
+            ring_r,
+            (base_frac - half).clamp(0.0, 1.0),
+            (base_frac + half).clamp(0.0, 1.0),
+            Stroke::new(2.5 * sc, mix(color, pal.scope_bg, 0.5)),
+        );
+    }
     p.circle_stroke(
         center,
         ring_r,
@@ -2112,6 +1975,231 @@ fn draw_lfo_ring(
         font_mono((7.0 * sc).clamp(6.5, 8.5)),
         if pick_hover { pal.white } else { color },
     );
+    if let Some(value) = live_value {
+        let frac = (base_frac + value * 0.5).clamp(0.0, 1.0);
+        let pos = knob_ring_pos(center, ring_r, frac);
+        p.circle_filled(pos, 4.0 * sc, color.gamma_multiply(0.55));
+        p.circle_filled(pos, (2.0 * sc).max(0.8), pal.white);
+    }
+}
+
+/// Position on a knob's value ring: 0..1 sweeps 270° starting bottom-left.
+fn knob_ring_pos(center: Pos2, r: f32, frac: f32) -> Pos2 {
+    let a = std::f32::consts::PI * 0.75 + frac * std::f32::consts::PI * 1.5;
+    center + Vec2::new(a.cos(), a.sin()) * r
+}
+
+/// Stroke the part of a knob's value ring between two 0..1 positions.
+fn stroke_knob_arc(p: &egui::Painter, center: Pos2, r: f32, f0: f32, f1: f32, stroke: Stroke) {
+    let steps = (((f1 - f0) * 18.0).ceil() as usize).clamp(1, 18);
+    let mut prev = knob_ring_pos(center, r, f0);
+    for i in 1..=steps {
+        let next = knob_ring_pos(center, r, f0 + (f1 - f0) * i as f32 / steps as f32);
+        p.line_segment([prev, next], stroke);
+        prev = next;
+    }
+}
+
+/// Phase-true comet riding the RATE knob's LED tick ring while a Studio voice
+/// sounds this LFO. Above ~9 Hz it stretches into a long faint trail so a fast
+/// rate reads as a spin rather than a strobing dot at frame rate.
+fn draw_lfo_orbit(
+    p: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    live: Option<(f32, f32)>,
+    rate: u8,
+    col: Color32,
+    pal: &Palette,
+    widget_sc: f32,
+) {
+    let Some((phase, value)) = live else {
+        return;
+    };
+    // Same ring as the knob's own LED ticks in `rotary_knob_ex`.
+    let ring_r = radius + 6.0 * widget_sc;
+    let fast = crate::studio_synth::lfo_rate_hz(rate) > 9.0;
+    let (trail, back_step, dim) = if fast {
+        (18usize, 0.05, 0.45)
+    } else {
+        (7usize, 0.03, 1.0)
+    };
+    for k in 0..trail {
+        let fade = 1.0 - k as f32 / trail as f32;
+        let a = -std::f32::consts::FRAC_PI_2
+            + (phase - k as f32 * back_step).rem_euclid(1.0) * std::f32::consts::TAU;
+        let pos = center + Vec2::new(a.cos(), a.sin()) * ring_r;
+        let (dot_r, dot_col) = if k == 0 {
+            (
+                (2.6 * widget_sc).max(2.0),
+                mix(col, pal.white, 0.5 + 0.5 * value.abs()).gamma_multiply(dim),
+            )
+        } else {
+            (
+                (2.2 * widget_sc).max(1.6) * (0.5 + 0.5 * fade),
+                mix(col, pal.scope_bg, 0.3 + 0.7 * (1.0 - fade)).gamma_multiply(dim),
+            )
+        };
+        p.circle_filled(pos, dot_r, dot_col);
+    }
+}
+
+/// One Studio modulator cluster for the knob deck: a narrow strip (LFO name,
+/// wave, target, LNK) beside RATE + DEPTH rotaries. Returns the knob edit and
+/// the edited LFO when its wave/target buttons were used.
+#[allow(clippy::too_many_arguments)]
+fn draw_lfo_cluster(
+    ui: &mut egui::Ui,
+    li: usize,
+    lfo: StudioLfo,
+    col: Color32,
+    live: Option<(f32, f32)>,
+    lfo_armed: &mut Option<usize>,
+    mono_fs: f32,
+    knob_r: f32,
+    pal: &Palette,
+    sc: f32,
+) -> (Option<(SoundParam, i32)>, Option<StudioLfo>) {
+    let ctx = ui.ctx().clone();
+    let widget_sc = sc * 0.80;
+    let (rate_param, depth_param) = if li == 0 {
+        (SoundParam::StudioLfo1Rate, SoundParam::StudioLfo1Depth)
+    } else {
+        (SoundParam::StudioLfo2Rate, SoundParam::StudioLfo2Depth)
+    };
+    let box_size = rotary_knob_box_size(knob_r, widget_sc);
+    let gap = 2.0 * sc;
+    let strip_w = (LFO_STRIP_W * sc).round();
+    let cluster_w = strip_w + gap + box_size.x * 2.0 + gap;
+    let btn_fs = (mono_fs - 2.1).max(6.8);
+    let orig = lfo;
+    let mut lfo = lfo;
+    let mut knob_edit = None;
+    ui.allocate_ui_with_layout(
+        Vec2::new(cluster_w, box_size.y),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                Vec2::new(strip_w, box_size.y),
+                egui::Layout::top_down(egui::Align::Center)
+                    .with_cross_align(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0 * sc;
+                    ui.spacing_mut().interact_size.y = (10.0 * sc).round();
+                    ui.label(
+                        egui::RichText::new(format!("LFO{}", li + 1))
+                            .font(font_mono((mono_fs - 1.5).max(7.4)))
+                            .color(if lfo.active() { col } else { pal.lgray }),
+                    )
+                    .on_hover_text(format!(
+                        "LFO {}: {:.2} Hz, depth {}%",
+                        li + 1,
+                        crate::studio_synth::lfo_rate_hz(lfo.rate),
+                        lfo.depth
+                    ));
+                    let btn_sz = Vec2::new(strip_w, (13.0 * sc).round());
+                    if bevel_button(
+                        ui,
+                        crate::studio_synth::lfo_wave_short(lfo.waveform),
+                        pal,
+                        false,
+                        Some(col),
+                        None,
+                        btn_sz,
+                        btn_fs,
+                    )
+                    .on_hover_text(
+                        "Cycle LFO waveform (sine, triangle, saw up/down, square, random)",
+                    )
+                    .clicked()
+                    {
+                        lfo.waveform = (lfo.waveform + 1) % 6;
+                    }
+                    if bevel_button(
+                        ui,
+                        crate::studio_synth::lfo_target_short(lfo.target),
+                        pal,
+                        false,
+                        Some(if lfo.target == 0 { pal.lgray } else { col }),
+                        None,
+                        btn_sz,
+                        btn_fs,
+                    )
+                    .on_hover_text(
+                        "Cycle LFO destination (cutoff, pitch, filter/env, oscillators, level, unison, pan, ...)",
+                    )
+                    .clicked()
+                    {
+                        lfo.target = (lfo.target + 1) % 30;
+                    }
+                    let armed = *lfo_armed == Some(li);
+                    if bevel_button(
+                        ui,
+                        "LNK",
+                        pal,
+                        armed,
+                        Some(if armed { pal.yellow } else { pal.lgray }),
+                        None,
+                        btn_sz,
+                        btn_fs,
+                    )
+                    .on_hover_text(if armed {
+                        "Click a Studio knob to assign this LFO (click again to cancel)"
+                    } else {
+                        "Click LNK, then click a Studio knob to assign this LFO"
+                    })
+                    .clicked()
+                    {
+                        *lfo_armed = if armed { None } else { Some(li) };
+                        ctx.data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new(SL_LFO_ASSIGN_KEY),
+                                if armed { -1 } else { li as i32 },
+                            )
+                        });
+                    }
+                },
+            );
+            for (param, label, v) in [
+                (rate_param, "RATE", lfo.rate as i32),
+                (depth_param, "DEPTH", lfo.depth as i32),
+            ] {
+                let readout = crate::synth::format_param(param, v);
+                let ev = rotary_knob_ex(
+                    ui,
+                    ("sl_k", param as usize),
+                    label,
+                    &readout,
+                    v,
+                    0,
+                    100,
+                    col,
+                    knob_r,
+                    pal,
+                    widget_sc,
+                    None,
+                    false,
+                );
+                if let Some(next) = ev.value {
+                    knob_edit = Some((param, next));
+                }
+                if param == rate_param {
+                    draw_lfo_orbit(
+                        ui.painter(),
+                        ev.center,
+                        ev.radius,
+                        live,
+                        lfo.rate,
+                        col,
+                        pal,
+                        widget_sc,
+                    );
+                }
+            }
+        },
+    );
+    (knob_edit, (lfo != orig).then_some(lfo))
 }
 
 /// Live DAW-style envelope & filter response visualizer shown next to the Sound Lab knobs.
