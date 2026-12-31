@@ -2115,17 +2115,21 @@ mod tests {
     }
 
     #[test]
-    fn it_renders_audio_and_saves_as_xm() {
+    fn it_renders_audio_and_roundtrips_native_project() {
         for mode in [true, false] {
             let m = parse_it(&sample_it(mode)).unwrap();
             let audio = crate::engine::render_module(&m, 22050, 2.0);
             assert!(audio.iter().all(|v| v.is_finite()));
             let peak = audio.iter().fold(0.0f32, |a, v| a.max(v.abs()));
             assert!(peak > 0.01, "render is silent (peak {peak})");
-            let xm = crate::xm::write_xm(&m).unwrap();
-            let back = crate::xm::parse_xm(&xm).unwrap();
+            let bytes = crate::project::encode_project(&m).unwrap();
+            let back = crate::project::parse_project(&bytes).unwrap();
+            assert_eq!(back.playback_profile, m.playback_profile);
             assert_eq!(back.channels, m.channels);
             assert_eq!(back.orders, m.orders);
+            assert_eq!(back.speed, m.speed);
+            assert_eq!(back.bpm, m.bpm);
+            assert_eq!(back.flags, m.flags);
             assert_eq!(back.patterns[0].rows, 32);
             assert_eq!(back.patterns[0].cells, m.patterns[0].cells);
             assert_eq!(

@@ -59,14 +59,10 @@ pub fn draw_help_body(ui: &mut Ui, inner: Rect, pal: &Palette, sc: f32) {
             ],
         ),
         (
-            "ENGINE & EXPORT",
+            "PITCH MODE",
             &[
-                (
-                    "XM-LIN / PT-AMI",
-                    "Badge or Orders>Engine: switch period mode",
-                ),
-                ("Periods", "XM linear / ProTracker Amiga periods"),
-                ("Ctrl+M", "Exports 4-ch 31-sample MOD"),
+                ("Orders > Pitch", "Toggle linear / Amiga period mode"),
+                ("Periods", "Linear (default/XM) or Amiga (MOD)"),
             ],
         ),
         (
@@ -159,7 +155,7 @@ pub fn draw_help_body(ui: &mut Ui, inner: Rect, pal: &Palette, sc: f32) {
             "FILES & CLI",
             &[
                 ("Browser", "Enter confirm; Backspace parent; Tab"),
-                ("CLI", "render / info / export-mod / demo"),
+                ("CLI", "render / info / demo / samplepack"),
                 ("Arranger", "Ctrl+Shift+M (+S saves .ltstudio)"),
             ],
         ),

@@ -92,8 +92,8 @@ Visualizer.
 
 **Dialogs:**
 
-- File dialogs: Open module, Import SID, Save XM, Save `.ltstudio` project,
-  Export WAV, Export MOD, Export MIDI, Import audio (WAV/MP3/FLAC); Save/Export dialogs include **Load Song** / `F9` to
+- File dialogs: Open module, Import SID, Save `.ltstudio` project,
+  Export WAV, Export MIDI, Import audio (WAV/MP3/FLAC); Save/Export dialogs include **Load Song** / `F9` to
   switch to Open mode in the same dialog
 - Export MIDI scope dialog (Song / Pattern / Selection + current-channel filter)
 - Mix Analysis report (MIX / SPECTRUM / MASKING / CLIPPING / STEMS / ARRANGE tabs)

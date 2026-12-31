@@ -230,7 +230,6 @@ pub fn is_file_write_tool(name: &str) -> bool {
         name,
         "save_song"
             | "export_wav"
-            | "export_mod"
             | "export_stems"
             | "export_midi"
             | "export_loop"
@@ -258,16 +257,10 @@ pub fn describe_file_write(
                     .as_ref()
                     .map(|p| p.to_string_lossy().into_owned())
             })?;
-            let is_project = crate::project::is_project_path(Path::new(&path));
-            let action = if is_project {
-                "Save song (.ltstudio project)"
-            } else {
-                "Save song (.xm module)"
-            };
+            let action = "Save song (.ltstudio project)";
             (action.to_string(), path)
         }
         "export_wav" => ("Export WAV".to_string(), arg_path("path")?),
-        "export_mod" => ("Export ProTracker MOD".to_string(), arg_path("path")?),
         "export_stems" => ("Export WAV stems into folder".to_string(), arg_path("dir")?),
         "export_loop" => (
             "Export seamless loop pack into folder".to_string(),
@@ -896,7 +889,7 @@ pub fn run_prompt(
 /// `mix`/`limiter_enabled`/`limiter_ceiling_db` describe the live mixer so
 /// offline analysis and renders match what the user hears. `confirm_write` is
 /// called before any file-writing tool (`save_song`, `export_wav`,
-/// `export_mod`, `export_stems`, `export_midi`) and must return `true` to
+/// `export_stems`, `export_midi`) and must return `true` to
 /// allow it; it may block while the UI asks the user.
 #[allow(clippy::too_many_arguments)]
 pub fn run_prompt_with_progress<F, C>(
@@ -1181,9 +1174,9 @@ mod tests {
         assert_eq!(project.action, "Save song (.ltstudio project)");
         assert_eq!(project.path, "/tmp/demo.ltstudio");
 
-        // Falls back to the current song path and labels non-project saves as XM.
+        // Falls back to the current song path and always saves as .ltstudio.
         let fallback = describe_file_write("save_song", &Json::obj(vec![]), &module).unwrap();
-        assert_eq!(fallback.action, "Save song (.xm module)");
+        assert_eq!(fallback.action, "Save song (.ltstudio project)");
         assert_eq!(fallback.path, "/tmp/current.xm");
         assert!(describe_file_write(
             "save_song",
@@ -1202,13 +1195,6 @@ mod tests {
             (wav.action.as_str(), wav.path.as_str()),
             ("Export WAV", "/tmp/out.wav")
         );
-        let mod_export = describe_file_write(
-            "export_mod",
-            &Json::parse(r#"{"path":"/tmp/out.mod"}"#).unwrap(),
-            &module,
-        )
-        .unwrap();
-        assert_eq!(mod_export.action, "Export ProTracker MOD");
         let stems = describe_file_write(
             "export_stems",
             &Json::parse(r#"{"dir":"/tmp/stems"}"#).unwrap(),
@@ -1234,13 +1220,7 @@ mod tests {
             );
             assert!(!is_file_write_tool(read), "{read}");
         }
-        for write in [
-            "save_song",
-            "export_wav",
-            "export_mod",
-            "export_stems",
-            "export_midi",
-        ] {
+        for write in ["save_song", "export_wav", "export_stems", "export_midi"] {
             assert!(is_file_write_tool(write), "{write}");
         }
         let midi = describe_file_write(
@@ -1261,7 +1241,7 @@ mod tests {
             std::env::temp_dir().join(format!("loomtrak_studio_ai_gate_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("denied.xm");
+        let target = dir.join("denied.ltstudio");
         // Build the JSON value directly so Windows backslashes are valid JSON.
         let args = Json::obj(vec![(
             "path",
@@ -1291,7 +1271,7 @@ mod tests {
         assert!(!target.exists());
         assert!(outcome.res.is_err());
         assert_eq!(seen.len(), 1);
-        assert!(seen[0].path.ends_with("denied.xm"));
+        assert!(seen[0].path.ends_with("denied.ltstudio"));
         assert!(progress
             .iter()
             .any(|p| p.phase.starts_with("Confirm file write:")));

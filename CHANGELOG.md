@@ -4,6 +4,71 @@ Release notes published on GitHub are built from the matching `## vX.Y.Z`
 section below, combined with `.github/release-notes-template.md` (Downloads,
 Highlights and license footer).
 
+## v1.0.2 (2026-12-31)
+
+Native-format modernization, the new **Studio** synthesizer with dual assignable
+LFOs, expanded MCP tooling, and Sound Lab / Welcome layout fixes.
+
+- **Native `.ltstudio` v3 format (`src/project.rs`, `src/lib.rs`, `src/xm.rs`, `src/modfile.rs`):**
+  - New self-contained native container (magic `LOOMTRAK-STUDIO`, version 3)
+    with typed `HEAD` / `PATT` / `INST` chunks and optional `GRPS`, `IGRP`,
+    `GRDS`, `CSCL`, `SCAL`, `MFX1`, `MIXR`, `MIXS` metadata chunks; names are
+    exact UTF-8 and PCM is exact `f32` (mono or interleaved stereo). No XM
+    payload is embedded in projects.
+  - Removed the legacy v2 parser/encoder and `write_xm` / `write_mod` writers,
+    including CLI `export-mod`, Export Studio XM/MOD toggles, `Ctrl+M` MOD
+    export, F10 Save-XM and Orders `Exp MOD`. XM, MOD, S3M, IT and SID remain
+    supported as **import/playback** formats; all saving goes to `.ltstudio`.
+  - `F10`, quick-save, Save As, `demo` and `samplepack` now write `.ltstudio`
+    (`starter.ltstudio`); CLI help and file-browser modes were cleaned up.
+  - Converted all three bundled demos (`firebreather`, `midnight_acid`,
+    `neon_circuit`) to the v3 format and updated project/IT/S3M/files tests.
+- **Studio synthesizer (`src/studio_synth.rs`, `src/model/patch.rs`, `src/synth/`):**
+  - New `SoundModel::Studio` voice with two polyBLEP oscillators (saw, pulse,
+    triangle, sine, fold; per-oscillator octave/detune/mix), 1–5 voice unison
+    with detune, stereo spread, sub and noise oscillators, multimode SVF
+    (LP/BP/HP/Notch) with drive and filter envelope, independent filter/amp
+    ADSRs, key tracking, glide, tuning and gain.
+  - **Two assignable LFO modulators** (`lfo1`/`lfo2`): 6 waveforms (sine,
+    triangle, saw up/down, square, sample-and-hold random), 0.05–20 Hz rate,
+    independent depth and 30 destinations covering oscillators, filter,
+    envelopes, unison/spread, level/pan and glide. Click **LNK** on an LFO strip
+    then click any Studio knob to assign it; active modulation rings are drawn
+    around assigned knobs.
+  - 30 built-in Studio presets (including 8 dual-LFO presets) bring the total
+    bank to **104 presets** across six engines; recipe encoding updated to v5
+    with legacy v4 Studio recipe decoding.
+  - Live Studio preview, channel playback, layer editing, voice-stop/panic, and
+    inline save/load support in the engine.
+- **Sound Lab & deck UI (`src/ui_gpu/dialogs/sound_lab.rs`, `src/ui_gpu/shell.rs`, `src/ui_gpu/widgets.rs`):**
+  - Studio Sound Lab keeps its compact `500 * sc` height but now fills both
+    columns to the footer: 5-wide knob rows (14 Studio knobs in 3 rows), compact
+    single-row LFO strips, two-column envelope/utility sliders with shared
+    O1/O2 octave buttons, and a larger response/filter visualizer — both
+    vertical scrollbars are no longer needed at 720p or 1080p.
+  - Adaptive deck INSTRUMENT well: model response graph/envelopes/amp contour
+    on the left and waveform with model badge/loop markers/playhead on the
+    right (including a Studio model preview).
+  - Fixed Sound Lab waveform preview overlapping fill layers by replacing the
+    non-convex polygon fill with a triangle-strip mesh.
+  - Fixed the **Welcome** dialog right-side blank strip: demo buttons now
+    subtract egui's real horizontal spacing so the left column cannot overflow
+    and widen the auto-sized modal frame off-center.
+- **MCP / AI agent tooling (`src/agent_tools_*.rs`, `src/agent_schemas_*.rs`):**
+  - Expanded to **90 tools**: added `list_audio_files` (read-only paginated
+    discovery), routing FX stage ordering and automation curves in
+    `get_routing`/`set_routing`, and Studio model support across
+    `add_layer`/`edit_layer`/`set_layer_type`/`set_instrument_params` and
+    role-tagged `list_presets` (including `lfo1`/`lfo2` objects and flat keys,
+    with legacy aliases mapped safely).
+  - Updated Studio/MCP guidance, preset metadata and tests.
+- **Tests & CI:** 524 passing tests (409 unit + 115 UI integration), including
+  new native-v3 round-trip/export-removal tests, Studio DSP and dual-LFO tests,
+  MCP Studio/routing/audio-file tests, compact Sound Lab layout tests at
+  1280×720 and 1920×1080, and Welcome symmetry coverage. `cargo fmt --check`,
+  `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`
+  all pass.
+
 ## v1.0.1 (2026-12-31)
 
 UI polish, workflow, and CI stability release following **1.0.0**.

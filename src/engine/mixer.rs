@@ -25,6 +25,7 @@ impl Engine {
                 mute,
                 sid_voices,
                 acid_voices,
+                studio_voices,
                 channel_volume,
                 channel_pan,
                 channel_width,
@@ -345,6 +346,74 @@ impl Engine {
                     continue;
                 }
                 acid_voices[i] = None;
+                let studio_patch = ins_opt
+                    .and_then(|ins| ins.samples.get(ch.sample_idx))
+                    .and_then(sample_studio_patch);
+                if let Some(patch) = studio_patch {
+                    let live = audible && ch.active && ch.final_vol > 0.0;
+                    if studio_voices[i].is_none() {
+                        if !live {
+                            continue;
+                        }
+                        studio_voices[i] = Some(ChannelStudio {
+                            voice: StudioVoice::new(patch, ch.note.max(1), mix_rate as f32),
+                            retrig: ch.studio_retrig,
+                            last_period: ch.final_period,
+                            last_linear: linear,
+                        });
+                    } else if let Some(state) = studio_voices[i].as_mut() {
+                        if state.retrig != ch.studio_retrig {
+                            state
+                                .voice
+                                .retrigger(patch, ch.note.max(1), mix_rate as f32);
+                            state.retrig = ch.studio_retrig;
+                            state.last_period = ch.final_period;
+                            state.last_linear = linear;
+                        }
+                    }
+                    if let Some(state) = studio_voices[i].as_mut() {
+                        state.voice.set_patch_live(patch);
+                        if ch.key_off && state.voice.gate_on() {
+                            state.voice.note_off();
+                        }
+                        if ch.final_period > 0
+                            && (state.last_period != ch.final_period || state.last_linear != linear)
+                        {
+                            let hz = sid::period_to_hz(ch.final_period, linear) as f32;
+                            state.voice.set_frequency_hz(hz);
+                            state.last_period = ch.final_period;
+                            state.last_linear = linear;
+                        }
+                        let (sl, sr) = state.voice.next_frame();
+                        let finished = state.voice.finished();
+                        if !live || finished {
+                            if finished && ch.active {
+                                ch.active = false;
+                                ch.final_vol = 0.0;
+                            }
+                            continue;
+                        }
+                        let eff_pan = match auto_pan {
+                            Some(p) => (ch.final_pan + p - 128).clamp(0, 255),
+                            None => (ch.final_pan + channel_pan[i] as i32
+                                - DEFAULT_CHANNEL_PAN as i32)
+                                .clamp(0, 255),
+                        };
+                        let pan = eff_pan as f32 / 255.0;
+                        let ang = pan * FRAC_PI_2;
+                        let gain = ch.final_vol * channel_volume[i].min(MAX_CHANNEL_VOLUME) as f32
+                            / 100.0
+                            * auto_vol;
+                        // Preserve stereo spread while honoring channel pan balance.
+                        let gl = ang.cos() * std::f32::consts::SQRT_2;
+                        let gr = ang.sin() * std::f32::consts::SQRT_2;
+                        chan_l[i] = sl * gain * gl;
+                        chan_r[i] = sr * gain * gr;
+                        chan_vis[i] = (sl + sr) * 0.5 * gain;
+                    }
+                    continue;
+                }
+                studio_voices[i] = None;
                 let Some(smp) = ins.samples.get(ch.sample_idx) else {
                     ch.active = false;
                     continue;
@@ -527,7 +596,30 @@ impl Engine {
             ActivePreview::Acid(preview) => self
                 .step_acid_preview(preview, out_l, out_r)
                 .map(ActivePreview::Acid),
+            ActivePreview::Studio(preview) => self
+                .step_studio_preview(preview, out_l, out_r)
+                .map(ActivePreview::Studio),
         };
+    }
+
+    fn step_studio_preview(
+        &mut self,
+        mut preview: StudioPreview,
+        out_l: &mut f32,
+        out_r: &mut f32,
+    ) -> Option<StudioPreview> {
+        let (sl, sr) = preview.voice.next_frame();
+        let pan = (preview.pan / 255.0).clamp(0.0, 1.0);
+        let ang = pan * FRAC_PI_2;
+        *out_l += sl * preview.volume * ang.cos() * std::f32::consts::SQRT_2;
+        *out_r += sr * preview.volume * ang.sin() * std::f32::consts::SQRT_2;
+        if let Some(frames) = preview.frames_left.as_mut() {
+            *frames -= 1.0;
+            if *frames <= 0.0 {
+                return None;
+            }
+        }
+        Some(preview)
     }
 
     fn step_sid_preview(

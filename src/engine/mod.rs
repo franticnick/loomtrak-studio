@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::acid::{self, AcidVoice};
 use crate::model::*;
 use crate::sid::{self, SidVoice};
+use crate::studio_synth::{self, StudioVoice};
 
 /// Source of never-reused serials for [`TrackedModule`].
 static MODULE_EDIT_SERIAL: AtomicU64 = AtomicU64::new(1);
@@ -296,6 +297,7 @@ struct Channel {
     sid_ctrl: Option<u8>,
     /// Increments on every note-on for a live Loom3 acid voice.
     acid_retrig: u32,
+    studio_retrig: u32,
     acid_accent: bool,
     acid_slide: bool,
     /// Pattern Loom3 automation overrides (Yxx resonance %, Zxx cutoff %).
@@ -382,6 +384,7 @@ impl Channel {
             sid_sr: None,
             sid_ctrl: None,
             acid_retrig: 0,
+            studio_retrig: 0,
             acid_accent: false,
             acid_slide: false,
             acid_res: None,
@@ -426,6 +429,7 @@ enum ActivePreview {
     Raw(RawPreview),
     Sid(SidPreview),
     Acid(AcidPreview),
+    Studio(StudioPreview),
 }
 
 #[derive(Clone)]
@@ -450,6 +454,25 @@ fn sample_sid_patch(sample: &Sample) -> Option<SidPatch> {
 /// Return the live Loom3 patch attached to a sample layer, if present.
 fn sample_acid_patch(sample: &Sample) -> Option<AcidPatch> {
     acid::sample_acid_patch(sample)
+}
+
+/// Return the live Studio patch attached to a sample layer, if present.
+fn sample_studio_patch(sample: &Sample) -> Option<StudioPatch> {
+    studio_synth::sample_studio_patch(sample)
+}
+
+struct ChannelStudio {
+    voice: StudioVoice,
+    retrig: u32,
+    last_period: i32,
+    last_linear: bool,
+}
+
+struct StudioPreview {
+    voice: StudioVoice,
+    volume: f32,
+    pan: f32,
+    frames_left: Option<f64>,
 }
 
 struct ChannelAcid {
@@ -540,6 +563,7 @@ struct PausedTransport {
     total_ticks: u64,
     sid_voices: Vec<Option<ChannelSid>>,
     acid_voices: Vec<Option<ChannelAcid>>,
+    studio_voices: Vec<Option<ChannelStudio>>,
     fx_preview: Option<FxPreview>,
     bus_send_l: [f32; MAX_SEND_BUSES],
     bus_send_r: [f32; MAX_SEND_BUSES],
@@ -693,6 +717,8 @@ pub struct Engine {
     sid_voices: Vec<Option<ChannelSid>>,
     /// Live Loom3 voice instances for channels playing a Loom3 layer.
     acid_voices: Vec<Option<ChannelAcid>>,
+    /// Live Studio synth voice instances for channels playing a Studio layer.
+    studio_voices: Vec<Option<ChannelStudio>>,
     /// FX Assist draft-cell override (non-destructive preview loop).
     fx_preview: Option<FxPreview>,
     /// Click-audition of one pattern cell; holds the row and auto-stops.
@@ -861,6 +887,7 @@ impl Engine {
             || s.row_preview_active
             || s.sid_preview_active
             || s.acid_preview_active
+            || s.studio_preview_active
             || s.raw_preview_active;
         self.active_preview = if let Some(pv) = s.preview {
             Some(ActivePreview::Sample(pv))
@@ -879,6 +906,16 @@ impl Engine {
                 Some(ActivePreview::Acid(prev)) => Some(ActivePreview::Acid(prev)),
                 _ => Some(ActivePreview::Acid(AcidPreview {
                     voice: AcidVoice::new(AcidPatch::default(), 37, s.mix_rate, true),
+                    volume: 0.0,
+                    pan: 128.0,
+                    frames_left: None,
+                })),
+            }
+        } else if s.studio_preview_active {
+            match self.active_preview.take() {
+                Some(ActivePreview::Studio(prev)) => Some(ActivePreview::Studio(prev)),
+                _ => Some(ActivePreview::Studio(StudioPreview {
+                    voice: StudioVoice::new(StudioPatch::default(), 49, s.mix_rate as f32),
                     volume: 0.0,
                     pan: 128.0,
                     frames_left: None,
@@ -998,6 +1035,9 @@ impl Engine {
             acid_voices: std::iter::repeat_with(|| None)
                 .take(INTERNAL_CHANNELS)
                 .collect(),
+            studio_voices: std::iter::repeat_with(|| None)
+                .take(INTERNAL_CHANNELS)
+                .collect(),
             fx_preview: None,
             row_preview: None,
             row_preview_cells: None,
@@ -1047,6 +1087,9 @@ impl Engine {
             *v = None;
         }
         for v in self.acid_voices.iter_mut() {
+            *v = None;
+        }
+        for v in self.studio_voices.iter_mut() {
             *v = None;
         }
         if matches!(
@@ -1324,6 +1367,9 @@ impl Engine {
             *v = None;
         }
         for v in self.acid_voices.iter_mut() {
+            *v = None;
+        }
+        for v in self.studio_voices.iter_mut() {
             *v = None;
         }
         if matches!(
@@ -1821,6 +1867,11 @@ impl Engine {
             &mut self.acid_voices,
             std::iter::repeat_with(|| None).take(acid_len).collect(),
         );
+        let studio_len = self.studio_voices.len();
+        let studio_voices = std::mem::replace(
+            &mut self.studio_voices,
+            std::iter::repeat_with(|| None).take(studio_len).collect(),
+        );
         PausedTransport {
             mode: self.mode,
             queued_jam_order: self.queued_jam_order,
@@ -1849,6 +1900,7 @@ impl Engine {
             total_ticks: self.total_ticks,
             sid_voices,
             acid_voices,
+            studio_voices,
             fx_preview: self.fx_preview,
             bus_send_l: self.bus_send_l,
             bus_send_r: self.bus_send_r,
@@ -1866,6 +1918,7 @@ impl Engine {
         self.channels = snap.channels;
         self.sid_voices = snap.sid_voices;
         self.acid_voices = snap.acid_voices;
+        self.studio_voices = snap.studio_voices;
         self.mode = snap.mode;
         self.queued_jam_order = snap.queued_jam_order;
         self.preview_grid_only = snap.preview_grid_only;
@@ -2136,6 +2189,46 @@ impl Engine {
 
     pub fn stop_acid_preview(&mut self) {
         if matches!(self.active_preview, Some(ActivePreview::Acid(_))) {
+            self.active_preview = None;
+        }
+        if !self.playing {
+            self.limiter.reset();
+        }
+    }
+
+    /// Preview a live Studio synth patch (Sound Lab / instrument audition).
+    pub fn preview_studio_patch(
+        &mut self,
+        patch: StudioPatch,
+        note: u8,
+        seconds: Option<f64>,
+    ) -> bool {
+        if note == 0 || note >= NOTE_OFF {
+            self.active_preview = None;
+            return false;
+        }
+        self.active_preview = Some(ActivePreview::Studio(StudioPreview {
+            voice: StudioVoice::new(patch, note, self.mix_rate as f32),
+            volume: 0.85,
+            pan: 128.0,
+            frames_left: seconds.map(|s| s.max(0.05) * self.mix_rate as f64),
+        }));
+        true
+    }
+
+    pub fn studio_preview_active(&self) -> bool {
+        matches!(self.active_preview, Some(ActivePreview::Studio(_)))
+    }
+
+    /// Update the live Studio preview voice's parameters without cutting it off.
+    pub fn update_studio_preview_patch(&mut self, patch: StudioPatch) {
+        if let Some(ActivePreview::Studio(preview)) = self.active_preview.as_mut() {
+            preview.voice.set_patch_live(patch);
+        }
+    }
+
+    pub fn stop_studio_preview(&mut self) {
+        if matches!(self.active_preview, Some(ActivePreview::Studio(_))) {
             self.active_preview = None;
         }
         if !self.playing {
@@ -2485,15 +2578,19 @@ impl Engine {
         if let Some(v) = self.acid_voices.get_mut(ch) {
             *v = None;
         }
+        if let Some(v) = self.studio_voices.get_mut(ch) {
+            *v = None;
+        }
     }
 
-    /// Immediately silence all active channel, live SID/Loom3, and preview voices
+    /// Immediately silence all active channel, live SID/Loom3/Studio, and preview voices
     /// without altering the song order or pattern data (All Notes Off / Panic).
     pub fn panic_all_notes_off(&mut self) {
         self.stop_preview();
         self.stop_raw_preview();
         self.stop_sid_preview();
         self.stop_acid_preview();
+        self.stop_studio_preview();
         self.master_fx.reset();
         for ch in 0..INTERNAL_CHANNELS {
             self.stop_channel(ch);

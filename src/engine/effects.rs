@@ -153,6 +153,13 @@ impl Engine {
             ch.active = true;
             return;
         }
+        let layer_studio_patch = ins
+            .samples
+            .get(mapped_smp_idx)
+            .and_then(sample_studio_patch);
+        if layer_studio_patch.is_some() {
+            ch.studio_retrig = ch.studio_retrig.wrapping_add(1);
+        }
         let layer_acid_patch = ins.samples.get(mapped_smp_idx).and_then(sample_acid_patch);
         if layer_acid_patch.is_some() {
             let finetune = if effect == FX_EXTENDED && (param & 0xF0) == 0x50 {

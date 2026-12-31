@@ -1789,6 +1789,17 @@ fn jitter_sound_params(
                 (rng.next_signed() * opts.pitch_jitter_st.clamp(0.0, 12.0)).round() as i32;
             p.acid.tuning = (p.acid.tuning as i32 + st_shift).clamp(-24, 24) as i8;
         }
+        SoundModel::Studio => {
+            p.studio.cutoff =
+                ((p.studio.cutoff as f32 * tone_mul).round() as i32).clamp(0, 100) as u8;
+            p.studio.filt_decay =
+                ((p.studio.filt_decay as f32 * decay_mul).round() as i32).clamp(0, 100) as u8;
+            p.studio.amp_release =
+                ((p.studio.amp_release as f32 * decay_mul).round() as i32).clamp(0, 100) as u8;
+            let st_shift =
+                (rng.next_signed() * opts.pitch_jitter_st.clamp(0.0, 12.0)).round() as i32;
+            p.studio.tuning = (p.studio.tuning as i32 + st_shift).clamp(-24, 24) as i8;
+        }
     }
     p
 }

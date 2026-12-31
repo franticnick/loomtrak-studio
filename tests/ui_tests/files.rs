@@ -3,110 +3,6 @@
 use super::*;
 
 #[test]
-fn gui_mod_export_dialog_and_roundtrip() {
-    let dir = temp_dir("modexport");
-    // A simple 4-channel module converts without warnings.
-    let mut m = Module::new(4);
-    m.name = "Simple Mod".into();
-    m.orders = vec![0, 0];
-    let mut ins = Instrument::default();
-    ins.name = "Wave".into();
-    ins.samples.push(Sample {
-        name: "Wave".into(),
-        data: (0..200).map(|i| ((i as f32) * 0.1).sin() * 0.5).collect(),
-        volume: 60,
-        finetune: 0,
-        panning: 128,
-        rel_note: 0,
-        loop_start: 0,
-        loop_length: 0,
-        loop_type: LoopType::None,
-        bits: 16,
-        generator: None,
-    });
-    ins.sample_map = [0; 96];
-    m.instruments[0] = ins;
-    m.patterns[0].set(
-        0,
-        0,
-        4,
-        Cell {
-            note: 49,
-            instrument: 1,
-            volume: 0x30,
-            effect: 0,
-            param: 0,
-            ..Cell::default()
-        },
-    );
-    m.patterns[0].set(
-        4,
-        1,
-        4,
-        Cell {
-            note: 55,
-            instrument: 1,
-            volume: 0,
-            effect: FX_VOLUME_SLIDE,
-            param: 0x02,
-            ..Cell::default()
-        },
-    );
-    let mut app = make_app(m);
-    app.last_dir = dir.clone();
-    app.execute_action(Action::ExportMod);
-    match &app.dialog {
-        Some(Dialog::File(st)) => {
-            assert_eq!(st.mode, FileMode::ExportMod);
-            assert_eq!(st.filename, "Simple_Mod.mod");
-        }
-        _ => panic!("expected export dialog"),
-    }
-    app.handle_keys(&[Key::Enter], false, false);
-    assert!(
-        app.dialog.is_none(),
-        "clean export should not show warnings: {:?}",
-        app.dialog
-    );
-    let path = dir.join("Simple_Mod.mod");
-    assert!(path.exists());
-    let loaded = ft4_load_mod(&path);
-    assert_eq!(loaded.name, "Simple Mod");
-    assert_eq!(loaded.orders, vec![0, 0]);
-    assert_eq!(loaded.channels, 4);
-    let c0 = loaded.patterns[0].get(0, 0, 4);
-    assert_eq!(c0.note, 49);
-    assert_eq!(c0.instrument, 1);
-    assert_eq!(c0.effect, FX_SET_VOLUME);
-    assert_eq!(c0.param, 0x20);
-    let c1 = loaded.patterns[0].get(4, 1, 4);
-    assert_eq!(c1.note, 55);
-    assert_eq!(c1.effect, FX_VOLUME_SLIDE);
-    let smp = &loaded.instruments[0].samples[0];
-    assert_eq!(smp.data.frames(), 200);
-    assert_eq!(smp.volume, 60);
-    assert_eq!(smp.bits, 8);
-
-    // Exporting the 8-channel demo produces warnings in a message dialog.
-    let mut app = make_app(build_demo_song());
-    app.last_dir = dir.clone();
-    app.execute_action(Action::ExportMod);
-    app.handle_keys(&[Key::Enter], false, false);
-    assert!(
-        matches!(app.dialog, Some(Dialog::Message { .. })),
-        "expected warning dialog"
-    );
-    let demo_mod = dir.join("Neon_Circuit.mod");
-    assert!(demo_mod.exists());
-    let loaded_demo = ft4_load_mod(&demo_mod);
-    assert_eq!(loaded_demo.channels, 4);
-    assert_eq!(loaded_demo.orders.len(), 6);
-    // Enter closes the warning dialog.
-    app.handle_keys(&[Key::Enter], false, false);
-    assert!(app.dialog.is_none());
-}
-
-#[test]
 fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
     let dir = temp_dir("close_save");
     let project = dir.join("close_project.ltstudio");
@@ -121,10 +17,8 @@ fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
     assert!(project.exists());
     assert!(app.dialog.is_none());
 
-    // Existing XM songs save in place too. The demo song carries Sound Lab
-    // recipes, which only .ltstudio projects keep: the XM is written, the
-    // song stays "unsaved" for that project-only data, and closing continues
-    // with the lossless project save instead of exiting silently.
+    // Existing legacy XM songs are NOT overwritten in place: closing offers
+    // a lossless .ltstudio Save As dialog instead.
     let xm = dir.join("close_song.xm");
     let mut m = build_demo_song();
     m.path = Some(xm.clone());
@@ -132,18 +26,14 @@ fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
     let mut app = make_app(m);
     assert!(app.handle_window_close_request());
     assert!(click_spot(&mut app, Action::CloseSave));
-    assert!(xm.exists());
+    assert!(!xm.exists());
     assert!(!app.quit);
     assert!(app.pending_quit_after_save);
     assert!(app.module_modified());
     assert!(
-        matches!(app.dialog, Some(Dialog::File(ref st)) if st.mode == FileMode::SaveProject),
-        "lossy close-save must offer a .ltstudio project save"
+        matches!(app.dialog, Some(Dialog::File(ref st)) if matches!(st.mode, FileMode::SaveProject | FileMode::SaveModule)),
+        "close-save on legacy XM must offer a .ltstudio project save"
     );
-    assert!(app
-        .status_message()
-        .is_some_and(|s| s.contains("Ctrl+Shift+S") || s.contains(".ltstudio projects")));
-    // Esc keeps LoomTrak Studio open with the XM saved and nothing marked pending.
     app.handle_keys(&[Key::Escape], false, false);
     assert!(app.dialog.is_none());
     assert!(!app.pending_quit_after_save);
@@ -170,40 +60,15 @@ fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
         "SaveProject must record the saved .ltstudio path in recent_projects"
     );
 
-    // A plain XM song without project-only data still closes on one save.
-    let plain_xm = dir.join("close_plain.xm");
-    let mut m = Module::new(4);
-    m.instruments[0].name = "PLAIN".into();
-    m.instruments[0].add_sample(Sample {
-        name: "tone".into(),
-        data: vec![0.5; 64].into(),
-        ..Sample::default()
-    });
-    m.path = Some(plain_xm.clone());
-    m.modified = true;
-    let mut app = make_app(m);
-    assert!(app.handle_window_close_request());
-    assert!(click_spot(&mut app, Action::CloseSave));
-    assert!(app.quit);
-    assert!(!app.module_modified());
-    assert!(plain_xm.exists());
-    assert!(app.dialog.is_none());
-
-    // Saving such a song as XM by hand clears the unsaved flag...
-    let lossy_xm = dir.join("lossy.xm");
+    // Saving via SaveModule saves lossless .ltstudio and clears modified.
+    let saved_proj = dir.join("saved.ltstudio");
     let mut m = build_demo_song();
     m.modified = true;
     let mut app = make_app(m);
-    app.perform_save(lossy_xm.clone(), FileMode::SaveModule);
-    assert!(lossy_xm.exists());
-    assert!(
-        app.module_modified(),
-        "project-only data must stay unsaved after a lossy XM save"
-    );
+    app.perform_save(saved_proj.clone(), FileMode::SaveModule);
+    assert!(saved_proj.exists());
+    assert!(!app.module_modified());
     assert!(app.dialog.is_none());
-    // ...and the window-close prompt still protects it.
-    assert!(app.handle_window_close_request());
-    assert!(matches!(app.dialog, Some(Dialog::CloseConfirm { .. })));
 
     // Untitled songs open the Save dialog and wait; cancelling clears the
     // pending exit so a later normal save cannot quit unexpectedly.
@@ -230,24 +95,13 @@ fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
     assert!(click_spot(&mut app, Action::CloseSave));
     if let Some(Dialog::File(st)) = app.dialog.as_mut() {
         st.dir = dir.clone();
-        st.filename = "quit_untitled.xm".into();
+        st.filename = "quit_untitled.ltstudio".into();
         st.filename_cursor = st.filename.chars().count();
     } else {
         panic!("expected save file dialog");
     }
     assert!(click_spot(&mut app, Action::FileConfirm));
-    assert!(dir.join("quit_untitled.xm").exists());
-    assert!(!app.quit);
-    assert!(app.pending_quit_after_save);
-    if let Some(Dialog::File(st)) = app.dialog.as_mut() {
-        assert_eq!(st.mode, FileMode::SaveProject);
-        st.dir = dir.clone();
-        st.filename = "quit_untitled.ltstudio".into();
-        st.filename_cursor = st.filename.chars().count();
-    } else {
-        panic!("expected save project file dialog after the lossy XM save");
-    }
-    assert!(click_spot(&mut app, Action::FileConfirm));
+    assert!(dir.join("quit_untitled.ltstudio").exists());
     assert!(app.quit);
     assert!(!app.pending_quit_after_save);
     assert!(!app.module_modified());
@@ -258,9 +112,11 @@ fn close_save_saves_native_songs_and_waits_for_untitled_save_dialog() {
 fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
     let dir = temp_dir("nav_reset");
     // Three songs in name order; the middle one is not a loadable module.
-    loomtrak_studio::save_module(&dir.join("a_song.xm"), &build_demo_song()).unwrap();
+    loomtrak_studio::project::write_project(&dir.join("a_song.ltstudio"), &build_demo_song())
+        .unwrap();
     std::fs::write(dir.join("b_broken.xm"), b"not a module at all").unwrap();
-    loomtrak_studio::save_module(&dir.join("c_song.xm"), &build_demo_song()).unwrap();
+    loomtrak_studio::project::write_project(&dir.join("c_song.ltstudio"), &build_demo_song())
+        .unwrap();
 
     // Ctrl+N on a song with an open GRID palette popup and pattern menu.
     let mut app = make_app(build_demo_song());
@@ -289,7 +145,7 @@ fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
 
     // Folder navigation must step past a song that fails to load.
     let mut m = build_demo_song();
-    m.path = Some(dir.join("a_song.xm"));
+    m.path = Some(dir.join("a_song.ltstudio"));
     let mut app = make_app(m);
     app.refresh_song_folder_nav();
     assert_eq!(app.song_folder_nav, Some((0, 3)));
@@ -300,7 +156,7 @@ fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
     );
     assert_eq!(
         app.lock().module.path.as_deref(),
-        Some(dir.join("a_song.xm").as_path())
+        Some(dir.join("a_song.ltstudio").as_path())
     );
     app.dialog = None;
     // Without the fix this would retry b_broken forever.
@@ -311,7 +167,7 @@ fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
     );
     assert_eq!(
         app.lock().module.path.as_deref(),
-        Some(dir.join("c_song.xm").as_path())
+        Some(dir.join("c_song.ltstudio").as_path())
     );
     assert!(
         app.folder_nav_anchor.is_none(),
@@ -321,13 +177,13 @@ fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
     app.song_step(1);
     assert_eq!(
         app.lock().module.path.as_deref(),
-        Some(dir.join("a_song.xm").as_path())
+        Some(dir.join("a_song.ltstudio").as_path())
     );
     // Backwards navigation skips it as well.
     app.song_step(-1);
     assert_eq!(
         app.lock().module.path.as_deref(),
-        Some(dir.join("c_song.xm").as_path())
+        Some(dir.join("c_song.ltstudio").as_path())
     );
     app.song_step(-1);
     assert!(
@@ -337,7 +193,7 @@ fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
     app.song_step(-1);
     assert_eq!(
         app.lock().module.path.as_deref(),
-        Some(dir.join("a_song.xm").as_path())
+        Some(dir.join("a_song.ltstudio").as_path())
     );
 }
 
@@ -382,29 +238,29 @@ fn open_dialog_lists_and_loads_s3m_and_it() {
     ));
     app.dialog = None;
 
-    // Quick save must not overwrite the .s3m with XM data: it opens Save XM
-    // with <stem>.xm in the source folder instead.
+    // Quick save must not overwrite the .s3m: it opens Save as .ltstudio
+    // with <stem>.ltstudio in the source folder instead.
     let before = std::fs::read(&path).unwrap();
     app.quick_save();
     match &app.dialog {
         Some(Dialog::File(st)) => {
             assert_eq!(st.mode, FileMode::SaveModule);
-            assert_eq!(st.filename, "tiny.xm");
+            assert_eq!(st.filename, "tiny.ltstudio");
             assert_eq!(st.dir, dir);
         }
         other => panic!("expected save dialog, got {other:?}"),
     }
     assert_eq!(std::fs::read(&path).unwrap(), before);
     app.handle_keys(&[Key::Enter], false, false);
-    let xm_path = dir.join("tiny.xm");
-    assert!(xm_path.exists());
-    let back = loomtrak_studio::xm::load_xm(&xm_path).unwrap();
+    let proj_path = dir.join("tiny.ltstudio");
+    assert!(proj_path.exists());
+    let back = loomtrak_studio::load_module(&proj_path).unwrap();
     assert_eq!(back.name, "Tiny");
     assert_eq!(back.patterns[0].get(0, 0, 2).note, 49);
-    // Now the song lives in an XM file, so quick save writes in place.
+    // Now the song lives in a .ltstudio file, so quick save writes in place.
     assert_eq!(
         app.engine.lock().unwrap().module.path.as_deref(),
-        Some(xm_path.as_path())
+        Some(proj_path.as_path())
     );
     app.quick_save();
     assert!(app.dialog.is_none());

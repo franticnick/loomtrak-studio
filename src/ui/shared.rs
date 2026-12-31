@@ -60,8 +60,8 @@ pub fn source_format_label(module: &Module) -> &'static str {
         "ltstudio" => "LoomTrak Studio project (.ltstudio: XM data + arranger matrix)",
         "xm" => "FastTracker II XM 1.04 module",
         "mod" => "ProTracker 31-sample MOD (loaded as LoomTrak Studio module)",
-        "s3m" => "Scream Tracker 3 S3M (converted; saves as XM)",
-        "it" => "Impulse Tracker IT (converted; saves as XM)",
+        "s3m" => "Scream Tracker 3 S3M (converted; saves as .ltstudio)",
+        "it" => "Impulse Tracker IT (converted; saves as .ltstudio)",
         "sid" => "Commodore 64 SID/PSID (imported; saves as XM)",
         _ if module.path.is_some() && module.tracker == "S3M import" => {
             "Scream Tracker 3 S3M (converted; saves as XM)"

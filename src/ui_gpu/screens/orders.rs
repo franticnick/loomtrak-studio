@@ -567,9 +567,9 @@ pub fn draw_orders_screen(
                         ui.add_space(4.0 * sc);
                         let linear = module.linear();
                         let eng_lbl = if linear {
-                            "ENGINE: XM LINEAR"
+                            "PITCH: LINEAR"
                         } else {
-                            "ENGINE: PT AMIGA"
+                            "PITCH: AMIGA"
                         };
                         let eng_col = if linear { pal.lcyan } else { pal.yellow };
                         ui.horizontal(|ui| {
@@ -805,7 +805,6 @@ pub fn draw_orders_screen(
                         draw_row_label(ui, "EXPORT", pal.dgray);
                         let items = [
                             ("MIDI", Action::OpenMidiExport),
-                            ("MOD", Action::ExportMod),
                             ("Song WAV", Action::ExportWav),
                             ("Pattern WAV", Action::ExportPatternWav),
                         ];

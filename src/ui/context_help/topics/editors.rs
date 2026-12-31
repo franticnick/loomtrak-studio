@@ -72,7 +72,7 @@ pub(crate) static PATTERN_DETAILS: &[HelpDetail] = &[
         body: "The deck summarises the selected instrument/sample, current pattern and order, speed, BPM, global volume, period engine and oscilloscope. The expanded ORDER panel uses the full right side as a compact Arranger lane grid: each line shows the order number and per-channel cells (Pxx primary, *Pxx override, OFF) with a horizontal scrollbar for wide modules. Left-click a lane cell to increase its pattern number; right-click to decrease it (undoable). Order buttons (+ - N P- P+) edit the order list; wheel steps orders; double-clicking an order while playing jumps to it (Song mode).",
         steps: &[
             "Use the deck order buttons or F12 Orders to edit the sequence.",
-            "Click the engine badge (XM-LIN / PT-AMI) to switch period behaviour.",
+            "Toggle period behaviour from Orders > Pitch.",
             "Click the SCOPE box to flip the deck waveform to a mini spectrum.",
         ],
         tip: "Deck order preview and transport reflect the active pattern; editing still happens in the tabs.",
@@ -99,7 +99,7 @@ pub(crate) static PATTERN_DETAILS: &[HelpDetail] = &[
         tip: "EDIT/STEP live in the toolbar; Ctrl+F pauses or resumes playback follow.",
     },
     HelpDetail {
-        body: "The toolbar groups editing commands: TOOLS (Pattern Tools), STEP (edit-step rows), WRAP (auto-advance to next pattern), CP (copy scope), CHORD + chord type, EDIT/JAZZ (Ctrl+Space), PLAY SEL and the selection size readout. REC lives in the top bar; UNDO/REDO live in the Inspector footer. The channel bar below scrolls channels and selects them; the channel cursor is shared with Orders, Arranger and GRID. For ChipTune/SID voices, effect Yxx sets pulse width and Zxx sets filter cutoff (FX Assist SID category); they are live/.ltstudio automation and bake to the patch in XM/MOD exports.",
+        body: "The toolbar groups editing commands: TOOLS (Pattern Tools), STEP (edit-step rows), WRAP (auto-advance to next pattern), CP (copy scope), CHORD + chord type, EDIT/JAZZ (Ctrl+Space), PLAY SEL and the selection size readout. REC lives in the top bar; UNDO/REDO live in the Inspector footer. The channel bar below scrolls channels and selects them; the channel cursor is shared with Orders, Arranger and GRID. For ChipTune/SID voices, effect Yxx sets pulse width and Zxx sets filter cutoff (FX Assist SID category); they are live automation stored in .ltstudio and rendered live.",
         steps: &[
             "Click PLAY SEL to loop the selected rows/channels (arms Loop? too).",
             "Tick Loop? on the selection frame, then press F5 to loop-preview that block with other channels filtered out.",
@@ -446,9 +446,9 @@ pub(crate) static ORDERS_ITEMS: &[HelpItem] = &[
     i("Pattern usage list", "Every pattern in the module with row/event counts and effective lane usage (xN or unused). Double-click to open in F2 PATTERN."),
     i("Name", "Song name and Rename Module button. XM/MOD store 20 chars; .ltstudio projects keep the full name."),
     i("Timing & engine", "Channels/Speed/BPM/Restart steppers; click the engine button (or top badge) to switch XM linear / PT Amiga."),
-    i("Song actions", "Arranger edits lanes; New Pat adds a pattern; Info opens Song Info; MIDI, ANALYZE and ROUTE open MIDI export, Mix Analysis and Routing; Exp MOD/WAV/Pat WAV export."),
+    i("Song actions", "Arranger edits lanes; New Pat adds a pattern; Info opens Song Info; MIDI, ANALYZE and ROUTE open MIDI export, Mix Analysis and Routing; Exp WAV/Pat WAV export."),
     i("Pattern + transport", "Order pattern assigns Pxx to the selected slot; Pattern rows changes by 4; Play Song/Pattern/From Cursor."),
-    i("Engine & export notes", "Slot/order arranging lives in ARRANGER; MOD export: 4 ch, 31 smp, 64 rows, 8-bit; .ltstudio keeps lanes, FX & groups."),
+    i("Engine & export notes", "Slot/order arranging lives in ARRANGER; WAV renders the live mixer; .ltstudio keeps lanes, FX and groups."),
     i("Sidebar", "Orders stay in the deck list and this F12 screen; sidebar shows Instruments, Mixer faders/M/S/MSTR and Inspector."),
     i("Status bar", "Hints and recent messages; right side shows selected order/pattern information."),
 ];
@@ -461,7 +461,6 @@ pub(crate) static ORDERS_KEYS: &[HelpKey] = &[
     k("Ctrl+Up/Down", "Move order earlier/later"),
     k("Space", "Play song / stop"),
     k("F5 / F6 / F7", "Song / pattern / from cursor"),
-    k("Ctrl+M", "Export ProTracker MOD"),
 ];
 
 pub(crate) static ORDERS_DETAILS: &[HelpDetail] = &[
@@ -496,17 +495,17 @@ pub(crate) static ORDERS_DETAILS: &[HelpDetail] = &[
         body: "Timing & engine controls the song header: Channels changes module channel count, Speed sets ticks per row, BPM sets tempo, Restart sets the loop-back order and Engine switches the period model (XM linear vs ProTracker Amiga). Changing channels can clamp or drop invalid GRID spans and arranger lanes; the engine choice affects playback/export timing.",
         steps: &[
             "Click the +/- steppers or press Left/Right on a selected field to adjust values.",
-            "Click the engine button (or top badge) to toggle XM-LIN / PT-AMI.",
+            "Click the Pitch button on Orders to toggle LINEAR / AMIGA.",
             "Check the status line for clamp warnings after changing channel count.",
         ],
         tip: "XM/MOD files load with the matching engine; switching is saved in .ltstudio projects.",
     },
     HelpDetail {
-        body: "Order actions manage sequence length and export entry points: +Ord appends a slot, -Ord removes the selected slot, Up/Down reorder slots, New creates a pattern; MIDI exports song/pattern/selection; ANALYZE opens Mix Analysis; ROUTE opens channel sends, sidechain, buses, automation and macros; Exp MOD/WAV export. Each order edit is undoable; removing an order does not delete pattern data.",
+        body: "Order actions manage sequence length and export entry points: +Ord appends a slot, -Ord removes the selected slot, Up/Down reorder slots, New creates a pattern; MIDI exports song/pattern/selection; ANALYZE opens Mix Analysis; ROUTE opens channel sends, sidechain, buses, automation and macros; Exp WAV exports. Each order edit is undoable; removing an order does not delete pattern data.",
         steps: &[
             "Press Insert / Ctrl+Delete for add/remove; Ctrl+Up/Down to move an order.",
             "Click New to create a fresh pattern for the selected slot.",
-            "Use Exp MOD or Exp WAV for file export; use Song Info for summary details.",
+            "Use Exp WAV for WAV export; use Song Info for summary details.",
         ],
         tip: "Removing orders leaves patterns in the module; you can reassign them with Order pattern.",
     },
@@ -520,13 +519,13 @@ pub(crate) static ORDERS_DETAILS: &[HelpDetail] = &[
         tip: "Order pattern changes only the slot's primary pattern; Arranger lanes can override individual channels.",
     },
     HelpDetail {
-        body: "Export notes explain the limits when writing ProTracker MOD or WAV: MOD uses 4 channels, 31 samples, 64-row patterns, 8-bit samples and reports unsupported effects/limits; WAV renders the live mixer to 44.1 kHz stereo. XM/MOD downmix stereo samples; XM keeps the full model.",
+        body: "Export notes explain the limits when writing WAV: WAV renders the live mixer to 16-bit stereo at your chosen sample rate. Native .ltstudio v3 projects keep the full model, exact stereo PCM and editable recipes; XM/MOD remain import/playback formats.",
         steps: &[
-            "Press Ctrl+M or click Exp MOD for a 4-channel MOD export.",
-            "Press F11 or click Exp WAV for a WAV mixdown.",
-            "Read the conversion notes/dialog warnings before confirming overwrite.",
+            "Press F10 or Ctrl+S to save a native .ltstudio project.",
+            "Press F11 or click Exp WAV for a 16-bit stereo WAV mixdown.",
+            "Read the dialog warnings before confirming overwrite.",
         ],
-        tip: "Arranger lane overrides are flattened on XM/MOD save; use .ltstudio projects to keep them editable.",
+        tip: "Native .ltstudio projects keep Arranger lane overrides editable; WAV and MIDI flatten them on export.",
     },
     HelpDetail {
         body: "The sidebar stays live while Orders is open: INSTRUMENTS selects/previews sounds, MIXER adjusts per-channel and master levels with mute/solo, and INSPECTOR shows selected order/pattern context plus undo/redo. Playing audio continues while you inspect settings.",

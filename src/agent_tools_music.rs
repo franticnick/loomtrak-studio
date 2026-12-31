@@ -311,6 +311,86 @@ pub(crate) fn preset_meta(index: usize) -> PresetMeta {
                 description,
             }
         }
+        SoundModel::Studio => {
+            let lower = name.to_ascii_lowercase();
+            let role = if lower.contains("bass") || lower.contains("reese") || lower.contains("sub")
+            {
+                "bass"
+            } else if lower.contains("pad") || lower.contains("string") || lower.contains("choir") {
+                "pad"
+            } else if lower.contains("pluck") {
+                "pluck"
+            } else if lower.contains("arp") {
+                "arp"
+            } else if lower.contains("brass")
+                || lower.contains("keys")
+                || lower.contains("bell")
+                || lower.contains("organ")
+                || lower.contains("stab")
+                || lower.contains("chord")
+            {
+                "keys"
+            } else {
+                "lead"
+            };
+            let mut tags = vec![
+                role.to_string(),
+                "studio".into(),
+                "stereo".into(),
+                "live".into(),
+                "unison".into(),
+            ];
+            let mut lfo_note = String::new();
+            for (label, lfo) in [("lfo1", params.studio.lfo1), ("lfo2", params.studio.lfo2)] {
+                if lfo.active() {
+                    if !tags.iter().any(|t| t == "lfo") {
+                        tags.push("lfo".into());
+                    }
+                    tags.push(format!(
+                        "{}-{}",
+                        label,
+                        lfo.target_short().to_ascii_lowercase()
+                    ));
+                    if !lfo_note.is_empty() {
+                        lfo_note.push_str(", ");
+                    }
+                    lfo_note.push_str(&format!(
+                        "{} {}->{}",
+                        label.to_ascii_uppercase(),
+                        lfo.wave_short(),
+                        lfo.target_short()
+                    ));
+                }
+            }
+            let register = role_register(role, SoundModel::Studio);
+            let mut character = format!(
+                "Live stereo Studio synth ({}x unison, {} filter)",
+                params.studio.unison,
+                crate::studio_synth::filter_mode_name(params.studio.filter_mode)
+            );
+            if !lfo_note.is_empty() {
+                character.push_str(&format!(", modulated ({lfo_note})"));
+            }
+            let description = format!(
+                "Flagship live stereo Studio {role}; 44.1 kHz polyBLEP unison synth{}; needs OFF",
+                if lfo_note.is_empty() {
+                    String::new()
+                } else {
+                    format!(" with {lfo_note}")
+                }
+            );
+            PresetMeta {
+                name,
+                model,
+                role,
+                tags,
+                looped: false,
+                needs_off: true,
+                register,
+                character,
+                description,
+            }
+        }
     }
 }
 
@@ -1825,6 +1905,138 @@ mod tests {
             .unwrap()
             .iter()
             .any(|p| p.get("name").and_then(Json::as_str) == Some("Acid Bass")));
+
+        // The expanded Studio bank is discoverable by model, role and query.
+        let studio = s
+            .call_tool("list_presets", &parse(r#"{"model":"Studio"}"#))
+            .unwrap();
+        let studio_names: Vec<&str> = studio
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        assert!(
+            studio_names.len() >= 20,
+            "expected expanded Studio bank, got {} preset(s): {studio_names:?}",
+            studio_names.len()
+        );
+        for want in [
+            "Lush Supersaw",
+            "Deep Sub Bass",
+            "Growl Bass",
+            "Hard Trance Lead",
+            "Glass Bell Keys",
+            "Tight Synth Pluck",
+            "Velvet String Pad",
+            "Airy Chime Arp",
+            "Big Poly Brass",
+            "LFO Wobble Bass",
+            "LFO Reese Bass",
+            "Trance Gate Pad",
+            "LFO Sweep Pad",
+            "PWM Motion Strings",
+            "Vibrato Solo Lead",
+            "Siren LFO Lead",
+            "Rotor Organ Keys",
+        ] {
+            assert!(
+                studio_names.contains(&want),
+                "Studio preset missing {want}: {studio_names:?}"
+            );
+        }
+        let lfo_presets = s
+            .call_tool(
+                "list_presets",
+                &parse(r#"{"query":"lfo","model":"Studio"}"#),
+            )
+            .unwrap();
+        let lfo_names: Vec<&str> = lfo_presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        for want in [
+            "LFO Wobble Bass",
+            "LFO Reese Bass",
+            "LFO Sweep Pad",
+            "Vibrato Solo Lead",
+            "Siren LFO Lead",
+        ] {
+            assert!(
+                lfo_names.contains(&want),
+                "LFO query missing {want}: {lfo_names:?}"
+            );
+        }
+        let wobble = lfo_presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p.get("name").and_then(Json::as_str) == Some("LFO Wobble Bass"))
+            .unwrap();
+        assert!(wobble
+            .get("tags")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .any(|t| t.as_str() == Some("lfo")));
+        assert!(wobble
+            .get("character")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .contains("LFO1"));
+        let leads = s
+            .call_tool(
+                "list_presets",
+                &parse(r#"{"model":"Studio","role":"lead"}"#),
+            )
+            .unwrap();
+        let lead_names: Vec<&str> = leads
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        assert!(lead_names.contains(&"Hard Trance Lead"), "{lead_names:?}");
+        let bass_studio = s
+            .call_tool(
+                "list_presets",
+                &parse(r#"{"model":"Studio","role":"bass"}"#),
+            )
+            .unwrap();
+        let bass_names: Vec<&str> = bass_studio
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        assert!(bass_names.contains(&"Deep Sub Bass"), "{bass_names:?}");
+        assert!(bass_names.contains(&"Growl Bass"), "{bass_names:?}");
+        let keys = s
+            .call_tool(
+                "list_presets",
+                &parse(r#"{"model":"Studio","role":"keys"}"#),
+            )
+            .unwrap();
+        let key_names: Vec<&str> = keys
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        assert!(key_names.contains(&"Glass Bell Keys"), "{key_names:?}");
+        assert!(key_names.contains(&"Big Poly Brass"), "{key_names:?}");
+        let arp = s
+            .call_tool("list_presets", &parse(r#"{"model":"Studio","role":"arp"}"#))
+            .unwrap();
+        let arp_names: Vec<&str> = arp
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        assert!(arp_names.contains(&"Airy Chime Arp"), "{arp_names:?}");
     }
 
     #[test]

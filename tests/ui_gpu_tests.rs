@@ -162,6 +162,266 @@ fn file_browser_stacks_folders_vertically() {
 }
 
 #[test]
+fn instrument_deck_preview_adapts_to_generator_and_audio_layers() {
+    let ctx = make_ctx();
+
+    // Generated Studio layer: left well shows the model response, right shows
+    // the waveform with a Studio badge.
+    let studio_idx =
+        loomtrak_studio::synth::presets_for_model(loomtrak_studio::synth::SoundModel::Studio)[0];
+    let studio_params = loomtrak_studio::synth::preset_params(studio_idx);
+    let studio_sample = loomtrak_studio::synth::generate_sound(&studio_params, "Studio");
+    let mut module = build_demo_song();
+    module.instruments[0].name = "Studio".into();
+    module.instruments[0].samples = vec![studio_sample];
+    module.instruments[0].sample_map = [0; 96];
+    module.instruments[0].vol_env = Default::default();
+    module.instruments[0].pan_env = Default::default();
+    let mut app = make_app();
+    app.selected_instrument = 1;
+    app.selected_sample = 0;
+    let render_studio = Engine::new(module.clone(), 44100);
+    let _ = run_frame(&ctx, &mut app, &render_studio, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_studio, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    assert!(
+        texts
+            .iter()
+            .any(|(t, pos, clip)| t.trim() == "STUDIO" && clip.contains(*pos)),
+        "generated Studio layer should label its model preview"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|(t, pos, clip)| t.trim() == "ST" && clip.contains(*pos)),
+        "waveform preview should show the Studio model badge"
+    );
+
+    // Plain audio layer without envelopes: left well falls back to an
+    // amplitude contour instead of rendering empty.
+    let audio = loomtrak_studio::model::Sample {
+        name: "audio".into(),
+        data: loomtrak_studio::model::Pcm::from_vec(vec![0.2; 4096]),
+        ..Default::default()
+    };
+    let mut audio_module = module;
+    audio_module.instruments[0].samples = vec![audio];
+    {
+        let mut eng = app.lock();
+        eng.set_module(audio_module.clone());
+    }
+    let render_audio = Engine::new(audio_module, 44100);
+    let _ = run_frame(&ctx, &mut app, &render_audio, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_audio, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    assert!(
+        texts
+            .iter()
+            .any(|(t, pos, clip)| t.trim() == "AMP" && clip.contains(*pos)),
+        "audio layer without envelopes should show the amplitude contour fallback"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|(t, pos, clip)| t.trim() == "AU" && clip.contains(*pos)),
+        "audio waveform preview should show the AU badge"
+    );
+}
+
+#[test]
+fn sound_lab_waveform_preview_uses_mesh_fill_without_overlap() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.open_sound_lab_new_instrument();
+    match app.dialog.as_mut() {
+        Some(Dialog::SoundLab(st)) => {
+            st.model_tab = loomtrak_studio::synth::SoundModel::Synth;
+            st.params = loomtrak_studio::synth::SoundParams::defaults(
+                loomtrak_studio::synth::SoundModel::Synth,
+            );
+            st.params.looped = true;
+            st.params.sub_mix = 27;
+        }
+        other => panic!("expected Sound Lab dialog, got {other:?}"),
+    }
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    // First frame settles the modal's auto-height layout.
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    fn scan(shape: &Shape, mesh_fills: &mut usize, curve_path_fills: &mut usize) {
+        match shape {
+            Shape::Mesh(mesh) => {
+                let verts = mesh.vertices.len();
+                let is_curve_strip = verts >= 8
+                    && verts % 4 == 0
+                    && mesh.indices.len() == (verts / 4) * 6
+                    && mesh.vertices.iter().all(|v| {
+                        v.uv == egui::epaint::WHITE_UV && v.color == mesh.vertices[0].color
+                    });
+                if is_curve_strip {
+                    *mesh_fills += 1;
+                }
+            }
+            Shape::Path(path) => {
+                if path.fill != egui::Color32::TRANSPARENT && path.points.len() > 12 {
+                    *curve_path_fills += 1;
+                }
+            }
+            Shape::Vec(shapes) => {
+                for s in shapes {
+                    scan(s, mesh_fills, curve_path_fills);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut mesh_fills = 0;
+    let mut curve_path_fills = 0;
+    for cs in &out.shapes {
+        scan(&cs.shape, &mut mesh_fills, &mut curve_path_fills);
+    }
+    assert!(
+        mesh_fills > 0,
+        "Sound Lab waveform preview should fill with a mesh strip"
+    );
+    assert_eq!(
+        curve_path_fills, 0,
+        "waveform preview must not use non-convex path fills"
+    );
+}
+
+#[test]
+fn sound_lab_studio_compact_modal_shows_lfo_controls() {
+    for (tw, th) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0)] {
+        let ctx = make_ctx();
+        let mut app = make_app();
+        app.open_sound_lab_new_instrument();
+        match app.dialog.as_mut() {
+            Some(Dialog::SoundLab(st)) => {
+                st.model_tab = loomtrak_studio::synth::SoundModel::Studio;
+                st.params = loomtrak_studio::synth::SoundParams::defaults(
+                    loomtrak_studio::synth::SoundModel::Studio,
+                );
+            }
+            other => panic!("expected Sound Lab dialog, got {other:?}"),
+        }
+        let render_eng = Engine::new(build_demo_song(), 44100);
+        let _ = run_frame(&ctx, &mut app, &render_eng, tw, th);
+        let out = run_frame(&ctx, &mut app, &render_eng, tw, th);
+        let sc = (th / 720.0_f32).clamp(0.88, 1.38);
+        let mut texts = Vec::new();
+        collect_text_positions(&out.shapes, &mut texts);
+        let title_y = texts
+            .iter()
+            .find(|(t, _, _)| t.contains("SOUND LAB"))
+            .map(|(_, p, _)| p.y)
+            .expect("Sound Lab title should render");
+        assert!(
+            title_y > 90.0,
+            "Studio modal should stay at its compact 500px height (title y {title_y})"
+        );
+        let footer_y = texts
+            .iter()
+            .find(|(t, _, _)| t.contains("PREVIEW [Space]"))
+            .map(|(_, p, _)| p.y)
+            .expect("footer should render");
+        // All Studio controls must be visible without depending on either
+        // column's scroll area: the 14 knob-deck knobs plus every compact LFO
+        // and extended-panel row.
+        for label in [
+            "LFO1", "LFO2", "LNK", "F-ATK", "F-SUS", "F-REL", "A-DEC", "A-SUS", "GLIDE", "KEYTRK",
+            "O1", "O2", "DETUNE", "OSC2 MIX", "UNISON", "U-DETUNE", "SPREAD", "SUB", "NOISE",
+            "CUTOFF", "RES", "DRIVE", "FILT ENV", "F-DECAY", "ATTACK", "RELEASE",
+        ] {
+            let hit = texts
+                .iter()
+                .find(|(t, pos, clip)| t.trim() == label && clip.contains(*pos));
+            assert!(
+                hit.is_some(),
+                "Studio modal at {tw}x{th} should show '{label}' unclipped without scrolling"
+            );
+            assert!(
+                hit.unwrap().1.y < footer_y,
+                "{label} should sit above the footer"
+            );
+        }
+        let lfo1_y = texts
+            .iter()
+            .find(|(t, _, _)| t.trim() == "LFO1")
+            .map(|(_, p, _)| p.y)
+            .unwrap();
+        let lfo2_y = texts
+            .iter()
+            .find(|(t, _, _)| t.trim() == "LFO2")
+            .map(|(_, p, _)| p.y)
+            .unwrap();
+        assert!(lfo2_y > lfo1_y, "LFO 1 should sit above LFO 2");
+
+        // The dialog should stay at its fixed 500*sc height while using that
+        // height down to the inner padding below the keyboard hint row.
+        let hint_y = texts
+            .iter()
+            .find(|(t, _, _)| t.contains("Up/Dn"))
+            .map(|(_, p, _)| p.y)
+            .expect("keyboard hint should render");
+        let mut modal_rect = None;
+        for cs in &out.shapes {
+            if let Shape::Rect(r) = &cs.shape {
+                if (r.rect.width() - 780.0 * sc).abs() < 12.0
+                    && (r.rect.height() - 500.0 * sc).abs() < 12.0
+                {
+                    modal_rect = Some(r.rect);
+                }
+            }
+        }
+        let mr = modal_rect.expect("missing Sound Lab outer modal rect");
+        let bottom_gap = mr.max.y - hint_y;
+        assert!(
+            bottom_gap < 31.0 * sc,
+            "Sound Lab dialog at {tw}x{th} leaves excessive empty space below the hint row: gap={bottom_gap}, rect={mr:?}, hint_y={hint_y}"
+        );
+    }
+}
+
+#[test]
+fn welcome_dialog_keeps_its_symmetric_width_without_right_gap() {
+    for (tw, th) in [(1280.0_f32, 720.0_f32), (1920.0, 1080.0)] {
+        let ctx = make_ctx();
+        let mut app = make_app();
+        app.dialog = Some(Dialog::Welcome);
+        let render_eng = Engine::new(build_demo_song(), 44100);
+        let _ = run_frame(&ctx, &mut app, &render_eng, tw, th);
+        let out = run_frame(&ctx, &mut app, &render_eng, tw, th);
+        let sc = (th / 720.0_f32).clamp(0.88, 1.38);
+        let expected_w = (668.0 * sc).round();
+        let mut modal_rect = None;
+        for cs in &out.shapes {
+            if let Shape::Rect(r) = &cs.shape {
+                if r.stroke.width >= 1.0
+                    && r.rect.width() > 600.0
+                    && r.rect.height() > 250.0
+                    && r.rect.width() < 1000.0
+                {
+                    modal_rect = Some(r.rect);
+                }
+            }
+        }
+        let mr = modal_rect.expect("missing Welcome modal frame rect");
+        assert!(
+            (mr.width() - expected_w).abs() <= 1.5,
+            "Welcome modal at {tw}x{th} should stay {expected_w}px wide, not expanded by overflowing content: rect={mr:?} width={}",
+            mr.width()
+        );
+        assert!(
+            (mr.center().x - tw * 0.5).abs() <= 1.5,
+            "Welcome modal at {tw}x{th} should stay horizontally centered: rect={mr:?}"
+        );
+    }
+}
+
+#[test]
 fn key_multi_column_dialogs_and_context_help_render_without_panic() {
     let ctx = make_ctx();
     let mut app = make_app();

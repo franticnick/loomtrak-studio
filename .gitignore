@@ -12,6 +12,7 @@
 /demo.xm
 /demo.mod
 /starter-kit/
+/compositions/
 
 # Optional local SID test fixtures
 tests/*.sid

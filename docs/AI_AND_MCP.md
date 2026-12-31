@@ -9,16 +9,16 @@ GUI), a **startup Welcome dialog** with templates, and a lightweight
 
 ## 1. MCP Server (`loomtrak-studio mcp`)
 
-LoomTrak Studio exposes **88 music-semantic tools** over standard JSON-RPC 2.0 MCP
+LoomTrak Studio exposes **90 music-semantic tools** over standard JSON-RPC 2.0 MCP
 (`stdio`), letting external agents (Antigravity, Claude Desktop, Cursor, Codex,
 etc.) inspect songs, query scales/degrees/diatonic chords and write roman-numeral
 progressions, compose with readable note names (`C-3`, `F#4`, `OFF`) or scale
 degrees, generate deterministic seeded melodies/basslines/arpeggios/chords and
-develop motifs, build mixed synth/drum/FX/SID/acid/audio layers, build
+develop motifs, build mixed synth/drum/FX/SID/acid/**Studio**/audio layers (including Studio `lfo1`/`lfo2` fields), build
 `GRID`/`LOOM3 ACID` riffs, dial in `Master FX`, run deterministic
 mix/spectrum/timbre/masking/clipping/stem/arrangement analysis with audio-aware
 feedback, apply groove/humanize/arrangement/batch transforms, generate MIDI
-files, set up per-channel send buses/sidechain ducking/automation envelopes/macros, and export WAV/MOD/project files, seamless tail-wrapped loop packs (`export_loop`) and seeded Sound Lab variation packs (`generate_sfx_pack`).
+files, set up per-channel send buses/sidechain ducking/automation envelopes/macros, and save/export WAV/project files, seamless tail-wrapped loop packs (`export_loop`) and seeded Sound Lab variation packs (`generate_sfx_pack`).
 
 ### Headless mode
 
@@ -86,7 +86,7 @@ for a tool result, and idle client connections stay open.
 Replace `"--live"` with `"--new"` (or `["mcp", "--file", "/path/to/song.ltstudio"]`)
 for headless editing.
 
-### Available MCP tools (84)
+### Available MCP tools (90)
 
 | Category | Tool | Purpose |
 |---|---|---|
@@ -96,8 +96,9 @@ for headless editing.
 | | `get_mixer_state` | Master volume, limiter state/ceiling and per-channel volume/pan/width/mute/solo (stored song mixer; live values in `--live`) |
 | | `list_scales` | All 16 built-in scales plus custom scales in this song |
 | | `list_instruments` | Instrument slots (1-based decimal + `slot_hex` UI label like `0D`), names, layer count, stereo flag, frames, SID/acid flags |
-| | `get_instrument` | Slot mix, envelopes, LOOM3/Sound Lab/SID knobs and per-layer sample details (channels, frames, peaks, loops, model and full generator `params` object); slots are 1-based decimal (`0D` hex = slot 13; hex strings like `"0D"` accepted) |
-| | `list_presets` | Search Sound Lab/SID/LOOM3 presets with `role`, `tags`, `looped`, `needs_off`, `register`, `character`, `description`; filter by `query`/`role`/`model`/`looped`/`needs_off` |
+| | `get_instrument` | Slot mix, envelopes, LOOM3/Sound Lab/SID knobs and per-layer sample details (channels, frames, peaks, loops, model and full generator `params` object including Studio `lfo1`/`lfo2`); slots are 1-based decimal (`0D` hex = slot 13; hex strings like `"0D"` accepted) |
+| | `list_presets` | Search Sound Lab/SID/LOOM3/**Studio** presets with `role`, `tags`, `looped`, `needs_off`, `register`, `character`, `description`; filter by `query`/`role`/`model`/`looped`/`needs_off` |
+| | `list_audio_files` | Read-only paginated discovery of WAV/MP3/FLAC files under a folder for import/adoption |
 | | `list_effects` | All tracker FX codes (`0..Z`, `E1..EE`, `X1/X2`, `Y/Z` LOOM3) |
 | | `get_pattern` | Non-empty cells with readable note names (`C-4`, `OFF`, etc.) and both decimal `ins` and UI hex `ins_hex` |
 | | `get_grid` | GRID inspector: voice/instrument/channel mapping per column (decimal `instrument` + UI `instrument_hex`), per-page 16-step hit strings, lit step details, or LOOM3 acid gate/accent/slide/lock steps |
@@ -171,7 +172,6 @@ for headless editing.
 | **Export & undo** | `export_wav` | Render and save a 16-bit stereo WAV (honors live mixer/limiter snapshot) |
 | | `export_stems` | Bounce individual channel WAV stems (honors live mixer/limiter snapshot) |
 | | `export_midi` | Standard MIDI File type 1 (96 PPQ): Song, Pattern or row/channel Selection scope, channel tracks, order markers, `EDx` delays, CC7/CC10, program change |
-| | `export_mod` | Export as a 4-channel ProTracker MOD |
 | | `undo` / `redo` | Revert/re-apply edits (wired to the real GUI undo/redo stack in `--live` mode) |
 
 ### Deterministic analysis & audio-aware feedback
@@ -365,7 +365,7 @@ is intentionally not exposed to headless MCP; bounce existing audio with
 
 ### MIDI export
 
-`export_midi {path, scope?, pattern?, row_start?, row_end?, channels?, bpm?}` writes a Standard MIDI File (format 1, 96 PPQ, deterministic bytes). `scope` is `song` (default; full order list), `pattern` (one pattern from row 0) or `selection` (a row block compacted to start at row 0; channels default to all). Arranger lane overrides are flattened exactly like XM/Mod export. On the Orders screen, **MIDI** opens the same scopes plus **Current Channel Only** in a dialog. Timing maps exactly: one row = `speed * 4` MIDI ticks (24
+`export_midi {path, scope?, pattern?, row_start?, row_end?, channels?, bpm?}` writes a Standard MIDI File (format 1, 96 PPQ, deterministic bytes). `scope` is `song` (default; full order list), `pattern` (one pattern from row 0) or `selection` (a row block compacted to start at row 0; channels default to all). Arranger lane overrides are flattened for MIDI export. On the Orders screen, **MIDI** opens the same scopes plus **Current Channel Only** in a dialog. Timing maps exactly: one row = `speed * 4` MIDI ticks (24
 tracker ticks per quarter note at `2.5/BPM` seconds per tick). Each up to 16
 active tracker channels becomes its own track with a starting Program Change
 (`instrument - 1`), CC7 volume (tracker volume column scaled 0–127), CC10 pan
@@ -379,9 +379,9 @@ arpeggio) are not baked into the MIDI timeline.
 Stereo samples are first-class: `import_sample` keeps stereo WAV/MP3/FLAC as
 interleaved stereo PCM, `get_instrument`/`list_instruments` report per-layer
 channels/frames/peaks/loops, and `edit_sample` preserves both channels plus
-exposes mid/side, swap, width scaling and mono downmix. `.ltstudio` projects
-keep stereo losslessly (`STRS` chunk); `export_wav`/`export_stems` render the
-stereo mixer; saving `.xm` and `export_mod` downmix stereo samples to mono.
+exposes mid/side, swap, width scaling and mono downmix. Native `.ltstudio` v3 projects
+keep stereo samples losslessly as exact `f32` PCM; `export_wav`/`export_stems`
+render the stereo mixer; `save_song` writes `.ltstudio`.
 `get_mixer_state` reports and `set_mixer` accepts per-channel `volume`
 (0–200%, 100 = unity), `pan` (0–255, 128 = centre), stereo `width` (0–200%,
 100 = normal), `mute`/`solo`, master volume (0–200) and limiter enabled/ceiling;
@@ -446,7 +446,7 @@ Click the cyan **`AI`** button in the top tabs bar (right after `VIS`) or press
   `get_agent_guide` → compose → analyze (mix/spectrum/masking/clipping/stems/
   arrangement) → refine → verify → export.
 - **File-write confirmation:** tools that write files (`save_song`,
-  `export_wav`, `export_mod`, `export_stems`, `export_midi`) pause before writing and show the
+  `export_wav`, `export_stems`, `export_midi`, `save_song`) pause before writing and show the
   action plus exact destination path. Press `Enter` / click **`ALLOW`** to
   approve or `Esc` / click **`DENY`** to refuse; denied writes are sent back to
   the model as a tool error, and closing the panel auto-denies any pending

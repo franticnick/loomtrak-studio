@@ -168,6 +168,10 @@ impl AgentSession {
                     ("filter_env_decay", Json::int(sid.filter_env_decay as i64)),
                     ("pwm_rate", Json::int(sid.pwm_rate as i64)),
                     ("pwm_depth", Json::int(sid.pwm_depth as i64)),
+                    ("legato", Json::Bool(sid.legato)),
+                    ("ring_mod", Json::Bool(sid.ring_mod)),
+                    ("sync", Json::Bool(sid.sync)),
+                    ("mod_pitch", Json::int(sid.mod_pitch as i64)),
                 ]),
             ));
         }
@@ -366,7 +370,7 @@ impl AgentSession {
             let model = target_model.ok_or_else(|| {
                 if has_target_layer {
                     format!(
-                        "layer {layer_idx} is an audio layer; 'preset' only applies to synth/drum/fx/sid/acid layers"
+                        "layer {layer_idx} is an audio layer; 'preset' only applies to synth/drum/fx/sid/acid/studio layers"
                     )
                 } else {
                     format!("instrument {slot} has no generated layer for preset '{p}'")
@@ -381,7 +385,7 @@ impl AgentSession {
             && (has_sound_lab_fields(args) || preset_idx.is_some())
         {
             return Err(format!(
-                "layer {layer_idx} is an audio layer; use edit_sample to edit its PCM, or pass type:'synth'/'drum'/'fx'/'sid'/'acid' via edit_layer to convert it"
+                "layer {layer_idx} is an audio layer; use edit_sample to edit its PCM, or pass type:'synth'/'drum'/'fx'/'sid'/'acid'/'studio' via edit_layer to convert it"
             ));
         }
         if !has_target_layer && (has_sound_lab_fields(args) || preset_idx.is_some()) {
@@ -760,19 +764,6 @@ impl AgentSession {
             ("exported", Json::str(path.to_string_lossy().to_string())),
             ("frames", Json::int((buf.len() / 2) as i64)),
         ]))
-    }
-
-    pub(crate) fn export_mod(&self, args: &Json) -> Result<Json, String> {
-        let path_str = args
-            .get("path")
-            .and_then(Json::as_str)
-            .ok_or("missing 'path'")?;
-        let path = PathBuf::from(path_str);
-        crate::modfile::save_mod(&path, &self.module).map_err(|e| e.to_string())?;
-        Ok(Json::obj(vec![(
-            "exported",
-            Json::str(path.to_string_lossy().to_string()),
-        )]))
     }
 }
 

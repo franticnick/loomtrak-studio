@@ -168,6 +168,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "get_instrument"
             | "list_presets"
             | "list_effects"
+            | "list_audio_files"
             | "get_pattern"
             | "get_grid"
             | "get_matrix_orders"
@@ -198,7 +199,6 @@ pub fn is_stateless_tool(name: &str) -> bool {
         || matches!(
             name,
             "export_wav"
-                | "export_mod"
                 | "export_stems"
                 | "export_midi"
                 | "export_loop"
@@ -274,6 +274,7 @@ mod tests {
         );
         for name in [
             "get_agent_guide",
+            "list_audio_files",
             "get_mixer_state",
             "analyze_mix",
             "analyze_spectrum",
@@ -314,6 +315,7 @@ mod tests {
         }
         for read in [
             "get_agent_guide",
+            "list_audio_files",
             "get_mixer_state",
             "analyze_mix",
             "analyze_spectrum",

@@ -160,6 +160,13 @@ pub fn sound_lab_knob_layout(model: SoundModel, looped: bool) -> Vec<KnobSlot> {
             176,
             65,
         ),
+        SoundModel::Studio => grid_knobs(
+            &[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+            5,
+            16,
+            176,
+            65,
+        ),
     }
 }
 
@@ -760,17 +767,20 @@ mod tests {
         let fx_entries = browser_entries(SoundModel::Fx);
         let sid_entries = browser_entries(SoundModel::Sid);
         let acid_entries = browser_entries(SoundModel::Acid);
+        let studio_entries = browser_entries(SoundModel::Studio);
         assert_eq!(synth_entries.len(), 14);
         assert_eq!(drum_entries.len(), 14);
         assert_eq!(fx_entries.len(), 12);
         assert_eq!(sid_entries.len(), 24);
         assert_eq!(acid_entries.len(), 10);
+        assert_eq!(studio_entries.len(), 30);
         assert_eq!(
             synth_entries.len()
                 + drum_entries.len()
                 + fx_entries.len()
                 + sid_entries.len()
-                + acid_entries.len(),
+                + acid_entries.len()
+                + studio_entries.len(),
             synth::preset_count()
         );
         for (model, entries) in [
@@ -779,6 +789,7 @@ mod tests {
             (SoundModel::Fx, &fx_entries),
             (SoundModel::Sid, &sid_entries),
             (SoundModel::Acid, &acid_entries),
+            (SoundModel::Studio, &studio_entries),
         ] {
             assert!(entries
                 .iter()

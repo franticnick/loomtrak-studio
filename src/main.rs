@@ -10,12 +10,12 @@ use loomtrak_studio::demo::build_demo_song;
 use loomtrak_studio::engine::Engine;
 use loomtrak_studio::model::{describe_module, Module};
 use loomtrak_studio::wav::WavStreamWriter;
-use loomtrak_studio::{load_module, load_module_with_notes, save_module};
+use loomtrak_studio::{load_module, load_module_with_notes};
 
 const HELP: &str = "\
 LoomTrak Studio — a modern music tracker studio with legacy tracker support in Rust
 Opens XM, MOD, S3M (Scream Tracker 3), IT (Impulse Tracker), C64 SID (PSID) and
-.ltstudio files; S3M/IT/SID are converted to the XM engine on load and save as XM.
+.ltstudio files; S3M/IT/SID are imported and save as native .ltstudio projects.
 
 USAGE:
     loomtrak-studio [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.sid|FILE.ltstudio]
@@ -24,9 +24,8 @@ USAGE:
                                           Render a module to a 16-bit stereo WAV
     loomtrak-studio info <FILE>                       Print module / instrument information
                                                (plus S3M/IT/SID import notes)
-    loomtrak-studio export-mod <FILE> [-o OUT.mod]    Export a module as 4-channel ProTracker MOD
-    loomtrak-studio demo [OUT.xm]                     Write the built-in demo song as XM
-    loomtrak-studio samplepack [DIR]                  Export Starter Kit WAV samples + starter.xm
+    loomtrak-studio demo [OUT.ltstudio]               Write the built-in demo song as .ltstudio
+    loomtrak-studio samplepack [DIR]                  Export Starter Kit WAV samples + starter.ltstudio
     loomtrak-studio loop-export <FILE> -o DIR [OPTS]  Export tail-wrapped loop WAV, optional intro/stems + manifest JSON
     loomtrak-studio variations <PRESET> -o DIR [OPTS] Export seeded Sound Lab WAV variations + manifest JSON
     loomtrak-studio mcp [--live | --file PATH | --new] [--profile core|full | --compact] Run stdio MCP server
@@ -52,7 +51,7 @@ GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
 click MANUAL inside F1 for the full reference; every dialog also has a ? help button):
     F2 Pattern  F3 Inst/Layers  F4 GRID (Ctrl+Shift+B)  F12 Orders  ARRANGER  Ctrl+J Jam  Ctrl+K VIS
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   Shift+F8 Panic   P Pause/Resume
-    F9 Open module   F10 Save XM   F11 Export WAV   Ctrl+M Export MOD
+    F9 Open module   F10 Save   F11 Export WAV
     Ctrl+Shift+W export current pattern WAV   Ctrl+Shift+R rescan MIDI inputs (top bar PAT WAV / RESCAN)
     Ctrl+Shift+T cycles colour themes (or click THEME in the top bar; saved for next launch)
     Ctrl+Shift+L toggles integer scaling (crisp pixels / FIT)   Ctrl+F toggles playback follow
@@ -132,7 +131,6 @@ fn is_cli_command(args: &[String]) -> bool {
                 | "-V"
                 | "render"
                 | "info"
-                | "export-mod"
                 | "demo"
                 | "samplepack"
                 | "mcp"
@@ -170,7 +168,6 @@ fn run(args: Vec<String>) -> loomtrak_studio::error::Result<ExitCode> {
         }
         "render" => cmd_render(&args[1..]),
         "info" => cmd_info(&args[1..]),
-        "export-mod" => cmd_export_mod(&args[1..]),
         "demo" => cmd_demo(&args[1..]),
         "samplepack" => cmd_samplepack(&args[1..]),
         "loop-export" => cmd_loop_export(&args[1..]),
@@ -253,9 +250,9 @@ fn cmd_demo(args: &[String]) -> loomtrak_studio::error::Result<ExitCode> {
     let out = args
         .first()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("demo.xm"));
+        .unwrap_or_else(|| PathBuf::from("demo.ltstudio"));
     let mut m = build_demo_song();
-    save_module(&out, &m)?;
+    loomtrak_studio::project::write_project(&out, &m)?;
     m.modified = false;
     println!(
         "Wrote demo song '{}' to {} ({})",
@@ -327,11 +324,11 @@ fn cmd_samplepack(args: &[String]) -> loomtrak_studio::error::Result<ExitCode> {
     }
     let mut module = loomtrak_studio::starter::build_starter_module();
     module.modified = false;
-    let xm_path = dir.join("starter.xm");
-    save_module(&xm_path, &module)?;
+    let proj_path = dir.join("starter.ltstudio");
+    loomtrak_studio::project::write_project(&proj_path, &module)?;
     println!(
         "Wrote {} ({} instruments, {} sample frames total, {})",
-        xm_path.display(),
+        proj_path.display(),
         kit.len(),
         total_frames,
         describe_module(&module)
@@ -381,7 +378,7 @@ fn print_info(m: &Module) {
     println!("Speed/BPM:  {} ticks/row, {} BPM", m.speed, m.bpm);
     if m.has_arranger_overrides() {
         println!(
-            "Arranger:   {} lane override(s) (non-destructive; XM/MOD export flattens)",
+            "Arranger:   {} lane override(s) (non-destructive)",
             m.arranger_override_count()
         );
     }
@@ -447,63 +444,6 @@ fn print_info(m: &Module) {
     if count == 0 {
         println!("Instruments: none");
     }
-}
-
-fn cmd_export_mod(args: &[String]) -> loomtrak_studio::error::Result<ExitCode> {
-    let mut input: Option<PathBuf> = None;
-    let mut output: Option<PathBuf> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-o" | "--output" => {
-                i += 1;
-                if i >= args.len() {
-                    eprintln!("loomtrak-studio export-mod: missing value for -o");
-                    return Ok(ExitCode::from(2));
-                }
-                output = Some(PathBuf::from(&args[i]));
-            }
-            "-h" | "--help" => {
-                println!("usage: loomtrak-studio export-mod <FILE> [-o OUT.mod]");
-                return Ok(ExitCode::SUCCESS);
-            }
-            other if other.starts_with('-') => {
-                eprintln!("loomtrak-studio export-mod: unknown option {other}");
-                return Ok(ExitCode::from(2));
-            }
-            other => {
-                if input.is_some() {
-                    eprintln!("loomtrak-studio export-mod: multiple input files given");
-                    return Ok(ExitCode::from(2));
-                }
-                input = Some(PathBuf::from(other));
-            }
-        }
-        i += 1;
-    }
-    let Some(input) = input else {
-        eprintln!("usage: loomtrak-studio export-mod <FILE> [-o OUT.mod]");
-        return Ok(ExitCode::from(2));
-    };
-    let output = output.unwrap_or_else(|| {
-        let mut p = input.clone();
-        p.set_extension("mod");
-        p
-    });
-    let m = load_module(&input)?;
-    let report = loomtrak_studio::modfile::save_mod(&output, &m)?;
-    println!(
-        "Wrote {} ({} channels, {} patterns, {} sample slots, {} orders)",
-        output.display(),
-        report.channels_used,
-        report.patterns_written,
-        report.sample_slots,
-        report.orders_written
-    );
-    for w in &report.warnings {
-        eprintln!("note: {w}");
-    }
-    Ok(ExitCode::SUCCESS)
 }
 
 fn cmd_render(args: &[String]) -> loomtrak_studio::error::Result<ExitCode> {

@@ -223,3 +223,281 @@ impl Default for SidPatch {
         }
     }
 }
+
+/// Studio LFO waveform labels (cycle order in the UI).
+pub const STUDIO_LFO_WAVEFORMS: [(&str, &str); 6] = [
+    ("Sine", "SIN"),
+    ("Triangle", "TRI"),
+    ("Saw Up", "SAW+"),
+    ("Saw Down", "SAW-"),
+    ("Square", "SQR"),
+    ("Random", "RND"),
+];
+
+/// Studio modulation destination ids. `0` is unassigned; the rest match the
+/// Studio knobs and a few global targets.
+pub const STUDIO_LFO_OFF: u8 = 0;
+pub const STUDIO_LFO_CUTOFF: u8 = 1;
+pub const STUDIO_LFO_PITCH: u8 = 2;
+pub const STUDIO_LFO_PW_BOTH: u8 = 3;
+pub const STUDIO_LFO_PAN: u8 = 4;
+pub const STUDIO_LFO_RESONANCE: u8 = 5;
+pub const STUDIO_LFO_OSC2_DETUNE: u8 = 6;
+pub const STUDIO_LFO_OSC2_MIX: u8 = 7;
+pub const STUDIO_LFO_UNISON_DETUNE: u8 = 8;
+pub const STUDIO_LFO_STEREO_SPREAD: u8 = 9;
+pub const STUDIO_LFO_SUB_LEVEL: u8 = 10;
+pub const STUDIO_LFO_NOISE_LEVEL: u8 = 11;
+pub const STUDIO_LFO_FILTER_DRIVE: u8 = 12;
+pub const STUDIO_LFO_FILT_ENV_AMT: u8 = 13;
+pub const STUDIO_LFO_AMPLITUDE: u8 = 14;
+pub const STUDIO_LFO_OSC1_PW: u8 = 15;
+pub const STUDIO_LFO_OSC2_PW: u8 = 16;
+pub const STUDIO_LFO_FILT_DECAY: u8 = 17;
+pub const STUDIO_LFO_AMP_ATTACK: u8 = 18;
+pub const STUDIO_LFO_AMP_RELEASE: u8 = 19;
+pub const STUDIO_LFO_UNISON: u8 = 20;
+pub const STUDIO_LFO_KEY_TRACK: u8 = 21;
+pub const STUDIO_LFO_FILT_ATTACK: u8 = 22;
+pub const STUDIO_LFO_FILT_SUSTAIN: u8 = 23;
+pub const STUDIO_LFO_FILT_RELEASE: u8 = 24;
+pub const STUDIO_LFO_AMP_DECAY: u8 = 25;
+pub const STUDIO_LFO_AMP_SUSTAIN: u8 = 26;
+pub const STUDIO_LFO_GLIDE: u8 = 27;
+pub const STUDIO_LFO_TUNING: u8 = 28;
+pub const STUDIO_LFO_GAIN: u8 = 29;
+
+/// Full and compact display names indexed by destination id.
+pub const STUDIO_LFO_TARGETS: [(&str, &str); 30] = [
+    ("Off", "OFF"),
+    ("Cutoff", "CUT"),
+    ("Pitch", "PIT"),
+    ("Pulse Width", "PWS"),
+    ("Pan", "PAN"),
+    ("Resonance", "RES"),
+    ("Osc 2 Detune", "O2D"),
+    ("Osc 2 Mix", "O2M"),
+    ("Unison Detune", "UDT"),
+    ("Stereo Spread", "SPR"),
+    ("Sub Level", "SUB"),
+    ("Noise Level", "NOI"),
+    ("Filter Drive", "DRV"),
+    ("Filter Env Amt", "FEN"),
+    ("Amplitude", "AMP"),
+    ("Osc 1 PW", "1PW"),
+    ("Osc 2 PW", "2PW"),
+    ("Filter Decay", "FDK"),
+    ("Amp Attack", "ATK"),
+    ("Amp Release", "REL"),
+    ("Unison", "UNI"),
+    ("Key Track", "KTR"),
+    ("Filter Attack", "FAT"),
+    ("Filter Sustain", "FSU"),
+    ("Filter Release", "FRL"),
+    ("Amp Decay", "ADK"),
+    ("Amp Sustain", "ASU"),
+    ("Glide", "GLD"),
+    ("Tuning", "TUN"),
+    ("Gain", "GAN"),
+];
+
+/// One assignable Studio LFO modulator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StudioLfo {
+    /// Waveform: 0=Sine, 1=Triangle, 2=Saw Up, 3=Saw Down, 4=Square, 5=Random.
+    pub waveform: u8,
+    /// Rate 0..=100 (~0.05..20 Hz exponential).
+    pub rate: u8,
+    /// Depth 0..=100.
+    pub depth: u8,
+    /// Destination id from `STUDIO_LFO_*` (0 = Off).
+    pub target: u8,
+}
+
+impl Default for StudioLfo {
+    fn default() -> Self {
+        Self {
+            waveform: 0,
+            rate: 28,
+            depth: 0,
+            target: STUDIO_LFO_OFF,
+        }
+    }
+}
+
+impl StudioLfo {
+    pub fn clamped(self) -> Self {
+        Self {
+            waveform: self.waveform.min(5),
+            rate: self.rate.min(100),
+            depth: self.depth.min(100),
+            target: self.target.min(29),
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.depth > 0 && self.target != STUDIO_LFO_OFF
+    }
+
+    pub fn wave_name(&self) -> &'static str {
+        STUDIO_LFO_WAVEFORMS[self.waveform.min(5) as usize].0
+    }
+
+    pub fn wave_short(&self) -> &'static str {
+        STUDIO_LFO_WAVEFORMS[self.waveform.min(5) as usize].1
+    }
+
+    pub fn target_name(&self) -> &'static str {
+        STUDIO_LFO_TARGETS[self.target.min(29) as usize].0
+    }
+
+    pub fn target_short(&self) -> &'static str {
+        STUDIO_LFO_TARGETS[self.target.min(29) as usize].1
+    }
+}
+
+/// Flagship live stereo polyBLEP **Studio** synthesizer patch (`.ltstudio` only).
+/// Stored as a `SoundModel::Studio` layer recipe in `Sample::generator`; XM/MOD
+/// exports fall back to the rendered sample PCM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StudioPatch {
+    /// Osc 1 waveform: 0=Saw, 1=Pulse, 2=Triangle, 3=Sine, 4=Fold.
+    pub osc1_wave: u8,
+    /// Osc 1 octave offset (-2..=2).
+    pub osc1_octave: i8,
+    /// Osc 1 pulse width (5..=95%).
+    pub osc1_pw: u8,
+    /// Osc 2 waveform: 0=Saw, 1=Pulse, 2=Triangle, 3=Sine, 4=Fold.
+    pub osc2_wave: u8,
+    /// Osc 2 octave offset (-2..=2).
+    pub osc2_octave: i8,
+    /// Osc 2 detune in cents (-100..=100).
+    pub osc2_detune: i8,
+    /// Osc 2 mix level (0..=100).
+    pub osc2_mix: u8,
+    /// Osc 2 pulse width (5..=95%).
+    pub osc2_pw: u8,
+    /// Unison voice count per oscillator (1..=5).
+    pub unison: u8,
+    /// Unison detune spread in cents (0..=100).
+    pub unison_detune: u8,
+    /// Stereo spread of unison voices (0..=100%).
+    pub stereo_spread: u8,
+    /// Sub-oscillator level one octave below Osc 1 (0..=100).
+    pub sub_level: u8,
+    /// White noise level (0..=100).
+    pub noise_level: u8,
+    /// Multimode SVF filter mode: 0=LP, 1=BP, 2=HP, 3=Notch.
+    pub filter_mode: u8,
+    /// Filter cutoff (0..=100; exponential ~40 Hz..18 kHz).
+    pub cutoff: u8,
+    /// Filter resonance (0..=100).
+    pub resonance: u8,
+    /// Filter keyboard tracking (0..=100%).
+    pub key_track: u8,
+    /// Pre-filter soft saturation/drive (0..=100).
+    pub filter_drive: u8,
+    /// Bipolar filter envelope depth (-100..=100).
+    pub filt_env_amt: i8,
+    /// Filter ADSR (0..=100).
+    pub filt_attack: u8,
+    pub filt_decay: u8,
+    pub filt_sustain: u8,
+    pub filt_release: u8,
+    /// Amp ADSR (0..=100).
+    pub amp_attack: u8,
+    pub amp_decay: u8,
+    pub amp_sustain: u8,
+    pub amp_release: u8,
+    /// Assignable LFO modulator 1.
+    pub lfo1: StudioLfo,
+    /// Assignable LFO modulator 2.
+    pub lfo2: StudioLfo,
+    /// Portamento/glide time (0..=100).
+    pub glide: u8,
+    /// Master semitone tuning (-24..=24).
+    pub tuning: i8,
+    /// Output gain scaling (0..=100; 75 = nominal unity).
+    pub gain: u8,
+}
+
+impl Default for StudioPatch {
+    fn default() -> Self {
+        Self {
+            osc1_wave: 0,
+            osc1_octave: 0,
+            osc1_pw: 50,
+            osc2_wave: 0,
+            osc2_octave: 0,
+            osc2_detune: 9,
+            osc2_mix: 55,
+            osc2_pw: 50,
+            unison: 3,
+            unison_detune: 18,
+            stereo_spread: 75,
+            sub_level: 25,
+            noise_level: 0,
+            filter_mode: 0,
+            cutoff: 68,
+            resonance: 24,
+            key_track: 50,
+            filter_drive: 15,
+            filt_env_amt: 45,
+            filt_attack: 5,
+            filt_decay: 42,
+            filt_sustain: 30,
+            filt_release: 38,
+            amp_attack: 4,
+            amp_decay: 35,
+            amp_sustain: 80,
+            amp_release: 32,
+            lfo1: StudioLfo::default(),
+            lfo2: StudioLfo {
+                rate: 20,
+                ..StudioLfo::default()
+            },
+            glide: 0,
+            tuning: 0,
+            gain: 75,
+        }
+    }
+}
+
+impl StudioPatch {
+    pub fn clamped(self) -> Self {
+        Self {
+            osc1_wave: self.osc1_wave.min(4),
+            osc1_octave: self.osc1_octave.clamp(-2, 2),
+            osc1_pw: self.osc1_pw.clamp(5, 95),
+            osc2_wave: self.osc2_wave.min(4),
+            osc2_octave: self.osc2_octave.clamp(-2, 2),
+            osc2_detune: self.osc2_detune.clamp(-100, 100),
+            osc2_mix: self.osc2_mix.min(100),
+            osc2_pw: self.osc2_pw.clamp(5, 95),
+            unison: self.unison.clamp(1, 5),
+            unison_detune: self.unison_detune.min(100),
+            stereo_spread: self.stereo_spread.min(100),
+            sub_level: self.sub_level.min(100),
+            noise_level: self.noise_level.min(100),
+            filter_mode: self.filter_mode.min(3),
+            cutoff: self.cutoff.min(100),
+            resonance: self.resonance.min(100),
+            key_track: self.key_track.min(100),
+            filter_drive: self.filter_drive.min(100),
+            filt_env_amt: self.filt_env_amt.clamp(-100, 100),
+            filt_attack: self.filt_attack.min(100),
+            filt_decay: self.filt_decay.min(100),
+            filt_sustain: self.filt_sustain.min(100),
+            filt_release: self.filt_release.min(100),
+            amp_attack: self.amp_attack.min(100),
+            amp_decay: self.amp_decay.min(100),
+            amp_sustain: self.amp_sustain.min(100),
+            amp_release: self.amp_release.min(100),
+            lfo1: self.lfo1.clamped(),
+            lfo2: self.lfo2.clamped(),
+            glide: self.glide.min(100),
+            tuning: self.tuning.clamp(-24, 24),
+            gain: self.gain.min(100),
+        }
+    }
+}

@@ -10,7 +10,7 @@ description: LoomTrak Studio is a modern music tracker studio with legacy tracke
 
 **A modern music tracker studio with legacy tracker support — built from scratch in Rust.**
 
-Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import, Sound Lab, Live Jam, and XM/MOD/WAV/MIDI export.
+Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import, Sound Lab (including the built-in Studio synth with dual LFOs), Live Jam, and WAV/MIDI export.
 
 <div class="lt-buttons">
 <a class="md-button md-button--primary" href="BUILDING_AND_CLI/#quick-start">Get started</a>
@@ -25,7 +25,7 @@ Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTr
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v1.0.1</span>
+<span class="lt-pill">v1.0.2</span>
 </div>
 
 </div>
@@ -107,7 +107,7 @@ design and game-ready export fast and discoverable.
     orange/cyan badges or edge bars; its four-page STEP overview shows `PAGE
     1`–`PAGE 4` side by side for cross-page editing and single-page header
     audition, and clicking the GRID/preset names opens their lists. Steps are
-    ordinary pattern data and export to XM/MOD normally.
+    ordinary pattern data and play/export to WAV normally.
 
     [:octicons-arrow-right-24: GRID guide](USER_GUIDE.md#6b-grid-step-sequencer-f4-ctrlshiftb)
 
@@ -126,7 +126,7 @@ design and game-ready export fast and discoverable.
     ---
 
     Drive LoomTrak Studio from external agents via **`loomtrak-studio mcp [--live | --file | --new]`**
-    (88 music-semantic tools, loopback-authenticated live bridge, starter
+    (90 music-semantic tools, loopback-authenticated live bridge, starter
     song templates, scale/roman harmony helpers, deterministic melody/bass/arp/
     chord/motif generators, atomic `write_track` with degrees/chords/lengths/
     auto-OFF, `analyze_composition`/`critique_melody` feedback, mixed-layer
@@ -147,7 +147,9 @@ design and game-ready export fast and discoverable.
     ---
 
     Create new instruments from Synth, Drum, FX, live **ChipTune / SID** (MOS
-    6581/8580) or live **Loom3** diode-ladder acid bass (74 built-in presets)
+    6581/8580), live **Loom3** diode-ladder acid bass, or the flagship stereo
+    **Studio** synth (dual polyBLEP oscillators, unison, multimode filter and
+    two assignable LFO modulators; 104 built-in presets across all engines)
     using retro pixel-art **rotary-knob faceplates** (drag vertically or scroll
     wheel on any knob; live Loom3 preview updates as you turn them). Save your
     own sounds as named custom presets with **SAVE PRESET [P]**; they persist
@@ -230,7 +232,7 @@ design and game-ready export fast and discoverable.
     ---
 
     One-click presets for **Master WAV**, **Seamless Loop**, **Channel / Group
-    Stems**, **Sample Pack**, **XM / MOD**, **MIDI**, and game engines
+    Stems**, **Sample Pack**, **MIDI**, and game engines
     (**Godot**, **Unity**, **Unreal**, **Bevy**, **Web**). Includes tail-wrap
     warmup, intro + loop splitting, live **What This Export Does** feedback,
     pre-flight file preview, seam QA scorecard, and seeded round-robin
@@ -244,7 +246,8 @@ design and game-ready export fast and discoverable.
 
     Reuse channel columns from other patterns in the Arranger, launch clips on
     the fly with optional scale lock, and keep lanes non-destructively in
-    native `.ltstudio` projects while XM/MOD exports flatten normally.
+    native `.ltstudio` projects (the only project save format; XM/MOD are
+    import/playback formats).
 
     [:octicons-arrow-right-24: Orders & Arranger](USER_GUIDE.md#7-orders-song-settings-and-the-song-arranger-f12-arranger)
 
@@ -265,8 +268,8 @@ design and game-ready export fast and discoverable.
 
     ---
 
-    Render WAVs, export MODs, print module info, generate the demo or export
-    the Starter Kit from the command line. In the GUI, WAV export runs in the
+    Render WAVs, print module info, generate the demo project or export the
+    Starter Kit from the command line. In the GUI, WAV export runs in the
     background with progress and safe cancel.
 
     [:octicons-arrow-right-24: Building & CLI](BUILDING_AND_CLI.md)
@@ -307,7 +310,7 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | 4 | Press **`F1`** (or top-bar **`? F1`**) for visual help on the current screen, or **`?`** in any dialog. |
 | 5 | Press **`F2`**, **`Ctrl+Space`** for EDIT, then **`Enter`** on a cell for **FX Assist**. |
 | 6 | Explore **`F12` Orders**, **ARRANGER** (`Ctrl+Shift+M`), **JAM** (`Ctrl+J`), and **EXPORT** — and try the top-bar **THEME** button or **`Ctrl+Shift+T`** for the 14 colour palettes (defaults to **Studio Slate**). |
-| 7 | **`F10`** saves XM, **`F11`** exports WAV, **`Ctrl+Shift+S`** saves `.ltstudio`, **`Ctrl+M`** exports MOD — or open the **EXPORT** tab for loop packs, stems, game-engine presets and Sound Lab variations. |
+| 7 | **`F10`** saves native `.ltstudio`, **`F11`** exports WAV, **`Ctrl+Shift+S`** saves the project to a new path — or open the **EXPORT** tab for loop packs, stems, game-engine presets and Sound Lab variations. |
 
 ---
 
@@ -316,9 +319,9 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | Guide | What you will find |
 |---|---|
 | [User Guide](USER_GUIDE.md) | Step-by-step workflow from first launch to composing, arranging, jamming, mixing and exporting, with recipes and key tables. |
-| [AI & MCP Server](AI_AND_MCP.md) | Built-in AI Assist panel, Ollama/llama.cpp/LM Studio discovery, and the 88-tool stdio MCP server. |
+| [AI & MCP Server](AI_AND_MCP.md) | Built-in AI Assist panel, Ollama/llama.cpp/LM Studio discovery, and the 90-tool stdio MCP server. |
 | [MIDI & Launchkey Mini MK3](MIDI_AND_LAUNCHKEY.md) | Every MIDI message, preview/step/live-record rule, sustain and chord behavior, Launchkey buttons, pads, LED colors, knobs (including Shift mappings), Sound Lab audition and troubleshooting. |
-| [Reference](REFERENCE.md) | Complete keybindings, contextual help, 40 effects (38 XM + SID automation), MOD support/export details, WAV/streaming behavior, CLI and testing coverage. |
+| [Reference](REFERENCE.md) | Complete keybindings, contextual help, 40 effects (38 XM + SID automation), MOD import/playback details, WAV/streaming behavior, CLI and testing coverage. |
 | [Help & Tutorial](HELP_AND_TUTORIAL.md) | How `F1` / dialog `?` contextual help works, the in-overlay `MANUAL` reference view, and all 10 LoomTrak Studio Academy lessons. |
 | [Building & CLI](BUILDING_AND_CLI.md) | Dependencies, build commands, GUI options, every CLI command, testing and publishing docs. |
 | [Project & License](PROJECT_AND_LICENSE.md) | MIT license, Terms of Use, third-party notices, dependencies and contributing links. |
@@ -342,7 +345,7 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | ![Mix Analysis](assets/screenshots/mix-analysis.png) | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) |
 | **Mix Analysis** — offline LUFS, true peak, clipping, spectral balance and actionable feedback | **Audio Monitor & Limiter** — live DSP/peak meters, ceiling presets and output buffer settings |
 | ![FX Assist](assets/screenshots/fx-assist.png) | ![Sound Lab](assets/screenshots/soundlab.png) |
-| **FX Assist** — effects by name with sliders and presets | **Sound Lab** — preview, inspect and create Synth, Drum, FX, SID and Loom3 sounds |
+| **FX Assist** — effects by name with sliders and presets | **Sound Lab** — preview, inspect and create Synth, Drum, FX, SID, Loom3 and Studio sounds |
 | ![Orders & song settings](assets/screenshots/orders.png) | ![Lane Source picker](assets/screenshots/lane-picker.png) |
 | **Orders** — sequence, song settings, engine, scale and export actions | **Arranger lane picker** — reuse a channel column from another pattern |
 | ![Contextual help](assets/screenshots/context-help.png) | ![Guided tutorial](assets/screenshots/tutorial.png) |

@@ -373,6 +373,7 @@ impl App {
                 Key::Enter | Key::L => self.execute_action(Action::InstrumentAddSoundLab),
                 Key::N => self.execute_action(Action::InstrumentAddNew),
                 Key::W => self.execute_action(Action::InstrumentAddWav),
+                Key::R => self.execute_action(Action::OpenAudioRecord),
                 Key::S => self.execute_action(Action::InstrumentAddStarter),
                 Key::A => self.execute_action(Action::InstrumentAddLoom3),
                 Key::Key1 => self.execute_action(Action::InstrumentAddKit(0)),
@@ -584,7 +585,6 @@ impl App {
             Key::A => self.execute_action(Action::SongListSaveAs),
             Key::P => self.execute_action(Action::SongListSaveProject),
             Key::W => self.execute_action(Action::SongListExportWav),
-            Key::M => self.execute_action(Action::SongListExportMod),
             Key::T => self.execute_action(Action::SongListExportPatternWav),
             Key::Up => self.song_list_move(-1),
             Key::Down => self.song_list_move(1),
@@ -882,7 +882,6 @@ impl App {
                 | FileMode::SaveProject
                 | FileMode::ExportWav
                 | FileMode::ExportPatternWav
-                | FileMode::ExportMod
                 | FileMode::ExportMidi
         );
         let focus_name = filename_mode && state.filename_focus;

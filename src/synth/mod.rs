@@ -9,10 +9,11 @@ use std::f32::consts::TAU;
 
 use crate::acid;
 use crate::error::{format_err, Result};
-use crate::model::{AcidPatch, LoopType, Sample, SidPatch};
+use crate::model::{AcidPatch, LoopType, Sample, SidPatch, StudioPatch};
 use crate::sid;
+use crate::studio_synth;
 
-const SR: f32 = 8363.0;
+const HD_SR: f32 = 44_100.0;
 
 pub const WAVE_SINE: u8 = 0;
 pub const WAVE_TRIANGLE: u8 = 1;
@@ -29,6 +30,8 @@ pub enum SoundModel {
     Sid,
     /// Loom3 diode-ladder acid bass voice.
     Acid,
+    /// Flagship live stereo polyBLEP Studio synthesizer.
+    Studio,
 }
 
 impl SoundModel {
@@ -39,6 +42,7 @@ impl SoundModel {
             SoundModel::Fx => "FX",
             SoundModel::Sid => "CHIPTUNE",
             SoundModel::Acid => "LOOM3",
+            SoundModel::Studio => "STUDIO",
         }
     }
 
@@ -49,6 +53,7 @@ impl SoundModel {
             SoundModel::Fx => 2,
             SoundModel::Sid => 3,
             SoundModel::Acid => 4,
+            SoundModel::Studio => 5,
         }
     }
 
@@ -59,6 +64,7 @@ impl SoundModel {
             2 => Some(SoundModel::Fx),
             3 => Some(SoundModel::Sid),
             4 => Some(SoundModel::Acid),
+            5 => Some(SoundModel::Studio),
             _ => None,
         }
     }
@@ -71,6 +77,7 @@ impl SoundModel {
             SoundModel::Fx => "FX",
             SoundModel::Sid => "SID",
             SoundModel::Acid => "LOOM3",
+            SoundModel::Studio => "STUDIO",
         }
     }
 
@@ -82,6 +89,7 @@ impl SoundModel {
             SoundModel::Fx => "Init FX",
             SoundModel::Sid => "Init SID",
             SoundModel::Acid => "Init Loom3",
+            SoundModel::Studio => "Init Studio",
         }
     }
 }
@@ -148,6 +156,31 @@ pub enum SoundParam {
     AcidPulseWidth,
     AcidSubLevel,
     AcidAccentDecay,
+    StudioOsc1Wave,
+    StudioOsc2Wave,
+    StudioFilterMode,
+    StudioOsc2Detune,
+    StudioOsc2Mix,
+    StudioUnison,
+    StudioUnisonDetune,
+    StudioStereoSpread,
+    StudioSubLevel,
+    StudioNoiseLevel,
+    StudioCutoff,
+    StudioResonance,
+    StudioFilterDrive,
+    StudioFiltEnvAmt,
+    StudioFiltDecay,
+    StudioAmpAttack,
+    StudioAmpRelease,
+    StudioLfo1Wave,
+    StudioLfo1Rate,
+    StudioLfo1Depth,
+    StudioLfo1Target,
+    StudioLfo2Wave,
+    StudioLfo2Rate,
+    StudioLfo2Depth,
+    StudioLfo2Target,
 }
 
 impl SoundParam {
@@ -217,6 +250,31 @@ impl SoundParam {
             57 => SoundParam::AcidPulseWidth,
             58 => SoundParam::AcidSubLevel,
             59 => SoundParam::AcidAccentDecay,
+            60 => SoundParam::StudioOsc1Wave,
+            61 => SoundParam::StudioOsc2Wave,
+            62 => SoundParam::StudioFilterMode,
+            63 => SoundParam::StudioOsc2Detune,
+            64 => SoundParam::StudioOsc2Mix,
+            65 => SoundParam::StudioUnison,
+            66 => SoundParam::StudioUnisonDetune,
+            67 => SoundParam::StudioStereoSpread,
+            68 => SoundParam::StudioSubLevel,
+            69 => SoundParam::StudioNoiseLevel,
+            70 => SoundParam::StudioCutoff,
+            71 => SoundParam::StudioResonance,
+            72 => SoundParam::StudioFilterDrive,
+            73 => SoundParam::StudioFiltEnvAmt,
+            74 => SoundParam::StudioFiltDecay,
+            75 => SoundParam::StudioAmpAttack,
+            76 => SoundParam::StudioAmpRelease,
+            77 => SoundParam::StudioLfo1Wave,
+            78 => SoundParam::StudioLfo1Rate,
+            79 => SoundParam::StudioLfo1Depth,
+            80 => SoundParam::StudioLfo1Target,
+            81 => SoundParam::StudioLfo2Wave,
+            82 => SoundParam::StudioLfo2Rate,
+            83 => SoundParam::StudioLfo2Depth,
+            84 => SoundParam::StudioLfo2Target,
             _ => SoundParam::Seed,
         }
     }
@@ -394,6 +452,64 @@ static ACID_CONTROLS: [ControlDef; 17] = [
     CTL_ACID_ACCENT_DECAY,
 ];
 
+const CTL_STUDIO_OSC1_WAVE: ControlDef = ctl(SoundParam::StudioOsc1Wave, "OSC 1", 0, 4, 1);
+const CTL_STUDIO_OSC2_WAVE: ControlDef = ctl(SoundParam::StudioOsc2Wave, "OSC 2", 0, 4, 1);
+const CTL_STUDIO_FILTER_MODE: ControlDef = ctl(SoundParam::StudioFilterMode, "FILTER", 0, 3, 1);
+const CTL_STUDIO_LFO1_WAVE: ControlDef = ctl(SoundParam::StudioLfo1Wave, "L1 WAVE", 0, 5, 1);
+const CTL_STUDIO_LFO1_RATE: ControlDef = ctl(SoundParam::StudioLfo1Rate, "L1 RATE", 0, 100, 2);
+const CTL_STUDIO_LFO1_DEPTH: ControlDef = ctl(SoundParam::StudioLfo1Depth, "L1 AMT", 0, 100, 2);
+const CTL_STUDIO_LFO1_TARGET: ControlDef = ctl(SoundParam::StudioLfo1Target, "L1 TGT", 0, 29, 1);
+const CTL_STUDIO_LFO2_WAVE: ControlDef = ctl(SoundParam::StudioLfo2Wave, "L2 WAVE", 0, 5, 1);
+const CTL_STUDIO_LFO2_RATE: ControlDef = ctl(SoundParam::StudioLfo2Rate, "L2 RATE", 0, 100, 2);
+const CTL_STUDIO_LFO2_DEPTH: ControlDef = ctl(SoundParam::StudioLfo2Depth, "L2 AMT", 0, 100, 2);
+const CTL_STUDIO_LFO2_TARGET: ControlDef = ctl(SoundParam::StudioLfo2Target, "L2 TGT", 0, 29, 1);
+const CTL_STUDIO_OSC2_DETUNE: ControlDef =
+    ctl(SoundParam::StudioOsc2Detune, "DETUNE", -100, 100, 2);
+const CTL_STUDIO_OSC2_MIX: ControlDef = ctl(SoundParam::StudioOsc2Mix, "OSC2 MIX", 0, 100, 2);
+const CTL_STUDIO_UNISON: ControlDef = ctl(SoundParam::StudioUnison, "UNISON", 1, 5, 1);
+const CTL_STUDIO_UNISON_DETUNE: ControlDef =
+    ctl(SoundParam::StudioUnisonDetune, "U-DETUNE", 0, 100, 2);
+const CTL_STUDIO_STEREO_SPREAD: ControlDef =
+    ctl(SoundParam::StudioStereoSpread, "SPREAD", 0, 100, 2);
+const CTL_STUDIO_SUB_LEVEL: ControlDef = ctl(SoundParam::StudioSubLevel, "SUB", 0, 100, 2);
+const CTL_STUDIO_NOISE_LEVEL: ControlDef = ctl(SoundParam::StudioNoiseLevel, "NOISE", 0, 100, 2);
+const CTL_STUDIO_CUTOFF: ControlDef = ctl(SoundParam::StudioCutoff, "CUTOFF", 0, 100, 2);
+const CTL_STUDIO_RESONANCE: ControlDef = ctl(SoundParam::StudioResonance, "RES", 0, 100, 2);
+const CTL_STUDIO_FILTER_DRIVE: ControlDef = ctl(SoundParam::StudioFilterDrive, "DRIVE", 0, 100, 2);
+const CTL_STUDIO_FILT_ENV_AMT: ControlDef =
+    ctl(SoundParam::StudioFiltEnvAmt, "FILT ENV", -100, 100, 2);
+const CTL_STUDIO_FILT_DECAY: ControlDef = ctl(SoundParam::StudioFiltDecay, "F-DECAY", 0, 100, 2);
+const CTL_STUDIO_AMP_ATTACK: ControlDef = ctl(SoundParam::StudioAmpAttack, "ATTACK", 0, 100, 2);
+const CTL_STUDIO_AMP_RELEASE: ControlDef = ctl(SoundParam::StudioAmpRelease, "RELEASE", 0, 100, 2);
+
+static STUDIO_CONTROLS: [ControlDef; 25] = [
+    CTL_STUDIO_OSC1_WAVE,
+    CTL_STUDIO_OSC2_WAVE,
+    CTL_STUDIO_FILTER_MODE,
+    CTL_STUDIO_OSC2_DETUNE,
+    CTL_STUDIO_OSC2_MIX,
+    CTL_STUDIO_UNISON,
+    CTL_STUDIO_UNISON_DETUNE,
+    CTL_STUDIO_STEREO_SPREAD,
+    CTL_STUDIO_SUB_LEVEL,
+    CTL_STUDIO_NOISE_LEVEL,
+    CTL_STUDIO_CUTOFF,
+    CTL_STUDIO_RESONANCE,
+    CTL_STUDIO_FILTER_DRIVE,
+    CTL_STUDIO_FILT_ENV_AMT,
+    CTL_STUDIO_FILT_DECAY,
+    CTL_STUDIO_AMP_ATTACK,
+    CTL_STUDIO_AMP_RELEASE,
+    CTL_STUDIO_LFO1_WAVE,
+    CTL_STUDIO_LFO1_RATE,
+    CTL_STUDIO_LFO1_DEPTH,
+    CTL_STUDIO_LFO1_TARGET,
+    CTL_STUDIO_LFO2_WAVE,
+    CTL_STUDIO_LFO2_RATE,
+    CTL_STUDIO_LFO2_DEPTH,
+    CTL_STUDIO_LFO2_TARGET,
+];
+
 pub fn param_def(param: SoundParam) -> ControlDef {
     match param {
         SoundParam::Waveform => CTL_WAVEFORM,
@@ -456,6 +572,165 @@ pub fn param_def(param: SoundParam) -> ControlDef {
         SoundParam::AcidPulseWidth => CTL_ACID_PULSE_WIDTH,
         SoundParam::AcidSubLevel => CTL_ACID_SUB_LEVEL,
         SoundParam::AcidAccentDecay => CTL_ACID_ACCENT_DECAY,
+        SoundParam::StudioOsc1Wave => CTL_STUDIO_OSC1_WAVE,
+        SoundParam::StudioOsc2Wave => CTL_STUDIO_OSC2_WAVE,
+        SoundParam::StudioFilterMode => CTL_STUDIO_FILTER_MODE,
+        SoundParam::StudioOsc2Detune => CTL_STUDIO_OSC2_DETUNE,
+        SoundParam::StudioOsc2Mix => CTL_STUDIO_OSC2_MIX,
+        SoundParam::StudioUnison => CTL_STUDIO_UNISON,
+        SoundParam::StudioUnisonDetune => CTL_STUDIO_UNISON_DETUNE,
+        SoundParam::StudioStereoSpread => CTL_STUDIO_STEREO_SPREAD,
+        SoundParam::StudioSubLevel => CTL_STUDIO_SUB_LEVEL,
+        SoundParam::StudioNoiseLevel => CTL_STUDIO_NOISE_LEVEL,
+        SoundParam::StudioCutoff => CTL_STUDIO_CUTOFF,
+        SoundParam::StudioResonance => CTL_STUDIO_RESONANCE,
+        SoundParam::StudioFilterDrive => CTL_STUDIO_FILTER_DRIVE,
+        SoundParam::StudioFiltEnvAmt => CTL_STUDIO_FILT_ENV_AMT,
+        SoundParam::StudioFiltDecay => CTL_STUDIO_FILT_DECAY,
+        SoundParam::StudioAmpAttack => CTL_STUDIO_AMP_ATTACK,
+        SoundParam::StudioAmpRelease => CTL_STUDIO_AMP_RELEASE,
+        SoundParam::StudioLfo1Wave => CTL_STUDIO_LFO1_WAVE,
+        SoundParam::StudioLfo1Rate => CTL_STUDIO_LFO1_RATE,
+        SoundParam::StudioLfo1Depth => CTL_STUDIO_LFO1_DEPTH,
+        SoundParam::StudioLfo1Target => CTL_STUDIO_LFO1_TARGET,
+        SoundParam::StudioLfo2Wave => CTL_STUDIO_LFO2_WAVE,
+        SoundParam::StudioLfo2Rate => CTL_STUDIO_LFO2_RATE,
+        SoundParam::StudioLfo2Depth => CTL_STUDIO_LFO2_DEPTH,
+        SoundParam::StudioLfo2Target => CTL_STUDIO_LFO2_TARGET,
+    }
+}
+
+/// Map a Studio Sound Lab parameter to the LFO destination id that modulates
+/// it (used for knob-to-modulator assignment and modulation rings).
+pub fn studio_lfo_target_for_param(param: SoundParam) -> Option<u8> {
+    use crate::model::{
+        STUDIO_LFO_AMP_ATTACK, STUDIO_LFO_AMP_RELEASE, STUDIO_LFO_CUTOFF, STUDIO_LFO_FILTER_DRIVE,
+        STUDIO_LFO_FILT_DECAY, STUDIO_LFO_FILT_ENV_AMT, STUDIO_LFO_NOISE_LEVEL,
+        STUDIO_LFO_OSC2_DETUNE, STUDIO_LFO_OSC2_MIX, STUDIO_LFO_RESONANCE,
+        STUDIO_LFO_STEREO_SPREAD, STUDIO_LFO_SUB_LEVEL, STUDIO_LFO_UNISON,
+        STUDIO_LFO_UNISON_DETUNE,
+    };
+    Some(match param {
+        SoundParam::StudioCutoff => STUDIO_LFO_CUTOFF,
+        SoundParam::StudioResonance => STUDIO_LFO_RESONANCE,
+        SoundParam::StudioOsc2Detune => STUDIO_LFO_OSC2_DETUNE,
+        SoundParam::StudioOsc2Mix => STUDIO_LFO_OSC2_MIX,
+        SoundParam::StudioUnison => STUDIO_LFO_UNISON,
+        SoundParam::StudioUnisonDetune => STUDIO_LFO_UNISON_DETUNE,
+        SoundParam::StudioStereoSpread => STUDIO_LFO_STEREO_SPREAD,
+        SoundParam::StudioSubLevel => STUDIO_LFO_SUB_LEVEL,
+        SoundParam::StudioNoiseLevel => STUDIO_LFO_NOISE_LEVEL,
+        SoundParam::StudioFilterDrive => STUDIO_LFO_FILTER_DRIVE,
+        SoundParam::StudioFiltEnvAmt => STUDIO_LFO_FILT_ENV_AMT,
+        SoundParam::StudioFiltDecay => STUDIO_LFO_FILT_DECAY,
+        SoundParam::StudioAmpAttack => STUDIO_LFO_AMP_ATTACK,
+        SoundParam::StudioAmpRelease => STUDIO_LFO_AMP_RELEASE,
+        _ => return None,
+    })
+}
+
+/// Map an LFO destination id back to the Studio rotary/slider parameter that
+/// owns it, when one exists.
+pub fn studio_lfo_param_for_target(target: u8) -> Option<SoundParam> {
+    let params = [
+        SoundParam::StudioCutoff,
+        SoundParam::StudioResonance,
+        SoundParam::StudioOsc2Detune,
+        SoundParam::StudioOsc2Mix,
+        SoundParam::StudioUnison,
+        SoundParam::StudioUnisonDetune,
+        SoundParam::StudioStereoSpread,
+        SoundParam::StudioSubLevel,
+        SoundParam::StudioNoiseLevel,
+        SoundParam::StudioFilterDrive,
+        SoundParam::StudioFiltEnvAmt,
+        SoundParam::StudioFiltDecay,
+        SoundParam::StudioAmpAttack,
+        SoundParam::StudioAmpRelease,
+    ];
+    params
+        .into_iter()
+        .find(|&p| studio_lfo_target_for_param(p) == Some(target))
+}
+
+/// Parse a Studio LFO waveform number or name (sine, triangle, saw_up,
+/// saw_down, square, random).
+pub fn parse_studio_lfo_waveform(raw: &str) -> Option<u8> {
+    let norm: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if let Ok(n) = norm.parse::<i32>() {
+        return (0..=5).contains(&n).then_some(n as u8);
+    }
+    match norm.as_str() {
+        "sine" | "sin" => Some(0),
+        "triangle" | "tri" => Some(1),
+        "sawup" | "saw" | "up" => Some(2),
+        "sawdown" | "down" => Some(3),
+        "square" | "sqr" | "sq" => Some(4),
+        "random" | "rnd" | "samplehold" | "sah" => Some(5),
+        _ => None,
+    }
+}
+
+/// Parse a Studio LFO destination id or display/alias name.
+pub fn parse_studio_lfo_target(raw: &str) -> Option<u8> {
+    let norm: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if let Ok(n) = norm.parse::<i32>() {
+        return (0..=29).contains(&n).then_some(n as u8);
+    }
+    if let Some(i) = crate::model::STUDIO_LFO_TARGETS
+        .iter()
+        .position(|(full, short)| {
+            let f: String = full
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            let sh = short.to_ascii_lowercase();
+            f == norm || sh == norm
+        })
+    {
+        return Some(i as u8);
+    }
+    match norm.as_str() {
+        "none" | "off" => Some(0),
+        "filter" | "cut" => Some(1),
+        "vibrato" | "vib" | "pit" => Some(2),
+        "pw" | "pwb" | "pws" | "pulsewidth" => Some(3),
+        "panner" => Some(4),
+        "res" => Some(5),
+        "o2d" | "detune" | "osc2det" => Some(6),
+        "o2m" | "osc2level" => Some(7),
+        "udt" | "udetune" => Some(8),
+        "spr" | "spread" => Some(9),
+        "sub" => Some(10),
+        "noi" | "noise" => Some(11),
+        "drv" | "fdrv" => Some(12),
+        "fen" | "envmod" | "filterenv" | "filterenvamount" | "filterenvamt" => Some(13),
+        "amp" | "ampmod" => Some(14),
+        "1pw" | "pw1" => Some(15),
+        "2pw" | "pw2" => Some(16),
+        "fdk" | "fdecay" => Some(17),
+        "atk" | "aattack" => Some(18),
+        "rel" | "arelease" => Some(19),
+        "uni" => Some(20),
+        "ktr" | "keytrk" => Some(21),
+        "fat" | "fattack" => Some(22),
+        "fsu" | "fsustain" => Some(23),
+        "frl" | "frelease" => Some(24),
+        "adk" | "adecay" => Some(25),
+        "asu" | "asustain" => Some(26),
+        "gld" => Some(27),
+        "tun" => Some(28),
+        "gan" => Some(29),
+        _ => None,
     }
 }
 
@@ -496,6 +771,8 @@ pub struct SoundParams {
     pub sid: SidPatch,
     // Loom303 diode-ladder acid bass patch
     pub acid: AcidPatch,
+    // Flagship live stereo Studio synth patch
+    pub studio: StudioPatch,
 }
 
 impl SoundParams {
@@ -530,6 +807,7 @@ impl SoundParams {
             seed: 1,
             sid: SidPatch::default(),
             acid: AcidPatch::default(),
+            studio: StudioPatch::default(),
         }
     }
 
@@ -541,6 +819,7 @@ impl SoundParams {
             SoundModel::Fx => &FX_CONTROLS,
             SoundModel::Sid => &SID_CONTROLS,
             SoundModel::Acid => &ACID_CONTROLS,
+            SoundModel::Studio => &STUDIO_CONTROLS,
         }
     }
 
@@ -606,6 +885,31 @@ impl SoundParams {
             SoundParam::AcidPulseWidth => self.acid.pulse_width as i32,
             SoundParam::AcidSubLevel => self.acid.sub_level as i32,
             SoundParam::AcidAccentDecay => self.acid.accent_decay as i32,
+            SoundParam::StudioOsc1Wave => self.studio.osc1_wave as i32,
+            SoundParam::StudioOsc2Wave => self.studio.osc2_wave as i32,
+            SoundParam::StudioFilterMode => self.studio.filter_mode as i32,
+            SoundParam::StudioOsc2Detune => self.studio.osc2_detune as i32,
+            SoundParam::StudioOsc2Mix => self.studio.osc2_mix as i32,
+            SoundParam::StudioUnison => self.studio.unison as i32,
+            SoundParam::StudioUnisonDetune => self.studio.unison_detune as i32,
+            SoundParam::StudioStereoSpread => self.studio.stereo_spread as i32,
+            SoundParam::StudioSubLevel => self.studio.sub_level as i32,
+            SoundParam::StudioNoiseLevel => self.studio.noise_level as i32,
+            SoundParam::StudioCutoff => self.studio.cutoff as i32,
+            SoundParam::StudioResonance => self.studio.resonance as i32,
+            SoundParam::StudioFilterDrive => self.studio.filter_drive as i32,
+            SoundParam::StudioFiltEnvAmt => self.studio.filt_env_amt as i32,
+            SoundParam::StudioFiltDecay => self.studio.filt_decay as i32,
+            SoundParam::StudioAmpAttack => self.studio.amp_attack as i32,
+            SoundParam::StudioAmpRelease => self.studio.amp_release as i32,
+            SoundParam::StudioLfo1Wave => self.studio.lfo1.waveform as i32,
+            SoundParam::StudioLfo1Rate => self.studio.lfo1.rate as i32,
+            SoundParam::StudioLfo1Depth => self.studio.lfo1.depth as i32,
+            SoundParam::StudioLfo1Target => self.studio.lfo1.target as i32,
+            SoundParam::StudioLfo2Wave => self.studio.lfo2.waveform as i32,
+            SoundParam::StudioLfo2Rate => self.studio.lfo2.rate as i32,
+            SoundParam::StudioLfo2Depth => self.studio.lfo2.depth as i32,
+            SoundParam::StudioLfo2Target => self.studio.lfo2.target as i32,
         }
     }
 
@@ -676,6 +980,31 @@ impl SoundParams {
             SoundParam::AcidPulseWidth => self.acid.pulse_width = v as u8,
             SoundParam::AcidSubLevel => self.acid.sub_level = v as u8,
             SoundParam::AcidAccentDecay => self.acid.accent_decay = v as u8,
+            SoundParam::StudioOsc1Wave => self.studio.osc1_wave = v as u8,
+            SoundParam::StudioOsc2Wave => self.studio.osc2_wave = v as u8,
+            SoundParam::StudioFilterMode => self.studio.filter_mode = v as u8,
+            SoundParam::StudioOsc2Detune => self.studio.osc2_detune = v as i8,
+            SoundParam::StudioOsc2Mix => self.studio.osc2_mix = v as u8,
+            SoundParam::StudioUnison => self.studio.unison = v as u8,
+            SoundParam::StudioUnisonDetune => self.studio.unison_detune = v as u8,
+            SoundParam::StudioStereoSpread => self.studio.stereo_spread = v as u8,
+            SoundParam::StudioSubLevel => self.studio.sub_level = v as u8,
+            SoundParam::StudioNoiseLevel => self.studio.noise_level = v as u8,
+            SoundParam::StudioCutoff => self.studio.cutoff = v as u8,
+            SoundParam::StudioResonance => self.studio.resonance = v as u8,
+            SoundParam::StudioFilterDrive => self.studio.filter_drive = v as u8,
+            SoundParam::StudioFiltEnvAmt => self.studio.filt_env_amt = v as i8,
+            SoundParam::StudioFiltDecay => self.studio.filt_decay = v as u8,
+            SoundParam::StudioAmpAttack => self.studio.amp_attack = v as u8,
+            SoundParam::StudioAmpRelease => self.studio.amp_release = v as u8,
+            SoundParam::StudioLfo1Wave => self.studio.lfo1.waveform = v as u8,
+            SoundParam::StudioLfo1Rate => self.studio.lfo1.rate = v as u8,
+            SoundParam::StudioLfo1Depth => self.studio.lfo1.depth = v as u8,
+            SoundParam::StudioLfo1Target => self.studio.lfo1.target = v as u8,
+            SoundParam::StudioLfo2Wave => self.studio.lfo2.waveform = v as u8,
+            SoundParam::StudioLfo2Rate => self.studio.lfo2.rate = v as u8,
+            SoundParam::StudioLfo2Depth => self.studio.lfo2.depth = v as u8,
+            SoundParam::StudioLfo2Target => self.studio.lfo2.target = v as u8,
         }
     }
 }
@@ -791,6 +1120,41 @@ pub fn format_param(param: SoundParam, value: i32) -> String {
         SoundParam::AcidAccentDecay => {
             format_acid_ms(acid::accent_decay_secs(value.clamp(0, 100) as u8))
         }
+        SoundParam::StudioOsc1Wave | SoundParam::StudioOsc2Wave => {
+            studio_synth::wave_name(value.clamp(0, 4) as u8).to_string()
+        }
+        SoundParam::StudioFilterMode => {
+            studio_synth::filter_mode_name(value.clamp(0, 3) as u8).to_string()
+        }
+        SoundParam::StudioLfo1Wave | SoundParam::StudioLfo2Wave => {
+            studio_synth::lfo_wave_name(value.clamp(0, 5) as u8).to_string()
+        }
+        SoundParam::StudioLfo1Target | SoundParam::StudioLfo2Target => {
+            studio_synth::lfo_target_name(value.clamp(0, 29) as u8).to_string()
+        }
+        SoundParam::StudioLfo1Rate | SoundParam::StudioLfo2Rate => {
+            format!(
+                "{:.2}Hz",
+                studio_synth::lfo_rate_hz(value.clamp(0, 100) as u8)
+            )
+        }
+        SoundParam::StudioLfo1Depth | SoundParam::StudioLfo2Depth => {
+            format!("{}%", value.clamp(0, 100))
+        }
+        SoundParam::StudioOsc2Detune => format!("{:+} ct", value),
+        SoundParam::StudioUnisonDetune => format!("{} ct", value),
+        SoundParam::StudioUnison => format!("{}x", value.clamp(1, 5)),
+        SoundParam::StudioFiltEnvAmt => format!("{:+}%", value),
+        SoundParam::StudioOsc2Mix
+        | SoundParam::StudioStereoSpread
+        | SoundParam::StudioSubLevel
+        | SoundParam::StudioNoiseLevel
+        | SoundParam::StudioCutoff
+        | SoundParam::StudioResonance
+        | SoundParam::StudioFilterDrive
+        | SoundParam::StudioFiltDecay
+        | SoundParam::StudioAmpAttack
+        | SoundParam::StudioAmpRelease => format!("{}%", value),
         _ => format!("{}", value),
     }
 }
@@ -859,6 +1223,30 @@ pub fn control_group(param: SoundParam) -> &'static str {
         SoundParam::AcidAmpDecay | SoundParam::AcidAmpRelease => "AMP ENVELOPE",
         SoundParam::AcidAccent | SoundParam::AcidDrive | SoundParam::AcidPreDrive => "ACID DRIVE",
         SoundParam::AcidSlideTime | SoundParam::AcidAccentDecay => "PERFORMANCE",
+        SoundParam::StudioOsc1Wave
+        | SoundParam::StudioOsc2Wave
+        | SoundParam::StudioOsc2Detune
+        | SoundParam::StudioOsc2Mix
+        | SoundParam::StudioSubLevel
+        | SoundParam::StudioNoiseLevel => "OSCILLATORS",
+        SoundParam::StudioUnison
+        | SoundParam::StudioUnisonDetune
+        | SoundParam::StudioStereoSpread => "UNISON / STEREO",
+        SoundParam::StudioFilterMode
+        | SoundParam::StudioCutoff
+        | SoundParam::StudioResonance
+        | SoundParam::StudioFilterDrive
+        | SoundParam::StudioFiltEnvAmt
+        | SoundParam::StudioFiltDecay => "MULTIMODE FILTER",
+        SoundParam::StudioAmpAttack | SoundParam::StudioAmpRelease => "AMP ENVELOPE",
+        SoundParam::StudioLfo1Wave
+        | SoundParam::StudioLfo1Rate
+        | SoundParam::StudioLfo1Depth
+        | SoundParam::StudioLfo1Target
+        | SoundParam::StudioLfo2Wave
+        | SoundParam::StudioLfo2Rate
+        | SoundParam::StudioLfo2Depth
+        | SoundParam::StudioLfo2Target => "MODULATION",
     }
 }
 
@@ -938,7 +1326,7 @@ fn triangle(phase: f32, harmonics: usize) -> f32 {
     s * 0.9
 }
 
-fn wave_value(waveform: u8, phase: f32, brightness: u8, pulse_width: u8) -> f32 {
+pub(crate) fn wave_value(waveform: u8, phase: f32, brightness: u8, pulse_width: u8) -> f32 {
     match waveform {
         WAVE_SINE => phase.sin(),
         WAVE_TRIANGLE => triangle(phase, brightness as usize),
@@ -960,29 +1348,50 @@ fn wave_value(waveform: u8, phase: f32, brightness: u8, pulse_width: u8) -> f32 
     }
 }
 
-fn synth_looped(p: &SoundParams) -> Vec<f32> {
-    let frames = 64usize;
-    let mut data = Vec::with_capacity(frames);
+fn synth_looped_hd(p: &SoundParams) -> Vec<f32> {
+    // 2 cycles of C-4 at 44.1 kHz (~337 frames) with subtle stereo detune width.
+    let frames = 337usize;
+    let mut left = Vec::with_capacity(frames);
+    let mut right = Vec::with_capacity(frames);
     for i in 0..frames {
         let phase = TAU * 2.0 * i as f32 / frames as f32;
-        let w = wave_value(p.waveform, phase, p.brightness, p.pulse_width);
         let sub = (phase * 0.5).sin() * (p.sub_mix as f32 / 64.0) * 0.8;
-        data.push(w + sub);
+        let h = (p.brightness as usize).clamp(1, 32);
+        let wl = wave_value(p.waveform, phase, h as u8, p.pulse_width);
+        let wr = wave_value(p.waveform, phase + 0.08, h as u8, p.pulse_width);
+        left.push(wl + sub);
+        right.push(wr + sub);
     }
-    normalize(&mut data, 0.92);
-    data
+    let mut peak = 0.0f32;
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        peak = peak.max(l.abs()).max(r.abs());
+    }
+    let scale = if peak > 1e-6 {
+        (0.92 * std::f32::consts::FRAC_1_SQRT_2) / peak
+    } else {
+        1.0
+    };
+    let mut out = Vec::with_capacity(frames * 2);
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        out.push((l * scale).clamp(-1.0, 1.0));
+        out.push((r * scale).clamp(-1.0, 1.0));
+    }
+    out
 }
 
-fn synth_oneshot(p: &SoundParams) -> Vec<f32> {
+fn synth_oneshot_hd(p: &SoundParams) -> Vec<f32> {
     let ms = p.synth_length_ms.clamp(40, 2000) as f32;
-    let frames = ((ms * SR / 1000.0) as usize).max(32);
-    let mut data = Vec::with_capacity(frames);
-    let mut phase = 0.0f32;
+    let frames = ((ms * HD_SR / 1000.0) as usize).max(128);
+    let mut left = Vec::with_capacity(frames);
+    let mut right = Vec::with_capacity(frames);
+    let mut phase_l = 0.0f32;
+    let mut phase_r = 0.17f32;
     let pitch_start = p.pitch_start as f32;
     let pitch_end = p.pitch_end as f32;
     let pitch_time = p.pitch_time_ms.max(1) as f32;
     let attack = p.attack_ms as f32;
     let decay = p.decay_pct as f32 / 100.0;
+    let h = p.brightness.max(1);
     for i in 0..frames {
         let t = i as f32 / frames as f32;
         let t_ms = t * ms;
@@ -993,25 +1402,45 @@ fn synth_oneshot(p: &SoundParams) -> Vec<f32> {
             pitch_end
         };
         let freq = 261.63 * 2f32.powf(offset / 12.0);
-        phase += TAU * freq / SR;
-        let w = wave_value(p.waveform, phase, p.brightness, p.pulse_width);
-        let sub = (phase * 0.5).sin() * (p.sub_mix as f32 / 64.0) * 0.8;
+        // Subtle +/- 5 cent stereo detune shimmer in Studio HD mode.
+        phase_l += TAU * (freq * 0.9971) / HD_SR;
+        phase_r += TAU * (freq * 1.0029) / HD_SR;
+        let wl = wave_value(p.waveform, phase_l, h, p.pulse_width);
+        let wr = wave_value(p.waveform, phase_r, h, p.pulse_width);
+        let sub = (phase_l * 0.5).sin() * (p.sub_mix as f32 / 64.0) * 0.8;
         let attack_gain = if attack <= 0.0 {
             1.0
         } else {
             (t_ms / attack).min(1.0)
         };
         let decay_gain = (1.0 - decay * t).max(0.0);
-        data.push((w + sub) * attack_gain * decay_gain);
+        let env = attack_gain * decay_gain;
+        left.push((wl + sub) * env);
+        right.push((wr + sub) * env);
     }
-    fade_tail(&mut data, (SR * 0.004) as usize);
-    normalize(&mut data, 0.93);
-    data
+    let tail = (HD_SR * 0.006) as usize;
+    fade_tail(&mut left, tail);
+    fade_tail(&mut right, tail);
+    let mut peak = 0.0f32;
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        peak = peak.max(l.abs()).max(r.abs());
+    }
+    let scale = if peak > 1e-6 {
+        (0.93 * std::f32::consts::FRAC_1_SQRT_2) / peak
+    } else {
+        1.0
+    };
+    let mut out = Vec::with_capacity(frames * 2);
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        out.push((l * scale).clamp(-1.0, 1.0));
+        out.push((r * scale).clamp(-1.0, 1.0));
+    }
+    out
 }
 
-fn drum_oneshot(p: &SoundParams) -> Vec<f32> {
+fn drum_oneshot_hd(p: &SoundParams) -> Vec<f32> {
     let ms = p.drum_length_ms.clamp(30, 1500) as f32;
-    let frames = ((ms * SR / 1000.0) as usize).max(32);
+    let frames = ((ms * HD_SR / 1000.0) as usize).max(128);
     let mut data = Vec::with_capacity(frames);
     let mut phase = 0.0f32;
     let mut r = (p.seed as u32).wrapping_mul(0x9E37_79B1) ^ 0xA341_316C | 1;
@@ -1022,72 +1451,134 @@ fn drum_oneshot(p: &SoundParams) -> Vec<f32> {
     let body_decay = p.drum_body_decay.max(1) as f32;
     let noise_mix = p.noise_mix as f32 / 64.0;
     let noise_decay = p.noise_decay.max(1) as f32;
-    let hp_coef = (p.noise_tone as f32 / 100.0) * 0.92;
+    let hp_coef = (p.noise_tone as f32 / 100.0) * 0.96;
     let click = p.click as f32 / 64.0;
     for i in 0..frames {
-        let t_ms = i as f32 * 1000.0 / SR;
+        let t_ms = i as f32 * 1000.0 / HD_SR;
         let freq = pitch_end + (pitch_start - pitch_end) * (-t_ms / pitch_decay).exp();
-        phase += TAU * freq / SR;
+        phase += TAU * freq / HD_SR;
         let body = phase.sin() * (-t_ms / body_decay).exp();
         let noise = rng(&mut r);
         let hp = noise - hp_prev * hp_coef;
         hp_prev = noise;
         let noise_sig = hp * (-t_ms / noise_decay).exp() * noise_mix * 1.2;
-        let click_sig = rng(&mut r) * (-t_ms / 0.8).exp() * click * 0.8;
-        let attack = (t_ms / 0.6).min(1.0);
+        let click_sig = rng(&mut r) * (-t_ms / 0.5).exp() * click * 0.9;
+        let attack = (t_ms / 0.25).min(1.0);
         data.push((body + noise_sig + click_sig) * attack);
     }
-    fade_tail(&mut data, (SR * 0.004) as usize);
+    fade_tail(&mut data, (HD_SR * 0.004) as usize);
     normalize(&mut data, 0.93);
     data
 }
 
-fn fx_oneshot(p: &SoundParams) -> Vec<f32> {
+fn fx_oneshot_hd(p: &SoundParams) -> Vec<f32> {
     let ms = p.fx_duration_ms.clamp(100, 2000) as f32;
-    let frames = ((ms * SR / 1000.0) as usize).max(32);
-    let mut data = Vec::with_capacity(frames);
+    let frames = ((ms * HD_SR / 1000.0) as usize).max(128);
+    let mut left = Vec::with_capacity(frames);
+    let mut right = Vec::with_capacity(frames);
     let start = p.fx_start_hz.max(1) as f32;
     let end = p.fx_end_hz.max(1) as f32;
     let rising = end >= start;
     let tone_mix = p.fx_tone_mix as f32 / 64.0;
     let filter_open = p.fx_filter as f32 / 100.0;
     let mut phase = 0.0f32;
-    let mut lp = 0.0f32;
-    let mut r = (p.seed as u32).wrapping_mul(0x85EB_CA6B) ^ 0xC2B2_AE35 | 1;
+    let mut lp_l = 0.0f32;
+    let mut lp_r = 0.0f32;
+    let mut r_l = (p.seed as u32).wrapping_mul(0x85EB_CA6B) ^ 0xC2B2_AE35 | 1;
+    let mut r_r = (p.seed as u32).wrapping_mul(0x27D4_EB2D) ^ 0x1656_67B1 | 1;
     for i in 0..frames {
         let t = i as f32 / frames as f32;
         let freq = start * (end / start).powf(t);
-        phase += TAU * freq / SR;
-        let noise = rng(&mut r);
+        phase += TAU * freq / HD_SR;
+        let nl = rng(&mut r_l);
+        let nr = rng(&mut r_r);
         let motion = if rising { t } else { 1.0 - t };
-        let coeff = 0.02 + filter_open * 0.4 * motion;
-        lp += (noise - lp) * coeff;
-        let mixed = phase.sin() * tone_mix + lp * (1.0 - tone_mix) * 1.4;
+        let coeff = (0.006 + filter_open * 0.35 * motion).clamp(0.002, 0.85);
+        lp_l += (nl - lp_l) * coeff;
+        lp_r += (nr - lp_r) * coeff;
+        let tone = phase.sin() * tone_mix;
         let env = if rising {
             t.powf(1.2)
         } else {
             (1.0 - t).powf(1.4)
         };
-        let attack = (t / 0.02).min(1.0);
-        data.push(mixed * env * attack);
+        let attack = (t / 0.015).min(1.0);
+        let g = env * attack;
+        left.push((tone + lp_l * (1.0 - tone_mix) * 1.4) * g);
+        right.push((tone + lp_r * (1.0 - tone_mix) * 1.4) * g);
     }
-    fade_tail(&mut data, (SR * 0.004) as usize);
-    normalize(&mut data, 0.93);
-    data
+    let tail = (HD_SR * 0.006) as usize;
+    fade_tail(&mut left, tail);
+    fade_tail(&mut right, tail);
+    let mut peak = 0.0f32;
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        peak = peak.max(l.abs()).max(r.abs());
+    }
+    let scale = if peak > 1e-6 {
+        (0.93 * std::f32::consts::FRAC_1_SQRT_2) / peak
+    } else {
+        1.0
+    };
+    let mut out = Vec::with_capacity(frames * 2);
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        out.push((l * scale).clamp(-1.0, 1.0));
+        out.push((r * scale).clamp(-1.0, 1.0));
+    }
+    out
 }
 
-/// Generate a playable XM sample from the Sound Lab parameters.
+/// Generate a high-definition 44.1 kHz sample from the Sound Lab parameters.
+///
+/// Synth, FX, and Studio render stereo 44.1 kHz PCM; Drum renders crisp
+/// 44.1 kHz mono PCM; SID and Loom3 store live voice patches with preview PCM.
 pub fn generate_sound(params: &SoundParams, name: &str) -> Sample {
-    let looped = params.model == SoundModel::Synth && params.looped;
+    if params.model == SoundModel::Studio {
+        let mut smp = studio_synth::preview_sample(&params.studio, name);
+        smp.generator = Some(Box::new(params.clone()));
+        return smp;
+    }
+    if matches!(
+        params.model,
+        SoundModel::Synth | SoundModel::Drum | SoundModel::Fx
+    ) {
+        let looped = params.model == SoundModel::Synth && params.looped;
+        let mut smp = match params.model {
+            SoundModel::Synth if params.looped => {
+                let st = synth_looped_hd(params);
+                crate::wav::sample_from_interleaved_stereo_rate(&st, name, Some(HD_SR as u32))
+            }
+            SoundModel::Synth => {
+                let st = synth_oneshot_hd(params);
+                crate::wav::sample_from_interleaved_stereo_rate(&st, name, Some(HD_SR as u32))
+            }
+            SoundModel::Drum => {
+                let mono = drum_oneshot_hd(params);
+                crate::wav::sample_from_f32_rate(&mono, name, Some(HD_SR as u32))
+            }
+            SoundModel::Fx => {
+                let st = fx_oneshot_hd(params);
+                crate::wav::sample_from_interleaved_stereo_rate(&st, name, Some(HD_SR as u32))
+            }
+            _ => unreachable!(),
+        };
+        let len = smp.frames() as u32;
+        smp.volume = 56;
+        smp.panning = 128;
+        smp.loop_start = 0;
+        smp.loop_length = if looped { len } else { 0 };
+        smp.loop_type = if looped {
+            LoopType::Forward
+        } else {
+            LoopType::None
+        };
+        smp.generator = Some(Box::new(params.clone()));
+        return smp;
+    }
     let data = match params.model {
-        SoundModel::Synth if params.looped => synth_looped(params),
-        SoundModel::Synth => synth_oneshot(params),
-        SoundModel::Drum => drum_oneshot(params),
-        SoundModel::Fx => fx_oneshot(params),
         SoundModel::Sid => sid::preview_sample(&params.sid, name).data.to_mono_vec(),
         SoundModel::Acid => acid::preview_sample(&params.acid, name).data.to_mono_vec(),
+        _ => unreachable!(),
     };
-    let len = data.len() as u32;
     Sample {
         name: name.chars().take(22).collect(),
         data: data.into(),
@@ -1096,12 +1587,8 @@ pub fn generate_sound(params: &SoundParams, name: &str) -> Sample {
         panning: 128,
         rel_note: 0,
         loop_start: 0,
-        loop_length: if looped { len } else { 0 },
-        loop_type: if looped {
-            LoopType::Forward
-        } else {
-            LoopType::None
-        },
+        loop_length: 0,
+        loop_type: LoopType::None,
         bits: 16,
         generator: Some(Box::new(params.clone())),
     }
@@ -1131,7 +1618,9 @@ fn read_synth_u16(data: &[u8], pos: &mut usize) -> Result<u16> {
 
 /// Serialize a Sound Lab generator recipe for `.ltstudio` sample metadata.
 pub fn encode_sound_params(params: &SoundParams, out: &mut Vec<u8>) {
-    let version = if params.model == SoundModel::Acid {
+    let version = if params.model == SoundModel::Studio {
+        5
+    } else if params.model == SoundModel::Acid {
         3
     } else {
         1
@@ -1168,12 +1657,17 @@ pub fn encode_sound_params(params: &SoundParams, out: &mut Vec<u8>) {
     if version >= 2 {
         acid::encode_patch(&params.acid, out);
     }
+    if version >= 4 {
+        // Legacy v4 byte previously stored xm_compat; keep slot for round-trip compatibility.
+        out.push(0);
+        studio_synth::encode_patch(&params.studio, out);
+    }
 }
 
 /// Decode a Sound Lab generator recipe written by [`encode_sound_params`].
 pub fn decode_sound_params(data: &[u8], pos: &mut usize) -> Result<SoundParams> {
     let version = read_synth_u8(data, pos)?;
-    if version != 1 && version != 2 && version != 3 {
+    if !matches!(version, 1..=5) {
         return format_err(format!("unsupported Sound Lab recipe version {version}"));
     }
     let model = SoundModel::from_u8(read_synth_u8(data, pos)?)
@@ -1212,6 +1706,15 @@ pub fn decode_sound_params(data: &[u8], pos: &mut usize) -> Result<SoundParams> 
     } else {
         AcidPatch::default()
     };
+    let studio = if version >= 5 {
+        let _legacy_xm_compat = read_synth_u8(data, pos)?;
+        studio_synth::decode_patch(data, pos)?
+    } else if version == 4 {
+        let _legacy_xm_compat = read_synth_u8(data, pos)?;
+        studio_synth::decode_patch_legacy(data, pos)?
+    } else {
+        StudioPatch::default()
+    };
     let mut params = SoundParams {
         model,
         waveform,
@@ -1242,6 +1745,7 @@ pub fn decode_sound_params(data: &[u8], pos: &mut usize) -> Result<SoundParams> 
         seed,
         sid,
         acid,
+        studio,
     };
     // Clamp each value to its documented control range so malformed or
     // newer recipes cannot drive generation outside bounds.
@@ -1473,5 +1977,145 @@ mod tests {
         let mut pos = 0;
         let round = decode_sound_params(&upgraded, &mut pos).unwrap();
         assert_eq!(round, decoded);
+    }
+
+    #[test]
+    fn studio_recipe_roundtrips_two_lfos_and_decodes_legacy_v4() {
+        use crate::model::{StudioLfo, STUDIO_LFO_CUTOFF, STUDIO_LFO_PAN, STUDIO_LFO_PITCH};
+        let mut p = SoundParams::defaults(SoundModel::Studio);
+        p.studio.lfo1 = StudioLfo {
+            waveform: 4,
+            rate: 55,
+            depth: 72,
+            target: STUDIO_LFO_CUTOFF,
+        };
+        p.studio.lfo2 = StudioLfo {
+            waveform: 5,
+            rate: 33,
+            depth: 41,
+            target: STUDIO_LFO_PAN,
+        };
+        let mut out = Vec::new();
+        encode_sound_params(&p, &mut out);
+        assert_eq!(out[0], 5);
+        let mut pos = 0;
+        let decoded = decode_sound_params(&out, &mut pos).unwrap();
+        assert_eq!(pos, out.len());
+        assert_eq!(decoded, p);
+
+        // Both LFOs are exposed as SoundParam controls with display formatting.
+        assert_eq!(p.controls().len(), 25);
+        for param in [
+            SoundParam::StudioLfo1Wave,
+            SoundParam::StudioLfo1Rate,
+            SoundParam::StudioLfo1Depth,
+            SoundParam::StudioLfo1Target,
+            SoundParam::StudioLfo2Wave,
+            SoundParam::StudioLfo2Rate,
+            SoundParam::StudioLfo2Depth,
+            SoundParam::StudioLfo2Target,
+        ] {
+            assert!(p.controls().iter().any(|c| c.param == param), "{param:?}");
+        }
+        let mut q = p.clone();
+        q.set_param(SoundParam::StudioLfo2Target, 21);
+        assert_eq!(q.studio.lfo2.target, 21);
+        q.set_param(SoundParam::StudioLfo1Wave, 4);
+        assert_eq!(q.studio.lfo1.waveform, 4);
+        assert_eq!(format_param(SoundParam::StudioLfo2Target, 21), "Key Track");
+        assert_eq!(format_param(SoundParam::StudioLfo1Wave, 4), "Square");
+        assert_eq!(format_param(SoundParam::StudioLfo1Rate, 100), "20.00Hz");
+        assert_eq!(format_param(SoundParam::StudioLfo1Depth, 72), "72%");
+        assert_eq!(
+            studio_lfo_target_for_param(SoundParam::StudioCutoff),
+            Some(STUDIO_LFO_CUTOFF)
+        );
+        assert_eq!(
+            studio_lfo_param_for_target(STUDIO_LFO_CUTOFF),
+            Some(SoundParam::StudioCutoff)
+        );
+        assert_eq!(
+            studio_lfo_target_for_param(SoundParam::StudioUnison),
+            Some(crate::model::STUDIO_LFO_UNISON)
+        );
+        assert_eq!(studio_lfo_param_for_target(STUDIO_LFO_PITCH), None);
+        assert_eq!(parse_studio_lfo_waveform("saw_down"), Some(3));
+        assert_eq!(parse_studio_lfo_waveform("square"), Some(4));
+        assert_eq!(parse_studio_lfo_target("filter_attack"), Some(22));
+        assert_eq!(parse_studio_lfo_target("Cutoff"), Some(1));
+        assert_eq!(parse_studio_lfo_target("unison detune"), Some(8));
+        assert_eq!(parse_studio_lfo_target("unison"), Some(20));
+
+        // Legacy recipe v4 (33-byte single-LFO patch) still decodes to LFO 1.
+        let mut v4 = out.clone();
+        v4[0] = 4;
+        let studio_start = v4.len() - 38;
+        let new_patch = &out[studio_start..];
+        let mut old_patch = new_patch[..27].to_vec();
+        old_patch.push(40); // old lfo rate
+        old_patch.push(25); // old lfo depth
+        old_patch.push(1); // old target 1 = pitch
+        old_patch.extend_from_slice(&new_patch[35..38]);
+        assert_eq!(old_patch.len(), 33);
+        v4.truncate(studio_start);
+        v4.extend_from_slice(&old_patch);
+        let mut pos = 0;
+        let legacy = decode_sound_params(&v4, &mut pos).unwrap();
+        assert_eq!(pos, v4.len());
+        assert_eq!(legacy.studio.lfo1.rate, 40);
+        assert_eq!(legacy.studio.lfo1.depth, 25);
+        assert_eq!(legacy.studio.lfo1.target, STUDIO_LFO_PITCH);
+        assert_eq!(legacy.studio.lfo2.rate, 20);
+        assert_eq!(legacy.studio.lfo2.depth, 0);
+        assert_eq!(legacy.studio.lfo2.target, 0);
+    }
+
+    #[test]
+    fn studio_preset_bank_includes_lfo_modulated_sounds() {
+        let studio = presets_for_model(SoundModel::Studio);
+        assert!(studio.len() >= 30, "Studio bank: {}", studio.len());
+        let mut modulated = 0usize;
+        let mut dual = 0usize;
+        for &idx in &studio {
+            let p = preset_params(idx);
+            let a = p.studio.lfo1.active();
+            let b = p.studio.lfo2.active();
+            if a || b {
+                modulated += 1;
+            }
+            if a && b {
+                dual += 1;
+            }
+        }
+        assert!(
+            modulated >= 18,
+            "only {modulated} LFO-modulated Studio presets"
+        );
+        assert!(dual >= 8, "only {dual} dual-LFO Studio presets");
+        for name in [
+            "LFO Wobble Bass",
+            "LFO Reese Bass",
+            "Trance Gate Pad",
+            "LFO Sweep Pad",
+            "PWM Motion Strings",
+            "Vibrato Solo Lead",
+            "Siren LFO Lead",
+            "Rotor Organ Keys",
+        ] {
+            let idx = (0..preset_count())
+                .find(|&i| preset_info(i).name == name)
+                .unwrap_or_else(|| panic!("missing preset {name}"));
+            let p = preset_params(idx);
+            assert_eq!(p.model, SoundModel::Studio);
+            assert!(
+                p.studio.lfo1.active() && p.studio.lfo2.active(),
+                "{name} should use both LFOs"
+            );
+            let smp = generate_sound(&p, name);
+            assert!(
+                smp.data.raw().iter().any(|v| v.abs() > 0.05),
+                "{name} should generate audible audio"
+            );
+        }
     }
 }

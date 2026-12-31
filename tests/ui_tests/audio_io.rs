@@ -638,10 +638,10 @@ fn audio_device_picker_opens_from_the_monitor_and_reports_a_muted_switch() {
 #[test]
 fn dropped_song_files_open_like_file_open() {
     let dir = temp_dir("dropsong");
-    loomtrak_studio::save_module(&dir.join("a_song.xm"), &build_demo_song()).unwrap();
+    loomtrak_studio::project::write_project(&dir.join("a_song.xm"), &build_demo_song()).unwrap();
     let mut other = Module::new(8);
     other.name = "b_song".into();
-    loomtrak_studio::save_module(&dir.join("b_song.mod"), &other).unwrap();
+    loomtrak_studio::project::write_project(&dir.join("b_song.mod"), &other).unwrap();
     let wav_path = dir.join("tone.wav");
     let tone: Vec<f32> = (0..2205).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
     loomtrak_studio::wav::write_wav_mono(&wav_path, 22050, &tone).unwrap();
@@ -717,7 +717,7 @@ fn interactive_async_io_loads_songs_and_imports_audio_off_the_ui_thread() {
     let dir = temp_dir("asyncio");
     let mut song = build_demo_song();
     song.name = "async song".into();
-    loomtrak_studio::save_module(&dir.join("song.xm"), &song).unwrap();
+    loomtrak_studio::project::write_project(&dir.join("song.xm"), &song).unwrap();
     let wav_path = dir.join("tone.wav");
     let tone: Vec<f32> = (0..2205).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
     loomtrak_studio::wav::write_wav_mono(&wav_path, 22050, &tone).unwrap();

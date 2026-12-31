@@ -721,7 +721,6 @@ pub enum Action {
     SampleZoomFit,
     /// Scroll a zoomed waveform view left/right by quarter-view steps.
     SampleScroll(i32),
-    ExportMod,
     ExportWav,
     ExportPatternWav,
     RescanMidi,
@@ -865,8 +864,6 @@ pub enum Action {
     SongListSaveProject,
     /// Open song WAV export from the song/title dialog.
     SongListExportWav,
-    /// Open song MOD export from the song/title dialog.
-    SongListExportMod,
     /// Open current-pattern WAV export from the song/title dialog.
     SongListExportPatternWav,
     OpenTutorial,
@@ -915,7 +912,6 @@ pub enum FileMode {
     SaveProject,
     ExportWav,
     ExportPatternWav,
-    ExportMod,
     ExportMidi,
     ImportSample,
     SelectExportDir,

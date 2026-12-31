@@ -120,13 +120,12 @@ fn mixer_and_limiter_state_persist_per_song_in_loomtrak() {
     assert!(app.lock().limiter_enabled());
     assert_eq!(app.lock().module.mixer, MixerState::default());
 
-    // A project with top-level mixer state is reported as project-only data
-    // when saving XM (so the lossless .ltstudio save prompt is offered).
+    // Saving via SaveModule now saves lossless .ltstudio (clears modified).
     app.load_module_from(&p1);
-    let xm = dir.join("mix_a.xm");
-    app.perform_save(xm.clone(), FileMode::SaveModule);
-    assert!(app.module_modified());
-    assert!(app.status_message().unwrap_or("").contains("mixer/limiter"));
+    let saved = dir.join("mix_a.ltstudio");
+    app.perform_save(saved.clone(), FileMode::SaveModule);
+    assert!(!app.module_modified());
+    assert!(saved.exists());
     app.dialog = None;
 }
 

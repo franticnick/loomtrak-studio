@@ -247,10 +247,6 @@ fn collapsed_all_channels_blocks_editing_and_groups_persist_in_projects() {
     loomtrak_studio::project::write_project(&proj, &m).unwrap();
     let (loaded, _) = loomtrak_studio::load_module_with_notes(&proj).unwrap();
     assert_eq!(loaded.channel_groups, m.channel_groups);
-    let xm_path = dir.join("groups.xm");
-    loomtrak_studio::save_module(&xm_path, &m).unwrap();
-    let (xm_loaded, _) = loomtrak_studio::load_module_with_notes(&xm_path).unwrap();
-    assert!(xm_loaded.channel_groups.is_empty());
 }
 
 #[test]

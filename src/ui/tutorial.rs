@@ -16,7 +16,7 @@ pub static STEPS: &[TutorialStep] = &[
         title: "WELCOME TO LOOMTRAK STUDIO",
         body: &[
             "LoomTrak Studio is a modern music tracker studio with legacy tracker support for XM, ProTracker MOD, S3M, IT and SID files. It opens with the built-in Neon Circuit demo so you can hear something immediately.",
-            "The top bar holds transport and the XM-LIN / PT-AMI engine badge. The right sidebar keeps the instrument list, Mixer and Inspector visible on every screen; the area below the deck is the active editor.",
+            "The top bar holds transport controls. The right sidebar keeps the instrument list, Mixer and Inspector visible on every screen; the area below the deck is the active editor.",
             "This tour takes about five minutes. Move with Left/Right or the buttons below. F1 opens visual context help for whatever is on screen (click MANUAL inside F1 for the full key sheet), and Ctrl+T always brings you back here.",
         ],
         try_it: &[
@@ -148,8 +148,8 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "FILES, PROJECTS AND EXPORT",
         body: &[
-            "F9 opens files, F10 saves standard XM. Ctrl+Shift+S saves a native .ltstudio project, which keeps the Song Arranger matrix non-destructively. Ctrl+S quick-saves in the format of the current path. F11 exports the song to WAV, Ctrl+Shift+W exports just the current pattern, and RESCAN (Ctrl+Shift+R) reconnects MIDI devices plugged in after launch.",
-            "Saving XM and exporting MOD flatten active arranger lanes into normal patterns. Ctrl+M exports ProTracker MOD; F11 exports 16-bit stereo WAV on a background thread with a progress bar and a safe Cancel button (Esc). MIDI export writes SMF type 1 for the song, current pattern or selected block; ANALYZE (Ctrl+Shift+A) shows loudness, spectrum, masking, clipping, stems and arrangement feedback.",
+            "F9 opens files; F10 saves a native .ltstudio v3 project, which keeps the Song Arranger matrix, groups, GRID, Sound Lab/Studio/SID recipes and exact stereo PCM non-destructively. Ctrl+Shift+S saves a project copy, Ctrl+S quick-saves to the current path, F11 exports WAV, Ctrl+Shift+W exports just the current pattern, and RESCAN (Ctrl+Shift+R) reconnects MIDI devices.",
+            "XM, MOD, S3M, IT and SID are import/playback formats; 1.0.2 saves everything as native .ltstudio (WAV and MIDI are the sharing exports). F11 exports 16-bit stereo WAV on a background thread with a progress bar and safe Cancel (Esc). MIDI export writes SMF type 1 for the song, current pattern or selected block; ANALYZE (Ctrl+Shift+A) shows loudness, spectrum, masking, clipping, stems and arrangement feedback.",
             "Press I for Song Info: name, author/tracker, format, source path, size, engine, counts and duration. Rename Name and Edit Author live there. Click the song title for song actions (Open, Import SID, New, Save, Save As, Project, Export) plus the folder list. XM stores the 20-char author/tracker field; .ltstudio projects keep it too.",
         ],
         try_it: &[
@@ -162,18 +162,18 @@ pub static STEPS: &[TutorialStep] = &[
         target_label: "ORDERS",
     },
     TutorialStep {
-        title: "DUAL ENGINE AND NEXT STEPS",
+        title: "PITCH MODE AND NEXT STEPS",
         body: &[
-            "The top-bar badge shows XM-LIN (FastTracker II linear periods) or PT-AMI (ProTracker/Amiga periods). Click it, or use Orders > Engine, to switch. XM files load XM-LIN; MOD files load PT-AMI.",
+            "Orders > Pitch switches between LINEAR (equal-semitone linear periods, default and used by XM files) and AMIGA (classic ProTracker/Amiga periods, used by MOD files).",
             "Only the pitch/period math changes: slides, vibrato and tone portamento respond differently because the period table changes. Timing, effects, envelopes, mixer and Jam are identical. Switch while stopped for clean A/B listening.",
             "You have finished the tour! Press F1 for visual context help on any screen or dialog (click MANUAL inside F1 for the full key sheet), or read docs/USER_GUIDE.md for recipes and deeper explanations. Load your own XM/MOD/S3M/IT/SID with F9 (or click the song title and choose IMPORT SID), or keep experimenting with Neon Circuit.",
         ],
         try_it: &[
-            "Click the XM-LIN / PT-AMI badge to compare both engines.",
+            "Toggle Orders > Pitch to compare linear and Amiga periods.",
             "Try Song Info (I) and add an author name.",
             "Save your work with Ctrl+Shift+S (.ltstudio).",
         ],
-        keys: &["XM-LIN / PT-AMI", "F1 Help", "Ctrl+T Tour"],
+        keys: &["Orders > Pitch", "F1 Help", "Ctrl+T Tour"],
         target: None,
         target_label: "",
     },

@@ -221,6 +221,161 @@ impl AgentSession {
         Json::Array(items)
     }
 
+    pub(crate) fn list_audio_files(&self, args: &Json) -> Result<Json, String> {
+        use std::path::{Path, PathBuf};
+
+        const MAX_DEPTH: usize = 8;
+        const MAX_SCAN_ENTRIES: usize = 10_000;
+
+        let dir_str = args
+            .get("dir")
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("missing 'dir' directory path")?;
+        let root = PathBuf::from(dir_str);
+        if !root.is_dir() {
+            return Err(format!("directory not found: {}", root.display()));
+        }
+        let query = args
+            .get("query")
+            .and_then(Json::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty());
+        let ext_filter = match args.get("extension").and_then(Json::as_str) {
+            Some(s) if !s.trim().is_empty() => {
+                let norm = s.trim().trim_start_matches('.').to_ascii_lowercase();
+                if !matches!(norm.as_str(), "wav" | "wave" | "mp3" | "flac") {
+                    return Err(format!(
+                        "unsupported extension '{s}' (use wav|wave|mp3|flac)"
+                    ));
+                }
+                Some(norm)
+            }
+            _ => None,
+        };
+        let recursive = args
+            .get("recursive")
+            .and_then(Json::as_bool)
+            .unwrap_or(true);
+        let limit = args
+            .get("limit")
+            .and_then(Json::as_usize)
+            .unwrap_or(100)
+            .clamp(1, 500);
+        let offset = args.get("offset").and_then(Json::as_usize).unwrap_or(0);
+
+        struct FoundAudio {
+            path: PathBuf,
+            name: String,
+            rel: String,
+            rel_lower: String,
+            ext: String,
+            size_bytes: u64,
+        }
+
+        let mut matches = Vec::new();
+        let mut stack: Vec<(PathBuf, usize)> = vec![(root.clone(), 0)];
+        let mut visited = 0usize;
+        let mut scan_truncated = false;
+
+        fn rel_slash(root: &Path, path: &Path) -> String {
+            let rel = path.strip_prefix(root).unwrap_or(path);
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        }
+
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                visited += 1;
+                if visited > MAX_SCAN_ENTRIES {
+                    scan_truncated = true;
+                    break;
+                }
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                let name_os = entry.file_name();
+                let name = name_os.to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                if ft.is_dir() {
+                    if recursive && depth < MAX_DEPTH {
+                        stack.push((path, depth + 1));
+                    }
+                    continue;
+                }
+                if !ft.is_file() || !crate::audiofile::is_supported_audio_path(&path) {
+                    continue;
+                }
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if let Some(want) = ext_filter.as_deref() {
+                    if ext != want {
+                        continue;
+                    }
+                }
+                let rel = rel_slash(&root, &path);
+                let rel_lower = rel.to_ascii_lowercase();
+                if let Some(q) = query.as_deref() {
+                    if !rel_lower.contains(q) {
+                        continue;
+                    }
+                }
+                let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                matches.push(FoundAudio {
+                    path,
+                    name,
+                    rel,
+                    rel_lower,
+                    ext,
+                    size_bytes,
+                });
+            }
+            if scan_truncated {
+                break;
+            }
+        }
+
+        matches.sort_by(|a, b| a.rel_lower.cmp(&b.rel_lower));
+        let total = matches.len();
+        let page: Vec<Json> = matches
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|f| {
+                Json::obj(vec![
+                    ("path", Json::str(f.path.to_string_lossy().to_string())),
+                    ("name", Json::str(f.name)),
+                    ("relative_path", Json::str(f.rel)),
+                    ("ext", Json::str(f.ext)),
+                    ("size_bytes", Json::int(f.size_bytes as i64)),
+                ])
+            })
+            .collect();
+        let truncated = offset.saturating_add(page.len()) < total;
+
+        Ok(Json::obj(vec![
+            ("dir", Json::str(root.to_string_lossy().to_string())),
+            ("total", Json::int(total as i64)),
+            ("offset", Json::int(offset as i64)),
+            ("limit", Json::int(limit as i64)),
+            ("truncated", Json::Bool(truncated)),
+            ("scan_truncated", Json::Bool(scan_truncated)),
+            ("files", Json::Array(page)),
+        ]))
+    }
+
     pub(crate) fn get_pattern(&self, args: &Json) -> Result<Json, String> {
         let pat_idx = args
             .get("pattern")
@@ -840,5 +995,124 @@ mod tests {
             .unwrap();
         assert_eq!(mix.to_json_string(), again.to_json_string());
         assert_eq!(s.undo_depth(), undo_before);
+    }
+
+    #[test]
+    fn list_audio_files_filters_paginates_and_is_read_only() {
+        let dir =
+            std::env::temp_dir().join(format!("loomtrak_studio_list_audio_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub = dir.join("drums");
+        let hidden = dir.join(".hidden");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(dir.join("pad.flac"), b"flac").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"ignore").unwrap();
+        std::fs::write(sub.join("kick_01.wav"), b"wav1").unwrap();
+        std::fs::write(sub.join("snare_01.MP3"), b"mp31").unwrap();
+        std::fs::write(hidden.join("secret.wav"), b"skip").unwrap();
+
+        let mut s = demo_session();
+        let undo_before = s.undo_depth();
+
+        // Recursive default finds 3 sorted audio files (ignores .txt & .hidden).
+        let res = s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![("dir", Json::str(dir.to_string_lossy().to_string()))]),
+            )
+            .unwrap();
+        assert_eq!(res.get("total").and_then(Json::as_i64), Some(3));
+        assert_eq!(res.get("truncated").and_then(Json::as_bool), Some(false));
+        assert_eq!(
+            res.get("scan_truncated").and_then(Json::as_bool),
+            Some(false)
+        );
+        let rels: Vec<&str> = res
+            .get("files")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(|f| f.get("relative_path").and_then(Json::as_str))
+            .collect();
+        assert_eq!(
+            rels,
+            vec!["drums/kick_01.wav", "drums/snare_01.MP3", "pad.flac"]
+        );
+
+        // Extension + query filters.
+        let wav_only = s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![
+                    ("dir", Json::str(dir.to_string_lossy().to_string())),
+                    ("extension", Json::str("wav")),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(wav_only.get("total").and_then(Json::as_i64), Some(1));
+
+        let by_query = s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![
+                    ("dir", Json::str(dir.to_string_lossy().to_string())),
+                    ("query", Json::str("SNARE")),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(by_query.get("total").and_then(Json::as_i64), Some(1));
+
+        // Non-recursive finds only top-level pad.flac.
+        let flat = s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![
+                    ("dir", Json::str(dir.to_string_lossy().to_string())),
+                    ("recursive", Json::Bool(false)),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(flat.get("total").and_then(Json::as_i64), Some(1));
+
+        // Pagination sets truncated properly.
+        let paged = s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![
+                    ("dir", Json::str(dir.to_string_lossy().to_string())),
+                    ("limit", Json::int(2)),
+                    ("offset", Json::int(0)),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(paged.get("truncated").and_then(Json::as_bool), Some(true));
+        assert_eq!(
+            paged.get("files").and_then(Json::as_array).map(|a| a.len()),
+            Some(2)
+        );
+
+        // Missing directory & invalid extension return errors.
+        assert!(s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![(
+                    "dir",
+                    Json::str(dir.join("missing").to_string_lossy().to_string()),
+                )]),
+            )
+            .is_err());
+        assert!(s
+            .call_tool(
+                "list_audio_files",
+                &Json::obj(vec![
+                    ("dir", Json::str(dir.to_string_lossy().to_string())),
+                    ("extension", Json::str("ogg")),
+                ]),
+            )
+            .is_err());
+
+        assert_eq!(s.undo_depth(), undo_before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

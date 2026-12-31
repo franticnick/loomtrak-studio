@@ -164,11 +164,10 @@ pub(crate) static MESSAGE_KEYS: &[HelpKey] = &[
 // ---------------------------------------------------------------------------
 
 pub(crate) static FILE_OPEN_SUMMARY: &str = "Pick an XM, MOD, S3M, IT, SID or .ltstudio file to load. S3M/IT/SID are converted on load and save as XM. Folders open with Enter or click; unsaved changes are confirmed first.";
-pub(crate) static FILE_SAVE_SUMMARY: &str = "Save the song as standard FastTracker II XM 1.04. Enter a filename; saving over an existing file asks for confirmation.";
-pub(crate) static FILE_PROJECT_SUMMARY: &str = "Save a native .ltstudio project containing the XM data plus the non-destructive Song Arranger matrix.";
+pub(crate) static FILE_SAVE_SUMMARY: &str = "Save the song as a native .ltstudio project. Enter a filename; saving over an existing file asks for confirmation.";
+pub(crate) static FILE_PROJECT_SUMMARY: &str = "Save a native .ltstudio project with every song feature, including the non-destructive Song Arranger matrix.";
 pub(crate) static FILE_WAV_SUMMARY: &str = "Choose the destination filename for a 44.1 kHz 16-bit stereo WAV mixdown. Rendering runs on a background thread with progress.";
 pub(crate) static FILE_PATTERN_WAV_SUMMARY: &str = "Export only the currently selected pattern/order slot as a 44.1 kHz stereo WAV once, using the live master, faders, mute and solo; other orders and arranger lanes are ignored.";
-pub(crate) static FILE_MOD_SUMMARY: &str = "Choose the destination filename for a 4-channel ProTracker MOD export. Conversion limits and warnings are reported afterwards.";
 pub(crate) static FILE_IMPORT_SUMMARY: &str = "Pick one or more WAV, MP3 or FLAC files to import into the selected instrument as new samples, or as new instruments from Add Instrument. Ctrl/Shift-click or Space marks files, Ctrl+A marks all, and GROUP IMPORTED (G) puts imported new instruments in a sidebar group. WAV supports 8/16/24/32-bit PCM and float; stereo files import as stereo.";
 
 pub(crate) static FILE_MIDI_SUMMARY: &str = "Choose the destination .mid filename for a Standard MIDI File type 1 export. The scope (song, pattern or selection) was chosen in the Export MIDI dialog.";

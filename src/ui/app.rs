@@ -12,7 +12,6 @@ use crate::engine::{
     MAX_MASTER_VOLUME,
 };
 use crate::model::*;
-use crate::save_module;
 use crate::starter;
 use crate::synth;
 use crate::wavexport::{self, WavExportHandle, WavExportOutcome};
@@ -818,7 +817,7 @@ impl App {
             Action::Stop => "Stop playback (F8); Shift+F8 = Panic / All Notes Off",
             Action::PauseResume => "Pause or resume playback (P)",
             Action::ToggleRecord => "Arm live note recording while playing (Ctrl+R)",
-            Action::ToggleLinear => "Toggle XM linear vs Amiga period pitch engine",
+            Action::ToggleLinear => "Toggle linear vs Amiga period pitch mode",
             Action::SongList => "Open song actions & folder song list",
             Action::SongPrev => "Previous song in folder (Ctrl+PgUp)",
             Action::SongNext => "Next song in folder (Ctrl+PgDn)",

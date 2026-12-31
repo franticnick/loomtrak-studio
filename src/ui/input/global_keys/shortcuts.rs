@@ -446,10 +446,6 @@ impl App {
                     self.toggle_follow_playback();
                     return true;
                 }
-                Key::M => {
-                    self.open_file_browser(FileMode::ExportMod);
-                    return true;
-                }
                 Key::Z => {
                     if shift {
                         self.do_redo();

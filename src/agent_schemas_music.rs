@@ -250,10 +250,10 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "add_layer",
-            "Add a mixed layer (synth/drum/fx/sid/acid/audio) to an instrument slot without replacing existing layers (up to 16). Generated layers take preset and/or full Sound Lab params (nested synth/drum/fx/sid/acid objects or flat fields) and store an editable generator recipe; audio layers take path (WAV/MP3/FLAC) with loop metadata. Appends by default or inserts at layer index, remaps sample_map, converts legacy SID patches to a SID layer. One undo step (or dry_run).",
+            "Add a mixed layer (synth/drum/fx/sid/acid/studio/audio) to an instrument slot without replacing existing layers (up to 16). Generated layers take preset and/or full Sound Lab params (nested synth/drum/fx/sid/acid/studio objects or flat fields) and store an editable generator recipe; audio layers take path (WAV/MP3/FLAC) with loop metadata. Appends by default or inserts at layer index, remaps sample_map, converts legacy SID patches to a SID layer. One undo step (or dry_run).",
             vec![
                 ("slot", prop("integer", "1-based instrument slot.")),
-                ("type", prop("string", "synth | drum | fx | sid | acid | audio (inferred from preset/path when omitted).")),
+                ("type", prop("string", "synth | drum | fx | sid | acid | studio | audio (inferred from preset/path when omitted).")),
                 ("preset", prop("string", "Optional Sound Lab/SID preset name for generated layers.")),
                 ("path", prop("string", "Audio file path for type:'audio'.")),
                 ("name", prop("string", "Layer name (max 22 chars).")),
@@ -273,11 +273,11 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "edit_layer",
-            "Edit one layer in place (0-based layer index): layer name/volume/panning/finetune/relative_note/loop fields, full Sound Lab generator parameters for synth/drum/fx/sid/acid layers (flat or nested objects), preset application, or convert its type with type/preset/path. Audio PCM edits use edit_sample. One undo step (or dry_run).",
+            "Edit one layer in place (0-based layer index): layer name/volume/panning/finetune/relative_note/loop fields, full Sound Lab generator parameters for synth/drum/fx/sid/acid/studio layers (flat or nested objects), preset application, or convert its type with type/preset/path. Audio PCM edits use edit_sample. One undo step (or dry_run).",
             vec![
                 ("slot", prop("integer", "1-based instrument slot.")),
                 ("layer", prop("integer", "0-based layer index.")),
-                ("type", prop("string", "Optional new layer type: synth | drum | fx | sid | acid | audio.")),
+                ("type", prop("string", "Optional new layer type: synth | drum | fx | sid | acid | studio | audio.")),
                 ("preset", prop("string", "Apply a preset of the layer's model (or new type).")),
                 ("path", prop("string", "Audio path when converting to audio.")),
                 ("name", prop("string", "Layer name.")),
@@ -307,11 +307,11 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "set_layer_type",
-            "Convert a layer to a different type (synth/drum/fx/sid/acid/audio) with optional preset/params/path while keeping layer volume/pan/finetune/relative_note and name. Same as edit_layer with required type; one undo step (or dry_run).",
+            "Convert a layer to a different type (synth/drum/fx/sid/acid/studio/audio) with optional preset/params/path while keeping layer volume/pan/finetune/relative_note and name. Same as edit_layer with required type; one undo step (or dry_run).",
             vec![
                 ("slot", prop("integer", "1-based instrument slot.")),
                 ("layer", prop("integer", "0-based layer index.")),
-                ("type", prop("string", "synth | drum | fx | sid | acid | audio.")),
+                ("type", prop("string", "synth | drum | fx | sid | acid | studio | audio.")),
                 ("preset", prop("string", "Optional preset name.")),
                 ("path", prop("string", "Audio path for type:'audio'.")),
                 ("params", prop("object", "Optional Sound Lab param overrides.")),

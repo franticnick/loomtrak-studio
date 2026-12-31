@@ -43,6 +43,7 @@ fn sample_badge(s: &Sample, pal: &Palette, app: &App) -> (&'static str, Color32)
         Some(SoundModel::Fx) => ("FX", pal.lcyan),
         Some(SoundModel::Sid) => ("SD", pal.lgreen),
         Some(SoundModel::Acid) => ("L3", mapped(app.theme, 0xFF8833)),
+        Some(SoundModel::Studio) => ("ST", mapped(app.theme, 0x55E6FF)),
         None => ("AU", pal.white),
     }
 }
@@ -54,6 +55,7 @@ fn generator_long_label(model: SoundModel) -> &'static str {
         SoundModel::Fx => "FX GENERATOR",
         SoundModel::Sid => "CHIPTUNE / SID",
         SoundModel::Acid => "LOOM3 ACID",
+        SoundModel::Studio => "STUDIO LIVE",
     }
 }
 
@@ -62,6 +64,7 @@ fn generator_color(model: SoundModel, pal: &Palette, app: &App) -> Color32 {
         SoundModel::Synth | SoundModel::Drum | SoundModel::Fx => pal.lcyan,
         SoundModel::Sid => pal.lgreen,
         SoundModel::Acid => mapped(app.theme, 0xFF8833),
+        SoundModel::Studio => mapped(app.theme, 0x55E6FF),
     }
 }
 

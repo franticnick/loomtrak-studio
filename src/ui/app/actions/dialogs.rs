@@ -57,16 +57,11 @@ impl App {
                 self.dialog = None;
                 self.open_file_browser(FileMode::ExportWav);
             }
-            Action::SongListExportMod => {
-                self.dialog = None;
-                self.open_file_browser(FileMode::ExportMod);
-            }
             Action::SongListExportPatternWav => {
                 self.dialog = None;
                 self.open_file_browser(FileMode::ExportPatternWav);
             }
             Action::SaveProject => self.open_file_browser(FileMode::SaveProject),
-            Action::ExportMod => self.open_file_browser(FileMode::ExportMod),
             Action::ExportWav => self.open_file_browser(FileMode::ExportWav),
             Action::ExportPatternWav => self.open_file_browser(FileMode::ExportPatternWav),
             Action::OpenWelcome => self.open_welcome(),

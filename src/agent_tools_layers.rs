@@ -38,8 +38,9 @@ fn parse_model_name(s: &str) -> Result<SoundModel, String> {
         "fx" | "effect" | "sfx" => Ok(SoundModel::Fx),
         "sid" | "chiptune" | "chip" | "c64" => Ok(SoundModel::Sid),
         "acid" | "loom3" | "loom3 acid" | "303" => Ok(SoundModel::Acid),
+        "studio" | "hd" | "supersaw" => Ok(SoundModel::Studio),
         other => Err(format!(
-            "unknown layer type '{other}' (use synth, drum, fx, sid, acid or audio)"
+            "unknown layer type '{other}' (use synth, drum, fx, sid, acid, studio or audio)"
         )),
     }
 }
@@ -51,6 +52,7 @@ fn layer_type_name(model: SoundModel) -> &'static str {
         SoundModel::Fx => "fx",
         SoundModel::Sid => "sid",
         SoundModel::Acid => "acid",
+        SoundModel::Studio => "studio",
     }
 }
 
@@ -354,6 +356,199 @@ fn apply_sid_fields(sid: &mut SidPatch, obj: &Json) -> bool {
     dirty
 }
 
+fn apply_studio_fields(st: &mut crate::model::StudioPatch, obj: &Json) -> bool {
+    let mut dirty = false;
+    let parse_wave = |v: &Json| -> Option<u8> {
+        if let Some(s) = v.as_str() {
+            match s.trim().to_ascii_lowercase().as_str() {
+                "saw" => Some(0),
+                "pulse" | "pls" | "square" | "sqr" => Some(1),
+                "tri" | "triangle" => Some(2),
+                "sin" | "sine" => Some(3),
+                "fold" | "fld" | "fm" => Some(4),
+                _ => None,
+            }
+        } else {
+            v.as_i64().map(|n| n.clamp(0, 4) as u8)
+        }
+    };
+    let parse_fmode = |v: &Json| -> Option<u8> {
+        if let Some(s) = v.as_str() {
+            match s.trim().to_ascii_lowercase().as_str() {
+                "lp" | "lowpass" => Some(0),
+                "bp" | "bandpass" => Some(1),
+                "hp" | "highpass" => Some(2),
+                "notch" | "nch" => Some(3),
+                _ => None,
+            }
+        } else {
+            v.as_i64().map(|n| n.clamp(0, 3) as u8)
+        }
+    };
+    fn parse_lfo_wave(v: &Json) -> Option<u8> {
+        if let Some(s) = v.as_str() {
+            crate::synth::parse_studio_lfo_waveform(s)
+        } else {
+            v.as_i64().map(|n| n.clamp(0, 5) as u8)
+        }
+    }
+    fn parse_lfo_target(v: &Json) -> Option<u8> {
+        if let Some(s) = v.as_str() {
+            crate::synth::parse_studio_lfo_target(s)
+        } else {
+            v.as_i64().map(|n| n.clamp(0, 29) as u8)
+        }
+    }
+    fn apply_lfo(lfo: &mut crate::model::StudioLfo, obj: &Json) -> bool {
+        let mut dirty = false;
+        if let Some(w) = obj.get("waveform").and_then(parse_lfo_wave) {
+            lfo.waveform = w;
+            dirty = true;
+        }
+        if let Some(v) = obj.get("rate").and_then(Json::as_i64) {
+            lfo.rate = v.clamp(0, 100) as u8;
+            dirty = true;
+        }
+        if let Some(v) = obj.get("depth").and_then(Json::as_i64) {
+            lfo.depth = v.clamp(0, 100) as u8;
+            dirty = true;
+        }
+        if let Some(t) = obj.get("target").and_then(parse_lfo_target) {
+            lfo.target = t;
+            dirty = true;
+        }
+        *lfo = lfo.clamped();
+        dirty
+    }
+    macro_rules! u8_field {
+        ($key:literal, $field:ident, $lo:expr, $hi:expr) => {
+            if let Some(v) = obj.get($key).and_then(Json::as_i64) {
+                st.$field = v.clamp($lo, $hi) as u8;
+                dirty = true;
+            }
+        };
+    }
+    macro_rules! i8_field {
+        ($key:literal, $field:ident, $lo:expr, $hi:expr) => {
+            if let Some(v) = obj.get($key).and_then(Json::as_i64) {
+                st.$field = v.clamp($lo, $hi) as i8;
+                dirty = true;
+            }
+        };
+    }
+    if let Some(w) = obj.get("osc1_wave").and_then(parse_wave) {
+        st.osc1_wave = w;
+        dirty = true;
+    }
+    i8_field!("osc1_octave", osc1_octave, -2, 2);
+    u8_field!("osc1_pw", osc1_pw, 5, 95);
+    if let Some(w) = obj.get("osc2_wave").and_then(parse_wave) {
+        st.osc2_wave = w;
+        dirty = true;
+    }
+    i8_field!("osc2_octave", osc2_octave, -2, 2);
+    i8_field!("osc2_detune", osc2_detune, -100, 100);
+    u8_field!("osc2_mix", osc2_mix, 0, 100);
+    u8_field!("osc2_pw", osc2_pw, 5, 95);
+    u8_field!("unison", unison, 1, 5);
+    u8_field!("unison_detune", unison_detune, 0, 100);
+    u8_field!("stereo_spread", stereo_spread, 0, 100);
+    u8_field!("sub_level", sub_level, 0, 100);
+    u8_field!("noise_level", noise_level, 0, 100);
+    if let Some(fm) = obj.get("filter_mode").and_then(parse_fmode) {
+        st.filter_mode = fm;
+        dirty = true;
+    }
+    u8_field!("cutoff", cutoff, 0, 100);
+    u8_field!("resonance", resonance, 0, 100);
+    u8_field!("key_track", key_track, 0, 100);
+    u8_field!("filter_drive", filter_drive, 0, 100);
+    i8_field!("filt_env_amt", filt_env_amt, -100, 100);
+    u8_field!("filt_attack", filt_attack, 0, 100);
+    u8_field!("filt_decay", filt_decay, 0, 100);
+    u8_field!("filt_sustain", filt_sustain, 0, 100);
+    u8_field!("filt_release", filt_release, 0, 100);
+    u8_field!("amp_attack", amp_attack, 0, 100);
+    u8_field!("amp_decay", amp_decay, 0, 100);
+    u8_field!("amp_sustain", amp_sustain, 0, 100);
+    u8_field!("amp_release", amp_release, 0, 100);
+    // Two assignable LFO modulators (nested objects or flat keys).
+    if let Some(o) = obj.get("lfo1").filter(|v| v.as_object().is_some()) {
+        dirty |= apply_lfo(&mut st.lfo1, o);
+    }
+    if let Some(o) = obj.get("lfo2").filter(|v| v.as_object().is_some()) {
+        dirty |= apply_lfo(&mut st.lfo2, o);
+    }
+    for (i, prefix) in [(0usize, "lfo1"), (1usize, "lfo2")] {
+        let mut lfo = if i == 0 { st.lfo1 } else { st.lfo2 };
+        if let Some(w) = obj
+            .get(&format!("{prefix}_waveform"))
+            .and_then(parse_lfo_wave)
+        {
+            lfo.waveform = w;
+            dirty = true;
+        }
+        if let Some(v) = obj.get(&format!("{prefix}_rate")).and_then(Json::as_i64) {
+            lfo.rate = v.clamp(0, 100) as u8;
+            dirty = true;
+        }
+        if let Some(v) = obj.get(&format!("{prefix}_depth")).and_then(Json::as_i64) {
+            lfo.depth = v.clamp(0, 100) as u8;
+            dirty = true;
+        }
+        if let Some(t) = obj
+            .get(&format!("{prefix}_target"))
+            .and_then(parse_lfo_target)
+        {
+            lfo.target = t;
+            dirty = true;
+        }
+        if i == 0 {
+            st.lfo1 = lfo.clamped();
+        } else {
+            st.lfo2 = lfo.clamped();
+        }
+    }
+    // Legacy single-LFO aliases map onto LFO 1.
+    if let Some(v) = obj.get("lfo_rate").and_then(Json::as_i64) {
+        st.lfo1.rate = v.clamp(0, 100) as u8;
+        dirty = true;
+    }
+    if let Some(v) = obj.get("lfo_depth").and_then(Json::as_i64) {
+        st.lfo1.depth = v.clamp(0, 100) as u8;
+        dirty = true;
+    }
+    if let Some(v) = obj.get("lfo_target") {
+        let legacy = if let Some(svn) = v.as_str() {
+            match svn.trim().to_ascii_lowercase().as_str() {
+                "cut" | "cutoff" | "filter" => Some(1u8),
+                "pit" | "pitch" | "vib" => Some(2),
+                "pw" | "pwm" => Some(3),
+                "pan" => Some(4),
+                "off" | "none" => Some(0),
+                _ => crate::synth::parse_studio_lfo_target(svn),
+            }
+        } else {
+            v.as_i64().map(|n| match n {
+                0 => crate::model::STUDIO_LFO_CUTOFF,
+                1 => crate::model::STUDIO_LFO_PITCH,
+                2 => crate::model::STUDIO_LFO_PW_BOTH,
+                3 => crate::model::STUDIO_LFO_PAN,
+                other => other.clamp(0, 29) as u8,
+            })
+        };
+        if let Some(t) = legacy {
+            st.lfo1.target = t;
+            dirty = true;
+        }
+    }
+    u8_field!("glide", glide, 0, 100);
+    i8_field!("tuning", tuning, -24, 24);
+    u8_field!("gain", gain, 0, 100);
+    *st = st.clamped();
+    dirty
+}
+
 fn apply_acid_fields(acid: &mut AcidPatch, obj: &Json) -> bool {
     let mut dirty = false;
     if let Some(v) = obj.get("waveform") {
@@ -436,7 +631,7 @@ fn apply_acid_fields(acid: &mut AcidPatch, obj: &Json) -> bool {
 }
 
 /// Apply full Sound Lab fields from flat keys and/or nested
-/// `synth/drum/fx/sid/acid` objects (also under a `params` object).
+/// `synth/drum/fx/sid/acid/studio` objects (also under a `params` object).
 pub(crate) fn apply_sound_lab_fields(
     params: &mut SoundParams,
     args: &Json,
@@ -601,6 +796,66 @@ pub(crate) fn apply_sound_lab_fields(
             }
             params.acid = acid;
         }
+        SoundModel::Studio => {
+            let mut studio = params.studio;
+            if let Some(obj) = nested("studio") {
+                dirty |= apply_studio_fields(&mut studio, obj);
+            }
+            let mut pairs = Vec::new();
+            for k in [
+                "osc1_wave",
+                "osc1_octave",
+                "osc1_pw",
+                "osc2_wave",
+                "osc2_octave",
+                "osc2_detune",
+                "osc2_mix",
+                "osc2_pw",
+                "unison",
+                "unison_detune",
+                "stereo_spread",
+                "sub_level",
+                "noise_level",
+                "filter_mode",
+                "cutoff",
+                "resonance",
+                "key_track",
+                "filter_drive",
+                "filt_env_amt",
+                "filt_attack",
+                "filt_decay",
+                "filt_sustain",
+                "filt_release",
+                "amp_attack",
+                "amp_decay",
+                "amp_sustain",
+                "amp_release",
+                "lfo1",
+                "lfo2",
+                "lfo1_waveform",
+                "lfo1_rate",
+                "lfo1_depth",
+                "lfo1_target",
+                "lfo2_waveform",
+                "lfo2_rate",
+                "lfo2_depth",
+                "lfo2_target",
+                "lfo_rate",
+                "lfo_depth",
+                "lfo_target",
+                "glide",
+                "tuning",
+                "gain",
+            ] {
+                if let Some(v) = get(k) {
+                    pairs.push((k.to_string(), v.clone()));
+                }
+            }
+            if !pairs.is_empty() {
+                dirty |= apply_studio_fields(&mut studio, &Json::Object(pairs));
+            }
+            params.studio = studio;
+        }
     }
     Ok(dirty)
 }
@@ -614,6 +869,7 @@ pub(crate) fn has_sound_lab_fields(args: &Json) -> bool {
         "sid",
         "acid",
         "loom3",
+        "studio",
         "seed",
         "looped",
         "waveform",
@@ -670,6 +926,42 @@ pub(crate) fn has_sound_lab_fields(args: &Json) -> bool {
         "key_track",
         "accent_decay",
         "sub_level",
+        "osc1_wave",
+        "osc1_octave",
+        "osc1_pw",
+        "osc2_wave",
+        "osc2_octave",
+        "osc2_detune",
+        "osc2_mix",
+        "osc2_pw",
+        "unison",
+        "unison_detune",
+        "stereo_spread",
+        "noise_level",
+        "filter_drive",
+        "filt_env_amt",
+        "filt_attack",
+        "filt_decay",
+        "filt_sustain",
+        "filt_release",
+        "amp_attack",
+        "amp_sustain",
+        "amp_release",
+        "lfo1",
+        "lfo2",
+        "lfo1_waveform",
+        "lfo1_rate",
+        "lfo1_depth",
+        "lfo1_target",
+        "lfo2_waveform",
+        "lfo2_rate",
+        "lfo2_depth",
+        "lfo2_target",
+        "lfo_rate",
+        "lfo_depth",
+        "lfo_target",
+        "glide",
+        "gain",
     ];
     keys.iter().any(|k| args.get(k).is_some())
 }
@@ -896,6 +1188,66 @@ pub(crate) fn generator_params_json(gen: &SoundParams) -> Json {
                     ("accent_decay", Json::int(a.accent_decay as i64)),
                     ("pulse_width", Json::int(a.pulse_width as i64)),
                     ("sub_level", Json::int(a.sub_level as i64)),
+                ]),
+            ));
+        }
+        SoundModel::Studio => {
+            let st = &gen.studio;
+            fields.push((
+                "studio",
+                Json::obj(vec![
+                    ("osc1_wave", Json::int(st.osc1_wave as i64)),
+                    ("osc1_octave", Json::int(st.osc1_octave as i64)),
+                    ("osc1_pw", Json::int(st.osc1_pw as i64)),
+                    ("osc2_wave", Json::int(st.osc2_wave as i64)),
+                    ("osc2_octave", Json::int(st.osc2_octave as i64)),
+                    ("osc2_detune", Json::int(st.osc2_detune as i64)),
+                    ("osc2_mix", Json::int(st.osc2_mix as i64)),
+                    ("osc2_pw", Json::int(st.osc2_pw as i64)),
+                    ("unison", Json::int(st.unison as i64)),
+                    ("unison_detune", Json::int(st.unison_detune as i64)),
+                    ("stereo_spread", Json::int(st.stereo_spread as i64)),
+                    ("sub_level", Json::int(st.sub_level as i64)),
+                    ("noise_level", Json::int(st.noise_level as i64)),
+                    ("filter_mode", Json::int(st.filter_mode as i64)),
+                    ("cutoff", Json::int(st.cutoff as i64)),
+                    ("resonance", Json::int(st.resonance as i64)),
+                    ("key_track", Json::int(st.key_track as i64)),
+                    ("filter_drive", Json::int(st.filter_drive as i64)),
+                    ("filt_env_amt", Json::int(st.filt_env_amt as i64)),
+                    ("filt_attack", Json::int(st.filt_attack as i64)),
+                    ("filt_decay", Json::int(st.filt_decay as i64)),
+                    ("filt_sustain", Json::int(st.filt_sustain as i64)),
+                    ("filt_release", Json::int(st.filt_release as i64)),
+                    ("amp_attack", Json::int(st.amp_attack as i64)),
+                    ("amp_decay", Json::int(st.amp_decay as i64)),
+                    ("amp_sustain", Json::int(st.amp_sustain as i64)),
+                    ("amp_release", Json::int(st.amp_release as i64)),
+                    (
+                        "lfo1",
+                        Json::obj(vec![
+                            ("waveform", Json::int(st.lfo1.waveform as i64)),
+                            ("waveform_name", Json::str(st.lfo1.wave_name())),
+                            ("rate", Json::int(st.lfo1.rate as i64)),
+                            ("depth", Json::int(st.lfo1.depth as i64)),
+                            ("target", Json::int(st.lfo1.target as i64)),
+                            ("target_name", Json::str(st.lfo1.target_name())),
+                        ]),
+                    ),
+                    (
+                        "lfo2",
+                        Json::obj(vec![
+                            ("waveform", Json::int(st.lfo2.waveform as i64)),
+                            ("waveform_name", Json::str(st.lfo2.wave_name())),
+                            ("rate", Json::int(st.lfo2.rate as i64)),
+                            ("depth", Json::int(st.lfo2.depth as i64)),
+                            ("target", Json::int(st.lfo2.target as i64)),
+                            ("target_name", Json::str(st.lfo2.target_name())),
+                        ]),
+                    ),
+                    ("glide", Json::int(st.glide as i64)),
+                    ("tuning", Json::int(st.tuning as i64)),
+                    ("gain", Json::int(st.gain as i64)),
                 ]),
             ));
         }
@@ -1173,7 +1525,7 @@ impl AgentSession {
             } else {
                 if has_sound_lab_fields(args) || preset.is_some() {
                     return Err(format!(
-                        "layer {layer} is an audio layer; use edit_sample to edit its PCM, or pass type:'synth'/'drum'/'fx'/'sid'/'acid' to convert it"
+                        "layer {layer} is an audio layer; use edit_sample to edit its PCM, or pass type:'synth'/'drum'/'fx'/'sid'/'acid'/'studio' to convert it"
                     ));
                 }
                 let smp = &mut next.instruments[slot - 1].samples[layer];
@@ -2453,5 +2805,161 @@ mod tests {
             .automation
             .iter()
             .any(|l| l.channel == 0 && l.param == AutomationParam::Filter));
+    }
+
+    #[test]
+    fn studio_and_extended_sound_lab_fields_are_agent_editable() {
+        let mut s = AgentSession::from_new_song(4);
+        assert!(super::has_sound_lab_fields(&parse(
+            r#"{"osc1_wave":"saw"}"#
+        )));
+        assert!(super::has_sound_lab_fields(&parse(r#"{"amp_release":50}"#)));
+        assert!(super::has_sound_lab_fields(&parse(
+            r#"{"lfo1":{"target":"cutoff"}}"#
+        )));
+
+        // Studio layers accept nested + flat fields and both assignable LFOs.
+        let ins = call(
+            &mut s,
+            "add_layer",
+            r#"{"slot":1,"type":"studio","preset":"Lush Supersaw","name":"Pad",
+                "studio":{"osc1_wave":"saw","osc2_wave":3,"unison":4,"filter_mode":"hp",
+                          "lfo1":{"waveform":"tri","rate":30,"depth":45,"target":"cutoff"},
+                          "lfo2":{"waveform":"random","rate":18,"depth":20,"target":"pan"},
+                          "filt_env_amt":-40,"tuning":-12,"gain":88,"glide":21},
+                "osc2_detune":33}"#,
+        );
+        let l0 = layer(&ins, 0);
+        assert_eq!(l0.get("model").unwrap().as_str(), Some("Studio"));
+        let p = l0.get("params").unwrap();
+        assert_eq!(p.get("model").unwrap().as_str(), Some("studio"));
+        let st = p.get("studio").unwrap();
+        assert_eq!(st.get("osc1_wave").unwrap().as_i64(), Some(0));
+        assert_eq!(st.get("osc2_wave").unwrap().as_i64(), Some(3));
+        assert_eq!(st.get("unison").unwrap().as_i64(), Some(4));
+        assert_eq!(st.get("filter_mode").unwrap().as_i64(), Some(2));
+        let l1 = st.get("lfo1").unwrap();
+        assert_eq!(l1.get("waveform").unwrap().as_i64(), Some(1));
+        assert_eq!(l1.get("rate").unwrap().as_i64(), Some(30));
+        assert_eq!(l1.get("depth").unwrap().as_i64(), Some(45));
+        assert_eq!(l1.get("target").unwrap().as_i64(), Some(1));
+        assert_eq!(l1.get("target_name").unwrap().as_str(), Some("Cutoff"));
+        let l2 = st.get("lfo2").unwrap();
+        assert_eq!(l2.get("waveform").unwrap().as_i64(), Some(5));
+        assert_eq!(l2.get("rate").unwrap().as_i64(), Some(18));
+        assert_eq!(l2.get("depth").unwrap().as_i64(), Some(20));
+        assert_eq!(l2.get("target").unwrap().as_i64(), Some(4));
+        assert_eq!(l2.get("target_name").unwrap().as_str(), Some("Pan"));
+        assert_eq!(st.get("filt_env_amt").unwrap().as_i64(), Some(-40));
+        assert_eq!(st.get("tuning").unwrap().as_i64(), Some(-12));
+        assert_eq!(st.get("gain").unwrap().as_i64(), Some(88));
+        assert_eq!(st.get("glide").unwrap().as_i64(), Some(21));
+        assert_eq!(st.get("osc2_detune").unwrap().as_i64(), Some(33));
+
+        let edited = call(
+            &mut s,
+            "edit_layer",
+            r#"{"slot":1,"layer":0,"osc1_wave":4,"filter_mode":"notch","lfo1_target":"pitch","lfo2":{"depth":35,"target":"resonance"},"amp_release":70}"#,
+        );
+        let st = layer(&edited, 0)
+            .get("params")
+            .unwrap()
+            .get("studio")
+            .unwrap();
+        assert_eq!(st.get("osc1_wave").unwrap().as_i64(), Some(4));
+        assert_eq!(st.get("filter_mode").unwrap().as_i64(), Some(3));
+        assert_eq!(
+            st.get("lfo1").unwrap().get("target").unwrap().as_i64(),
+            Some(2)
+        );
+        assert_eq!(
+            st.get("lfo2").unwrap().get("target").unwrap().as_i64(),
+            Some(5)
+        );
+        assert_eq!(
+            st.get("lfo2").unwrap().get("depth").unwrap().as_i64(),
+            Some(35)
+        );
+        assert_eq!(st.get("amp_release").unwrap().as_i64(), Some(70));
+
+        let nested = call(
+            &mut s,
+            "set_instrument_params",
+            r#"{"slot":1,"layer":0,"params":{"studio":{"osc2_mix":40,"noise_level":12,"filt_release":66,"lfo1":{"waveform":"saw_down","rate":53,"depth":61,"target":"filter_attack"}}}}"#,
+        );
+        let st = layer(&nested, 0)
+            .get("params")
+            .unwrap()
+            .get("studio")
+            .unwrap();
+        assert_eq!(st.get("osc2_mix").unwrap().as_i64(), Some(40));
+        assert_eq!(st.get("noise_level").unwrap().as_i64(), Some(12));
+        assert_eq!(st.get("filt_release").unwrap().as_i64(), Some(66));
+        let l1 = st.get("lfo1").unwrap();
+        assert_eq!(l1.get("waveform").unwrap().as_i64(), Some(3));
+        assert_eq!(l1.get("rate").unwrap().as_i64(), Some(53));
+        assert_eq!(l1.get("depth").unwrap().as_i64(), Some(61));
+        assert_eq!(l1.get("target").unwrap().as_i64(), Some(22));
+        assert_eq!(
+            l1.get("target_name").unwrap().as_str(),
+            Some("Filter Attack")
+        );
+
+        // Extended LOOM3 fields are accepted on add_layer and set_loom3_params.
+        let acid = call(
+            &mut s,
+            "add_layer",
+            r#"{"slot":2,"type":"acid","preset":"Loom3 Classic","name":"Acid",
+                "acid":{"pre_drive":41,"filter_attack":12,"amp_decay":77,"amp_release":33,
+                        "slide_time":61,"key_track":44,"accent_decay":55,"pulse_width":66,"sub_level":28}}"#,
+        );
+        let a = layer(&acid, 0).get("params").unwrap().get("acid").unwrap();
+        assert_eq!(a.get("pre_drive").unwrap().as_i64(), Some(41));
+        assert_eq!(a.get("filter_attack").unwrap().as_i64(), Some(12));
+        assert_eq!(a.get("amp_decay").unwrap().as_i64(), Some(77));
+        assert_eq!(a.get("amp_release").unwrap().as_i64(), Some(33));
+        assert_eq!(a.get("slide_time").unwrap().as_i64(), Some(61));
+        assert_eq!(a.get("key_track").unwrap().as_i64(), Some(44));
+        assert_eq!(a.get("accent_decay").unwrap().as_i64(), Some(55));
+        assert_eq!(a.get("pulse_width").unwrap().as_i64(), Some(66));
+        assert_eq!(a.get("sub_level").unwrap().as_i64(), Some(28));
+
+        let tuned = call(
+            &mut s,
+            "set_loom3_params",
+            r#"{"slot":2,"pre_drive":17,"filter_attack":90,"amp_release":80,"sub_level":64,"pulse_width":30}"#,
+        );
+        let a2 = tuned.get("layers").unwrap().as_array().unwrap()[0]
+            .get("params")
+            .unwrap()
+            .get("acid")
+            .unwrap();
+        assert_eq!(a2.get("pre_drive").unwrap().as_i64(), Some(17));
+        assert_eq!(a2.get("filter_attack").unwrap().as_i64(), Some(90));
+        assert_eq!(a2.get("amp_release").unwrap().as_i64(), Some(80));
+        assert_eq!(a2.get("sub_level").unwrap().as_i64(), Some(64));
+        assert_eq!(a2.get("pulse_width").unwrap().as_i64(), Some(30));
+
+        // Legacy SID patch inspection exposes the newer ring/sync/mod-pitch/legato fields.
+        let sid = call(
+            &mut s,
+            "set_sid_patch",
+            r#"{"slot":3,"waveform":1,"legato":true,"ring_mod":true,"sync":true,"mod_pitch":-5}"#,
+        );
+        let top_sid = sid.get("sid").unwrap();
+        assert_eq!(top_sid.get("legato").unwrap().as_bool(), Some(true));
+        assert_eq!(top_sid.get("ring_mod").unwrap().as_bool(), Some(true));
+        assert_eq!(top_sid.get("sync").unwrap().as_bool(), Some(true));
+        assert_eq!(top_sid.get("mod_pitch").unwrap().as_i64(), Some(-5));
+
+        // Studio presets are discoverable through list_presets.
+        let studio = call(&mut s, "list_presets", r#"{"model":"Studio"}"#);
+        let names: Vec<&str> = studio
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.get("name").and_then(Json::as_str))
+            .collect();
+        assert!(names.contains(&"Lush Supersaw"), "{names:?}");
     }
 }

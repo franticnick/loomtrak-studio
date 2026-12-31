@@ -123,9 +123,8 @@ visible on every screen.
 loomtrak-studio [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.sid|FILE.ltstudio]   Open GUI
 loomtrak-studio render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
 loomtrak-studio info <FILE>                                  Print module metadata (+ S3M/IT/SID import notes)
-loomtrak-studio export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
-loomtrak-studio demo [OUT.xm]                                Write built-in demo XM
-loomtrak-studio samplepack [DIR]                             Export Starter Kit WAVs + starter.xm
+loomtrak-studio demo [OUT.ltstudio]                          Write built-in demo .ltstudio
+loomtrak-studio samplepack [DIR]                             Export Starter Kit WAVs + starter.ltstudio
 loomtrak-studio loop-export <FILE> -o DIR [OPTS]             Export tail-wrapped loop WAV, intro/stems & JSON manifest
 loomtrak-studio variations <PRESET> -o DIR [OPTS]            Export seeded Sound Lab WAV variations & JSON manifest
 loomtrak-studio mcp [--live | --file PATH | --new] [--profile core|full | --compact]  Run stdio MCP server
@@ -185,30 +184,20 @@ envelope summaries.
 ./target/release/loomtrak-studio info assets/demo.xm
 ```
 
-### `loomtrak-studio export-mod`
-
-Export a module as a **4-channel ProTracker MOD** (`-o` / `--output`, default
-input path with `.mod`). Arranger lanes are flattened first; samples convert to
-8-bit; octave folding, 64-row/pattern limits and unsupported-effect warnings are
-printed. The output is validated by the test suite and decodes in libopenmpt.
-
-```bash
-./target/release/loomtrak-studio export-mod song.xm -o song.mod
-```
-
 ### `loomtrak-studio demo`
 
-Write the built-in **Neon Circuit** demo as an XM file (default `demo.xm`).
+Write the built-in **Neon Circuit** demo as a native `.ltstudio` project
+(default `demo.ltstudio`).
 
 ```bash
-./target/release/loomtrak-studio demo demo.xm
+./target/release/loomtrak-studio demo demo.ltstudio
 ```
 
 ### `loomtrak-studio samplepack`
 
 Write the 28-instrument **Starter Kit** to a directory (default
 `starter-kit/`): 28 16-bit 8363 Hz WAV files (`01_kick_tight.wav`,
-`02_kick_deep.wav`, …) plus `starter.xm` with the kit loaded into instruments
+`02_kick_deep.wav`, …) plus `starter.ltstudio` with the kit loaded into instruments
 01–28 and an empty pattern. WAV channel layout follows each sample's PCM:
 mono samples are written as mono WAVs and interleaved stereo samples as stereo
 WAVs (the current Starter Kit sounds are all mono).
@@ -250,18 +239,19 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
   Release builds include `loomtrak-studio_*_arm64.deb` and
   `LoomTrakStudio-*-linux-aarch64.tar.gz`; the GUI defaults to `--scale 1`
   on ARM64, pass `--scale 2` for FullHD.
-- **File formats:** XM 1.04 load/save, ProTracker MOD load and 4-channel export,
-  S3M/IT conversion, C64 PSID (SID) import via the built-in 6502 player,
-  native `.ltstudio` v2 projects (length-prefixed chunks, `SIDR` presence
-  bitmask, atomic writes), WAV/MP3/FLAC audio import
-  and streaming WAV render. Details and limits are in the [Reference](REFERENCE.md).
+- **File formats:** XM 1.04, ProTracker MOD, S3M, IT and C64 PSID (SID)
+  import/playback (XM/MOD/S3M/IT/SID convert to the internal engine with import
+  notes; SID captures live voices via the built-in 6502 player), native
+  `.ltstudio` v3 projects (typed chunks, exact `f32` stereo PCM, atomic writes),
+  WAV/MP3/FLAC audio import and streaming WAV render. Details and limits are in
+  the [Reference](REFERENCE.md).
 
 ---
 
 ## Testing
 
 ```bash
-cargo test --locked      # 588 tests: 364 library unit + 224 UI integration
+cargo test --locked      # 524 tests: 409 library unit + 115 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -269,7 +259,7 @@ cargo build --release
 CI runs `cargo test --locked` on Linux, macOS and Windows on every push and
 pull request to `main` (`.github/workflows/ci.yml`).
 
-The suite covers XM/MOD/WAV parsers and round-trips, WAV/MP3/FLAC audio decode and drop/import-browser flows (multi-select/grouped imports, multi-file drop grouped/separately prompt), S3M/IT/SID import (synthetic S3M/IT plus PSID player capture and export;
+The suite covers XM/MOD/WAV parsers, native `.ltstudio` v3 round-trips, WAV/MP3/FLAC audio decode and drop/import-browser flows (multi-select/grouped imports, multi-file drop grouped/separately prompt), S3M/IT/SID import (synthetic S3M/IT plus PSID player capture and native project persistence;
 modules, IT2.14/2.15 decompression and corrupt-file robustness), pattern
 machinery (loops/delays/breaks/jumps), envelopes and volume/panning behavior, ping-pong
 playback, pattern editing/block operations, Pattern cell click audition with full FX/envelope processing and stopped/paused gating, and the Pattern chord-type drop-up menu, playback follow, dual-engine

@@ -757,7 +757,7 @@ fn draw_context_help_body(
 }
 
 fn draw_full_manual(ui: &mut egui::Ui, pal: &Palette, _sc: f32, mono_fs: f32) {
-    let left_top: [(&str, Color32); 26] = [
+    let left_top: [(&str, Color32); 25] = [
         ("GLOBAL KEYS", pal.yellow),
         ("F1 Help  F2 Pattern  F3 Instr/Layers", pal.lgray),
         ("Space Play/Pause  Shift+Space Restart", pal.lgray),
@@ -780,10 +780,9 @@ fn draw_full_manual(ui: &mut egui::Ui, pal: &Palette, _sc: f32, mono_fs: f32) {
         ("Orders: click=sel, dbl-click=play/jump.", pal.lgray),
         ("Jam: click=queue, Shift+click=launch.", pal.lgray),
         ("", pal.black),
-        ("ENGINE & EXPORT", pal.yellow),
-        ("Badge XM-LIN / PT-AMI or Orders>Engine:", pal.lgray),
-        ("switch XM linear / ProTracker periods.", pal.lgray),
-        ("Ctrl+M exports 4-ch 31-sample MOD.", pal.lgray),
+        ("PITCH MODE", pal.yellow),
+        ("Orders > Pitch switches period math:", pal.lgray),
+        ("linear (default/XM) vs Amiga (MOD).", pal.lgray),
     ];
     let left_more: [(&str, Color32); 14] = [
         ("WINDOW & SIDEBAR", pal.yellow),
@@ -848,7 +847,7 @@ fn draw_full_manual(ui: &mut egui::Ui, pal: &Palette, _sc: f32, mono_fs: f32) {
         ("", pal.black),
         ("FILES & CLI", pal.yellow),
         ("Enter confirm; Backspace parent; Tab.", pal.lgray),
-        ("CLI: render/info/export-mod/demo.", pal.lgray),
+        ("CLI: render/info/demo/samplepack.", pal.lgray),
         ("Ctrl+Shift+M Arranger +S Save .ltstudio", pal.lgray),
     ];
 

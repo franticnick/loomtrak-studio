@@ -4,8 +4,10 @@
 use crate::agent_api::AgentSession;
 use crate::json::Json;
 use crate::model::{
-    AutomationLane, AutomationParam, AutomationPoint, MacroTarget, MacroTargetKind, DUCK_OFF,
-    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS,
+    sanitize_channel_fx_order, AutomationLane, AutomationParam, AutomationPoint, MacroTarget,
+    MacroTargetKind, DEFAULT_CHANNEL_FX_ORDER, DUCK_OFF, FX_STAGE_COUNT, FX_STAGE_DRIVE,
+    FX_STAGE_DUCK, FX_STAGE_EQ, FX_STAGE_HPF, FX_STAGE_LPF, MAX_AUTOMATION_LANES,
+    MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS,
 };
 
 impl AgentSession {
@@ -63,6 +65,15 @@ impl AgentSession {
                     ),
                     ("duck_depth", Json::int(d.depth as i64)),
                     ("duck_release_ms", Json::int(d.release_ms as i64)),
+                    (
+                        "fx_order",
+                        Json::Array(
+                            sanitize_channel_fx_order(m.channel_fx_order[ch])
+                                .iter()
+                                .map(|&s| Json::str(fx_stage_name(s)))
+                                .collect(),
+                        ),
+                    ),
                 ])
             })
             .collect();
@@ -114,6 +125,7 @@ impl AgentSession {
                                     Json::obj(vec![
                                         ("row", Json::int(p.row as i64)),
                                         ("value", Json::int(p.value as i64)),
+                                        ("curve", Json::int(p.curve as i64)),
                                     ])
                                 })
                                 .collect(),
@@ -163,7 +175,7 @@ impl AgentSession {
             (
                 "note",
                 Json::str(
-                    "Channel indices are 0-based. send_a/send_b/filter/duck_depth are 0..100; filter 100 = open; duck_source null = off; release in ms. Automation points use absolute song rows and hold first/last values. Macro target strings: none, mfx:0..11, send_a:ch, send_b:ch, filter:ch, return:0|1, duck:ch.",
+                    "Channel indices are 0-based. send_a/send_b/filter/hpf/drive/duck_depth are 0..100; filter 100 = open, hpf 0 = off, drive 0 = off; eq_low/eq_mid/eq_high are -12..12 dB; duck_source null = off; release in ms; fx_order is a permutation of [duck,lpf,hpf,eq,drive]. Automation points use absolute song rows, hold first/last values, and support segment curve tension (-100..100, 0=linear, +=ease-out, -=ease-in). Macro target strings: none, mfx:0..11, send_a:ch, send_b:ch, filter:ch, return:0|1, duck:ch.",
                 ),
             ),
         ])
@@ -253,6 +265,10 @@ impl AgentSession {
                 }
                 if let Some(v) = item.get("duck_release").and_then(Json::as_i64) {
                     next.channel_duck[ch].release_ms = v.clamp(10, 2000) as u16;
+                    touched = true;
+                }
+                if let Some(v) = item.get("fx_order") {
+                    next.channel_fx_order[ch] = parse_fx_order(v)?;
                     touched = true;
                 }
             }
@@ -412,7 +428,7 @@ impl AgentSession {
                 let param_str = item
                     .get("param")
                     .and_then(Json::as_str)
-                    .ok_or("each lane needs 'param' (volume|pan|filter|pwm)")?;
+                    .ok_or("each lane needs 'param' (volume|pan|filter|pwm|hpf)")?;
                 let param = parse_automation_param(param_str)?;
                 let pts = item
                     .get("points")
@@ -426,15 +442,17 @@ impl AgentSession {
                 }
                 let mut points = Vec::with_capacity(pts.len());
                 for p in pts {
-                    let (row, val_v) = if let Some(pair) = p.as_array() {
-                        if pair.len() != 2 {
-                            return Err("point arrays must be [row, value]".into());
+                    let (row, val_v, curve_v) = if let Some(pair) = p.as_array() {
+                        if pair.len() != 2 && pair.len() != 3 {
+                            return Err(
+                                "point arrays must be [row, value] or [row, value, curve]".into()
+                            );
                         }
                         let r = pair[0]
                             .as_u64()
                             .filter(|&r| r <= u32::MAX as u64)
                             .ok_or("point row must be 0..4294967295")?;
-                        (r, &pair[1])
+                        (r, &pair[1], pair.get(2))
                     } else if let Some(order_v) = p.get("order") {
                         let order = order_v
                             .as_usize()
@@ -473,17 +491,17 @@ impl AgentSession {
                             return Err("computed automation row exceeds u32::MAX".into());
                         }
                         let val = p.get("value").ok_or("point needs 'value'")?;
-                        (abs_row, val)
+                        (abs_row, val, p.get("curve"))
                     } else if let Some(v) = p.get("row") {
                         let r = v
                             .as_u64()
                             .filter(|&r| r <= u32::MAX as u64)
                             .ok_or("point row must be 0..4294967295")?;
                         let val = p.get("value").ok_or("point needs 'value'")?;
-                        (r, val)
+                        (r, val, p.get("curve"))
                     } else {
                         return Err(
-                            "points must be [row, value], {row, value}, or {order, row?, value}"
+                            "points must be [row, value, curve?], {row, value, curve?}, or {order, row?, value, curve?}"
                                 .into(),
                         );
                     };
@@ -493,10 +511,22 @@ impl AgentSession {
                     if !(0..=100).contains(&raw) {
                         return Err(format!("point value {raw} out of range 0..100"));
                     }
+                    let curve = match curve_v {
+                        None | Some(Json::Null) => 0i8,
+                        Some(cv) => {
+                            let c = cv
+                                .as_i64()
+                                .ok_or("point curve must be an integer -100..100")?;
+                            if !(-100..=100).contains(&c) {
+                                return Err(format!("point curve {c} out of range -100..100"));
+                            }
+                            c as i8
+                        }
+                    };
                     points.push(AutomationPoint {
                         row: row as u32,
                         value: raw as u8,
-                        curve: 0,
+                        curve,
                     });
                 }
                 let lane = AutomationLane {
@@ -531,6 +561,64 @@ impl AgentSession {
         self.module = next;
         Ok(self.routing_json())
     }
+}
+
+fn fx_stage_name(stage: u8) -> &'static str {
+    match stage {
+        FX_STAGE_DUCK => "duck",
+        FX_STAGE_LPF => "lpf",
+        FX_STAGE_HPF => "hpf",
+        FX_STAGE_EQ => "eq",
+        FX_STAGE_DRIVE => "drive",
+        _ => "unknown",
+    }
+}
+
+fn parse_fx_stage(s: &str) -> Result<u8, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "duck" | "sidechain" => Ok(FX_STAGE_DUCK),
+        "lpf" | "filter" | "lowpass" => Ok(FX_STAGE_LPF),
+        "hpf" | "highpass" => Ok(FX_STAGE_HPF),
+        "eq" => Ok(FX_STAGE_EQ),
+        "drive" | "drv" => Ok(FX_STAGE_DRIVE),
+        other => Err(format!(
+            "unknown fx_order stage '{other}' (use duck|lpf|hpf|eq|drive)"
+        )),
+    }
+}
+
+fn parse_fx_order(v: &Json) -> Result<[u8; FX_STAGE_COUNT], String> {
+    if let Some(s) = v.as_str() {
+        if s.trim().eq_ignore_ascii_case("default") {
+            return Ok(DEFAULT_CHANNEL_FX_ORDER);
+        }
+        return Err(
+            "fx_order must be 'default' or an array of 5 unique stages [duck,lpf,hpf,eq,drive]"
+                .into(),
+        );
+    }
+    let arr = v.as_array().ok_or(
+        "fx_order must be 'default' or an array of 5 unique stages [duck,lpf,hpf,eq,drive]",
+    )?;
+    if arr.len() != FX_STAGE_COUNT {
+        return Err(format!(
+            "fx_order must contain all {FX_STAGE_COUNT} stages (duck, lpf, hpf, eq, drive)"
+        ));
+    }
+    let mut order = [0u8; FX_STAGE_COUNT];
+    let mut seen = [false; FX_STAGE_COUNT];
+    for (i, entry) in arr.iter().enumerate() {
+        let name = entry
+            .as_str()
+            .ok_or("fx_order entries must be strings (duck|lpf|hpf|eq|drive)")?;
+        let stage = parse_fx_stage(name)?;
+        if seen[stage as usize] {
+            return Err(format!("fx_order contains duplicate stage '{name}'"));
+        }
+        seen[stage as usize] = true;
+        order[i] = stage;
+    }
+    Ok(order)
 }
 
 fn automation_param_name(p: AutomationParam) -> &'static str {
@@ -814,7 +902,11 @@ mod tests {
 
         // Loading a plain XM (no MIXS) resets the session's mixer/limiter.
         let xm = dir.join(format!("loomtrak_studio_mcp_mix_{}.xm", std::process::id()));
-        crate::save_module(&xm, &crate::model::Module::new(4)).unwrap();
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/demo.xm"),
+            &xm,
+        )
+        .unwrap();
         t.call_tool(
             "load_song",
             &Json::obj(vec![("path", Json::str(xm.to_string_lossy().to_string()))]),
@@ -898,6 +990,113 @@ mod tests {
             crate::model::AutomationParam::Hpf
         );
         assert_eq!(s.module.automation[1].points[0].value, 70);
+    }
+
+    #[test]
+    fn set_routing_supports_fx_order_and_automation_curves() {
+        use crate::model::{
+            DEFAULT_CHANNEL_FX_ORDER, FX_STAGE_DRIVE, FX_STAGE_DUCK, FX_STAGE_EQ, FX_STAGE_HPF,
+            FX_STAGE_LPF,
+        };
+        let mut s = crate::agent_api::AgentSession::from_new_song(4);
+        s.module.patterns[0].rows = 32;
+        s.module.patterns.push(crate::model::Pattern::new(64, 4));
+        s.module.orders = vec![0, 1];
+
+        let before = s.undo_depth();
+        s.call_tool(
+            "set_routing",
+            &Json::parse(r#"{"channels":[{"ch":1,"fx_order":["drive","eq","hpf","lpf","duck"]}]}"#)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.undo_depth(), before + 1);
+        assert_eq!(
+            s.module.channel_fx_order[1],
+            [
+                FX_STAGE_DRIVE,
+                FX_STAGE_EQ,
+                FX_STAGE_HPF,
+                FX_STAGE_LPF,
+                FX_STAGE_DUCK
+            ]
+        );
+        let r = s.call_tool("get_routing", &Json::obj(vec![])).unwrap();
+        let fx: Vec<&str> = r.get("channels").and_then(Json::as_array).unwrap()[1]
+            .get("fx_order")
+            .and_then(Json::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(Json::as_str)
+            .collect();
+        assert_eq!(fx, vec!["drive", "eq", "hpf", "lpf", "duck"]);
+
+        // Reset via "default".
+        s.call_tool(
+            "set_routing",
+            &Json::parse(r#"{"channels":[{"ch":1,"fx_order":"default"}]}"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.module.channel_fx_order[1], DEFAULT_CHANNEL_FX_ORDER);
+
+        // Invalid fx_order permutations fail without pushing undo.
+        let undo_now = s.undo_depth();
+        assert!(s
+            .call_tool(
+                "set_routing",
+                &Json::parse(r#"{"channels":[{"ch":1,"fx_order":["drive","eq"]}]}"#).unwrap(),
+            )
+            .is_err());
+        assert!(s
+            .call_tool(
+                "set_routing",
+                &Json::parse(
+                    r#"{"channels":[{"ch":1,"fx_order":["drive","drive","hpf","lpf","duck"]}]}"#,
+                )
+                .unwrap(),
+            )
+            .is_err());
+        assert!(s
+            .call_tool(
+                "set_routing",
+                &Json::parse(
+                    r#"{"channels":[{"ch":1,"fx_order":["drive","eq","hpf","lpf","reverb"]}]}"#,
+                )
+                .unwrap(),
+            )
+            .is_err());
+        assert_eq!(s.undo_depth(), undo_now);
+
+        // Automation curves via tuple, {row,value,curve}, and {order,row,value,curve}.
+        s.call_tool(
+            "set_automation",
+            &Json::parse(
+                r#"{"lanes":[{"ch":0,"param":"filter","points":[[0,10,60],[16,80]]},{"ch":1,"param":"volume","points":[{"row":0,"value":0,"curve":-45},{"order":1,"row":8,"value":100}]}]}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(s.module.automation[0].points[0].curve, 60);
+        assert_eq!(s.module.automation[0].points[1].curve, 0);
+        assert_eq!(s.module.automation[1].points[0].curve, -45);
+        assert_eq!(s.module.automation[1].points[1].row, 40);
+        let r = s.call_tool("get_routing", &Json::obj(vec![])).unwrap();
+        let lane0_pt0 = &r.get("automation").and_then(Json::as_array).unwrap()[0]
+            .get("points")
+            .and_then(Json::as_array)
+            .unwrap()[0];
+        assert_eq!(lane0_pt0.get("curve").and_then(Json::as_i64), Some(60));
+
+        // Out-of-range curve rejects without pushing undo.
+        let undo_now = s.undo_depth();
+        assert!(s
+            .call_tool(
+                "set_automation",
+                &Json::parse(r#"{"lanes":[{"ch":0,"param":"filter","points":[[0,50,150]]}]}"#)
+                    .unwrap(),
+            )
+            .is_err());
+        assert_eq!(s.undo_depth(), undo_now);
     }
 
     #[test]

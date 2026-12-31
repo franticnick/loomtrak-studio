@@ -55,9 +55,8 @@ fn file_mode_tag(mode: FileMode) -> u8 {
         FileMode::SaveProject => 3,
         FileMode::ExportWav => 4,
         FileMode::ExportPatternWav => 5,
-        FileMode::ExportMod => 6,
-        FileMode::ExportMidi => 7,
-        FileMode::ImportSample => 8,
+        FileMode::ExportMidi => 6,
+        FileMode::ImportSample => 7,
         FileMode::SelectExportDir => 9,
     }
 }
@@ -197,9 +196,7 @@ fn read_hidden_entries(dir: &Path, mode: FileMode) -> Vec<FileEntry> {
                     path,
                     is_dir: true,
                 });
-            } else if App::file_matches_mode(mode, &name)
-                || (mode == FileMode::SaveModule && name.to_ascii_lowercase().ends_with(".xm"))
-            {
+            } else if App::file_matches_mode(mode, &name) {
                 files.push(FileEntry {
                     name,
                     path,
@@ -296,11 +293,10 @@ fn file_mode_title(mode: FileMode) -> &'static str {
     match mode {
         FileMode::OpenModule => "OPEN MODULE / PROJECT",
         FileMode::ImportSid => "IMPORT C64 SID FILE",
-        FileMode::SaveModule => "SAVE MODULE AS XM",
+        FileMode::SaveModule => "SAVE SONG",
         FileMode::SaveProject => "SAVE LOOMTRAK STUDIO PROJECT",
         FileMode::ExportWav => "EXPORT SONG TO WAV",
         FileMode::ExportPatternWav => "EXPORT CURRENT PATTERN TO WAV",
-        FileMode::ExportMod => "EXPORT AS PROTRACKER MOD",
         FileMode::ExportMidi => "EXPORT MIDI FILE",
         FileMode::ImportSample => "IMPORT AUDIO SAMPLE",
         FileMode::SelectExportDir => "SELECT EXPORT FOLDER",
@@ -813,7 +809,6 @@ pub(super) fn draw_file_browser(
             | FileMode::SaveProject
             | FileMode::ExportWav
             | FileMode::ExportPatternWav
-            | FileMode::ExportMod
             | FileMode::ExportMidi
     );
     let title = if state.mode == FileMode::ImportSample && state.import_as_new {
@@ -826,10 +821,7 @@ pub(super) fn draw_file_browser(
         FileMode::ImportSid => "Import SID",
         FileMode::ImportSample => "Import",
         FileMode::SaveModule | FileMode::SaveProject => "Save",
-        FileMode::ExportWav
-        | FileMode::ExportPatternWav
-        | FileMode::ExportMod
-        | FileMode::ExportMidi => "Export",
+        FileMode::ExportWav | FileMode::ExportPatternWav | FileMode::ExportMidi => "Export",
         FileMode::SelectExportDir => "Use Folder",
     };
 
@@ -2328,7 +2320,8 @@ pub(super) fn draw_welcome(
                                         .color(pal.lblue),
                                 );
                                 ui.horizontal(|ui| {
-                                    let half = (w0 - 4.0) * 0.5;
+                                    let gap = ui.spacing().item_spacing.x;
+                                    let half = ((w0 - gap) * 0.5).max(0.0);
                                     if bevel_button(
                                         ui,
                                         "Midnight Acid",
@@ -2612,9 +2605,9 @@ pub(super) fn draw_song_info(
                 ui,
                 "Engine",
                 if m.linear() {
-                    "XM linear periods (XM-LIN)"
+                    "Linear periods"
                 } else {
-                    "ProTracker Amiga periods (PT-AMI)"
+                    "Amiga periods"
                 },
                 if m.linear() { pal.lcyan } else { pal.lgreen },
             );
@@ -2930,7 +2923,7 @@ pub(super) fn draw_song_list(
                     ("OPEN... [O]", Action::SongListOpenFile, pal.lcyan),
                     ("NEW SONG [N]", Action::SongListNew, pal.lgreen),
                     ("SAVE [S]", Action::SongListSave, pal.yellow),
-                    ("SAVE AS XM [A]", Action::SongListSaveAs, pal.white),
+                    ("SAVE AS [A]", Action::SongListSaveAs, pal.white),
                 ] {
                     if bevel_button(
                         ui,
@@ -2954,7 +2947,6 @@ pub(super) fn draw_song_list(
                 for (lbl, action, fg) in [
                     ("SAVE PROJECT [P]", Action::SongListSaveProject, pal.yellow),
                     ("EXPORT WAV [W]", Action::SongListExportWav, pal.white),
-                    ("EXPORT MOD [M]", Action::SongListExportMod, pal.white),
                     ("PAT WAV [T]", Action::SongListExportPatternWav, pal.white),
                 ] {
                     if bevel_button(

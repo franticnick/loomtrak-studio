@@ -3,7 +3,8 @@
 //!
 //! Compose and arrange native `.ltstudio` songs in a native GPU editor, with
 //! FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import,
-//! Sound Lab, Live Jam, and XM/MOD/WAV/MIDI export.
+//! Sound Lab (including the built-in Studio synth with dual LFOs), Live Jam,
+//! and WAV/MIDI export.
 
 pub mod acid;
 pub mod agent_api;
@@ -61,6 +62,7 @@ pub mod sample_edit;
 pub mod sid;
 pub mod sidfile;
 pub mod starter;
+pub mod studio_synth;
 pub mod synth;
 pub mod text;
 pub mod timbre;
@@ -128,32 +130,5 @@ pub fn parse_module_bytes(data: &[u8]) -> Result<(Module, Vec<String>)> {
 /// Source format of a module file, judged by its extension (used to decide
 /// whether a quick save may overwrite it in place).
 pub fn path_is_native_save_format(path: &Path) -> bool {
-    path.extension()
-        .map(|e| e.eq_ignore_ascii_case("xm"))
-        .unwrap_or(false)
-        || project::is_project_path(path)
-}
-
-/// Save a module as standard XM. Any Song Arranger lane overrides are
-/// flattened into full patterns/orders first (use `project::write_project` to
-/// keep the non-destructive arranger layer).
-pub fn save_module(path: &Path, module: &Module) -> Result<()> {
-    let mut flat = module
-        .flatten_arrangement()
-        .map_err(Ft2Error::Unsupported)?;
-    // XM has no SID filter/PWM commands; both legacy SID instruments and
-    // layer-format SID recipes export as baked multisamples while `.ltstudio`
-    // keeps the live patch/automation.
-    for ins in &mut flat.instruments {
-        crate::sid::ensure_baked_sid_layers(ins);
-    }
-    for pat in &mut flat.patterns {
-        for cell in &mut pat.cells {
-            if cell.effect == model::FX_SID_PW || cell.effect == model::FX_SID_CUTOFF {
-                cell.effect = 0;
-                cell.param = 0;
-            }
-        }
-    }
-    xm::save_xm(path, &flat)
+    project::is_project_path(path)
 }

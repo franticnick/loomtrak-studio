@@ -36,10 +36,6 @@ fn click_spot(app: &mut App, action: Action) -> bool {
     true
 }
 
-fn ft4_load_mod(path: &std::path::Path) -> Module {
-    loomtrak_studio::modfile::load_mod(path).unwrap()
-}
-
 fn launchkey_cc(controller: u8, value: u8) -> MidiInputEvent {
     MidiInputEvent {
         event: MidiEvent::ControlChange {
@@ -105,7 +101,7 @@ fn tiny_s3m() -> Vec<u8> {
 fn write_test_xm(path: &std::path::Path, name: &str) {
     let mut m = build_demo_song();
     m.name = name.to_string();
-    loomtrak_studio::save_module(path, &m).unwrap();
+    loomtrak_studio::project::write_project(path, &m).unwrap();
 }
 
 #[path = "ui_tests/ai.rs"]

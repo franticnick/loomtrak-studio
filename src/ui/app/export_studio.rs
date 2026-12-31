@@ -16,7 +16,6 @@ use crate::audio_pack::{
 use crate::engine::MixSnapshot;
 use crate::midi_export::{export_midi, MidiExportOptions, MidiExportScope};
 use crate::model::Module;
-use crate::modfile;
 use crate::project::{write_file_atomic, write_project};
 use crate::synth;
 
@@ -64,7 +63,6 @@ pub enum ExportPreset {
     ChannelStems,
     GroupStems,
     SamplePack,
-    Tracker,
     Midi,
     Godot,
     Unity,
@@ -81,7 +79,6 @@ impl ExportPreset {
         Self::ChannelStems,
         Self::GroupStems,
         Self::SamplePack,
-        Self::Tracker,
         Self::Midi,
     ];
 
@@ -100,7 +97,6 @@ impl ExportPreset {
             Self::ChannelStems => "CH STEMS",
             Self::GroupStems => "GRP STEMS",
             Self::SamplePack => "SAMPLE PACK",
-            Self::Tracker => "XM / MOD",
             Self::Midi => "MIDI",
             Self::Godot => "GODOT",
             Self::Unity => "UNITY",
@@ -129,7 +125,6 @@ impl ExportPreset {
             Self::ChannelStems => "Matched-length seamless WAV stem per active channel.",
             Self::GroupStems => "Phase-aligned seamless WAV stem per channel group.",
             Self::SamplePack => "44.1 kHz loop + group stems + MIDI + JSON manifest.",
-            Self::Tracker => "Portable .ltstudio project, XM 1.04, and ProTracker MOD.",
             Self::Midi => "Type-1 Standard MIDI file with exact tracker tempo.",
             Self::Godot => "44.1 kHz intro+loop split, group stems, .import + .gd & JSON.",
             Self::Unity => "48 kHz intro+loop split, group stems, C# loader & JSON.",
@@ -262,8 +257,6 @@ pub struct ExportStudioState {
     pub write_manifest: bool,
     pub emit_engine_helpers: bool,
     pub export_wav: bool,
-    pub export_xm: bool,
-    pub export_mod: bool,
     pub export_midi: bool,
     pub export_project: bool,
     // Sound Lab variation / one-shot pack settings
@@ -299,8 +292,6 @@ impl Default for ExportStudioState {
             write_manifest: false,
             emit_engine_helpers: false,
             export_wav: true,
-            export_xm: false,
-            export_mod: false,
             export_midi: false,
             export_project: false,
             sfx_source: ExportSfxSource::Preset,
@@ -359,8 +350,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::None;
                 self.write_manifest = false;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -372,8 +361,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::None;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -385,8 +372,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Channels;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -398,8 +383,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Groups;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -411,25 +394,12 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Groups;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = true;
                 self.export_project = false;
-            }
-            ExportPreset::Tracker => {
-                self.write_manifest = false;
-                self.export_wav = false;
-                self.export_xm = true;
-                self.export_mod = true;
-                self.export_midi = false;
-                self.export_project = true;
-                self.stem_mode = ExportStemMode::None;
             }
             ExportPreset::Midi => {
                 self.write_manifest = false;
                 self.export_wav = false;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = true;
                 self.export_project = false;
                 self.stem_mode = ExportStemMode::None;
@@ -442,8 +412,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Groups;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -455,8 +423,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Groups;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -468,8 +434,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Groups;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -481,8 +445,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::Groups;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -494,8 +456,6 @@ impl ExportStudioState {
                 self.stem_mode = ExportStemMode::None;
                 self.write_manifest = true;
                 self.export_wav = true;
-                self.export_xm = false;
-                self.export_mod = false;
                 self.export_midi = false;
                 self.export_project = false;
             }
@@ -647,12 +607,6 @@ impl ExportStudioState {
                 if self.export_project {
                     out.push(format!("{pfx}.ltstudio"));
                 }
-                if self.export_xm {
-                    out.push(format!("{pfx}.xm"));
-                }
-                if self.export_mod {
-                    out.push(format!("{pfx}.mod"));
-                }
                 if self.export_midi {
                     out.push(format!("{pfx}.mid"));
                 }
@@ -742,12 +696,6 @@ impl ExportStudioState {
                 let mut extras = Vec::new();
                 if self.export_project {
                     extras.push(".ltstudio".to_string());
-                }
-                if self.export_xm {
-                    extras.push(".xm".to_string());
-                }
-                if self.export_mod {
-                    extras.push(".mod".to_string());
                 }
                 if self.export_midi {
                     if self.range == ExportRange::CurrentPattern {
@@ -943,13 +891,9 @@ impl ExportStudioState {
                             .to_string(),
                     );
                 }
-                if (self.export_xm || self.export_mod || self.export_project)
-                    && self.range != ExportRange::FullSong
-                    && !full_span
-                {
+                if self.export_project && self.range != ExportRange::FullSong && !full_span {
                     notes.push(
-                        ".xm / .mod / .ltstudio always save the full song regardless of range."
-                            .to_string(),
+                        ".ltstudio always saves the full song regardless of range.".to_string(),
                     );
                 }
 
@@ -1262,44 +1206,6 @@ fn run_music_export_core(
         });
         let p = out_dir.join(format!("{pfx}.ltstudio"));
         if let Err(e) = write_project(&p, &module) {
-            return fail_summary(
-                e.to_string(),
-                Some(out_dir),
-                started.elapsed().as_secs_f64(),
-            );
-        }
-        files.push(p);
-    }
-    if st.export_xm {
-        on_progress(ExportProgressSnapshot {
-            stage: "Saving .xm module...".to_string(),
-            current_file: format!("{pfx}.xm"),
-            fraction: 0.97,
-            elapsed_secs: started.elapsed().as_secs_f64(),
-            workers: 1,
-            ..Default::default()
-        });
-        let p = out_dir.join(format!("{pfx}.xm"));
-        if let Err(e) = crate::save_module(&p, &module) {
-            return fail_summary(
-                e.to_string(),
-                Some(out_dir),
-                started.elapsed().as_secs_f64(),
-            );
-        }
-        files.push(p);
-    }
-    if st.export_mod {
-        on_progress(ExportProgressSnapshot {
-            stage: "Saving .mod module...".to_string(),
-            current_file: format!("{pfx}.mod"),
-            fraction: 0.98,
-            elapsed_secs: started.elapsed().as_secs_f64(),
-            workers: 1,
-            ..Default::default()
-        });
-        let p = out_dir.join(format!("{pfx}.mod"));
-        if let Err(e) = modfile::save_mod(&p, &module) {
             return fail_summary(
                 e.to_string(),
                 Some(out_dir),
@@ -1721,39 +1627,121 @@ impl App {
             }
             let idx = self.export_studio.sfx_preset_idx % count;
             let info = synth::preset_info(idx);
-            let params = synth::preset_params(idx);
-            let sample = synth::generate_sound(&params, info.name);
+            let mut params = synth::preset_params(idx);
             {
                 let mut eng = self.lock();
-                eng.stop_preview();
-                eng.preview_raw_sample(sample, 49);
+                if eng.playing && !eng.paused {
+                    eng.stop();
+                } else {
+                    eng.stop_preview();
+                }
+                match params.model {
+                    synth::SoundModel::Sid => {
+                        eng.preview_sid_patch(params.sid, 49, Some(0.85));
+                    }
+                    synth::SoundModel::Acid => {
+                        eng.preview_acid_patch(params.acid, 37, Some(0.85));
+                    }
+                    synth::SoundModel::Studio => {
+                        eng.preview_studio_patch(params.studio, 49, Some(0.85));
+                    }
+                    _ => {
+                        if params.model == synth::SoundModel::Synth && params.looped {
+                            params.looped = false;
+                        }
+                        let sample = synth::generate_sound(&params, info.name);
+                        eng.preview_raw_sample(sample, 49);
+                    }
+                }
             }
             self.sample_preview_active = true;
             self.preview_active = false;
             self.set_status(format!("Preview preset: {}", info.name));
         } else {
-            let slot = self.selected_instrument.saturating_sub(1) as usize;
+            let fallback_slot = {
+                let eng = self.lock();
+                self.export_studio
+                    .sfx_target_slots(&eng.module, self.selected_instrument)
+                    .first()
+                    .copied()
+            };
+            let target_slot = {
+                let preferred = self.selected_instrument.saturating_sub(1) as usize;
+                let eng = self.lock();
+                let preferred_ok = eng.module.instruments.get(preferred).is_some_and(|ins| {
+                    ins.sid.is_some() || ins.samples.iter().any(|s| !s.data.is_empty())
+                });
+                if preferred_ok {
+                    preferred
+                } else {
+                    fallback_slot
+                        .map(|n| n.saturating_sub(1))
+                        .unwrap_or(preferred)
+                }
+            };
+            enum InsAudition {
+                Sid(String, crate::model::SidPatch),
+                Acid(String, crate::model::AcidPatch),
+                Studio(String, crate::model::StudioPatch),
+                Sample(String, crate::model::Sample),
+            }
             let preview = {
                 let eng = self.lock();
-                eng.module.instruments.get(slot).and_then(|ins| {
-                    ins.samples
-                        .first()
-                        .filter(|s| !s.data.is_empty())
-                        .map(|s| (ins.name.clone(), s.clone()))
+                eng.module.instruments.get(target_slot).and_then(|ins| {
+                    if let Some(patch) = ins.sid {
+                        return Some(InsAudition::Sid(ins.name.clone(), patch));
+                    }
+                    let smp = ins.samples.iter().find(|s| !s.data.is_empty())?;
+                    if let Some(gen) = smp.generator.as_deref() {
+                        if gen.model == synth::SoundModel::Acid {
+                            return Some(InsAudition::Acid(ins.name.clone(), gen.acid));
+                        }
+                        if gen.model == synth::SoundModel::Studio {
+                            return Some(InsAudition::Studio(ins.name.clone(), gen.studio));
+                        }
+                    }
+                    let mut clone = smp.clone();
+                    clone.loop_type = crate::model::LoopType::None;
+                    clone.loop_length = 0;
+                    Some(InsAudition::Sample(ins.name.clone(), clone))
                 })
             };
-            let Some((name, sample)) = preview else {
-                self.set_status("Selected instrument has no sample to preview");
+            let Some(audition) = preview else {
+                self.set_status("Selected instrument has no sample or synth patch to preview");
                 return;
             };
-            {
+            let name = {
                 let mut eng = self.lock();
-                eng.stop_preview();
-                eng.preview_raw_sample(sample, 49);
-            }
+                if eng.playing && !eng.paused {
+                    eng.stop();
+                } else {
+                    eng.stop_preview();
+                }
+                match audition {
+                    InsAudition::Sid(name, patch) => {
+                        eng.preview_sid_patch(patch, 49, Some(0.85));
+                        name
+                    }
+                    InsAudition::Acid(name, patch) => {
+                        eng.preview_acid_patch(patch, 37, Some(0.85));
+                        name
+                    }
+                    InsAudition::Studio(name, patch) => {
+                        eng.preview_studio_patch(patch, 49, Some(0.85));
+                        name
+                    }
+                    InsAudition::Sample(name, sample) => {
+                        eng.preview_raw_sample(sample, 49);
+                        name
+                    }
+                }
+            };
             self.sample_preview_active = true;
             self.preview_active = false;
-            self.set_status(format!("Preview instrument {:02X}: {name}", slot + 1));
+            self.set_status(format!(
+                "Preview instrument {:02X}: {name}",
+                target_slot + 1
+            ));
         }
     }
 }

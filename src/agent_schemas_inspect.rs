@@ -34,15 +34,29 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "list_presets",
-            "Search built-in Sound Lab/SID/LOOM3 presets with role, tags, looped/needs_off flags, register hint and plain description (e.g. role=bass, lead, pad, keys, pluck, kick, snare, clap, hat, tom, perc, cymbal, fx).",
+            "Search built-in Sound Lab/SID/LOOM3/Studio presets with role, tags, looped/needs_off flags, register hint and plain description (e.g. role=bass, lead, pad, keys, pluck, kick, snare, clap, hat, tom, perc, cymbal, fx).",
             vec![
                 ("query", prop("string", "Optional case-insensitive filter over name/model/role/tags/description.")),
                 ("role", prop_enum("Optional role filter.", &["bass", "lead", "pad", "keys", "pluck", "kick", "snare", "clap", "hat", "tom", "perc", "cymbal", "fx", "drum", "arp"])),
-                ("model", prop_enum("Optional model filter.", &["Synth", "Drum", "Fx", "Sid", "Acid"])),
+                ("model", prop_enum("Optional model filter.", &["Synth", "Drum", "Fx", "Sid", "Acid", "Studio"])),
                 ("looped", prop("boolean", "Only looped (true) or non-looped (false) presets.")),
                 ("needs_off", prop("boolean", "Only presets that sustain until OFF (true) or one-shots (false).")),
             ],
             vec![],
+        ),
+
+        tool_def(
+            "list_audio_files",
+            "Browse local sample/audio files (.wav, .wave, .mp3, .flac) in a directory so you can pick paths for import_sample or add_layer. Read-only; does not decode audio or modify the song.",
+            vec![
+                ("dir", prop("string", "Directory path to scan.")),
+                ("query", prop("string", "Optional case-insensitive substring filter over filename or relative path.")),
+                ("extension", prop_enum("Optional audio extension filter.", &["wav", "wave", "mp3", "flac"])),
+                ("recursive", prop("boolean", "Scan subdirectories up to depth 8 (default true; skips hidden dirs and symlinks).")),
+                ("limit", prop_int_range("Max files returned (default 100).", 1, 500)),
+                ("offset", prop("integer", "Pagination offset (default 0).")),
+            ],
+            vec!["dir"],
         ),
 
         tool_def(

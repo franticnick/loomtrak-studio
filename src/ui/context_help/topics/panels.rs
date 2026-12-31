@@ -229,7 +229,7 @@ pub(crate) static SONG_LIST_BLOCKS: &[HelpBlock] = &[
 pub(crate) static SONG_LIST_ITEMS: &[HelpItem] = &[
     i("Header", "Song actions + folder picker; opened by clicking the top-bar title (or F1 here); ? opens this help."),
     i("Folder + position", "Current or last folder, row range and supported modules/projects; unsaved songs still list the last folder."),
-    i("Song actions", "OPEN... (O) browses any song; IMPORT SID (D) imports a C64 .sid file; NEW SONG (N), SAVE (S), SAVE AS XM (A), SAVE PROJECT (P), EXPORT WAV / MOD / PAT WAV."),
+    i("Song actions", "OPEN... (O) browses any song; IMPORT SID (D) imports a C64 .sid file; NEW SONG (N), SAVE (S), SAVE AS (A), SAVE PROJECT (P), EXPORT WAV / PAT WAV."),
     i("Song list", "Sorted like the file browser; * marks the loaded song. Click a row or Enter opens it; keeps playing if music was playing."),
     i("Footer actions", "INFO (I) opens Song Info for the loaded song; CLOSE (Esc) dismisses; arrows/PgUp/PgDn/Home/End move selection."),
 ];

@@ -1543,7 +1543,7 @@ pub(super) fn draw_sample_slice(
         ctx,
         "lt_dlg_slice",
         "SLICE SAMPLE",
-        Vec2::new(760.0 * sc, 456.0 * sc),
+        Vec2::new(760.0 * sc, 0.0),
         pal,
         sc,
         true,
@@ -1569,16 +1569,41 @@ pub(super) fn draw_sample_slice(
                 }
                 None => "SOURCE SAMPLE UNAVAILABLE".to_string(),
             };
-            ui.label(
-                egui::RichText::new(src_info)
-                    .font(font_mono(fs - 0.5))
-                    .color(pal.lgray),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(src_info)
+                        .font(font_mono(fs - 0.5))
+                        .color(pal.lgray),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(si) = state.selected_slice {
+                        if let Some(&(sa, sb)) = state.slices.get(si) {
+                            let s_ms = ((sb.saturating_sub(sa)) as f32 / native_rate * 1000.0)
+                                .round() as u32;
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "SLICE {}/{} · {s_ms} ms",
+                                    si + 1,
+                                    state.slices.len()
+                                ))
+                                .font(font_mono(fs - 0.6))
+                                .color(pal.yellow),
+                            );
+                        }
+                    } else if state.slices.len() >= 2 {
+                        ui.label(
+                            egui::RichText::new("Click slice strip to select & audition")
+                                .font(font_ui(fs - 1.1))
+                                .color(mix(pal.lblue, pal.lgray, 0.35)),
+                        );
+                    }
+                });
+            });
 
             // Waveform area with top clickable slice audition strip + stereo-aware body.
             let total_w = ui.available_width();
-            let strip_h = (16.0 * sc).round();
-            let body_h = (118.0 * sc).round();
+            let strip_h = (18.0 * sc).round();
+            let body_h = (136.0 * sc).round();
             let (full_r, _) =
                 ui.allocate_exact_size(Vec2::new(total_w, strip_h + body_h), Sense::hover());
             let strip_r = Rect::from_min_size(full_r.min, Vec2::new(total_w, strip_h));
@@ -1764,6 +1789,8 @@ pub(super) fn draw_sample_slice(
                             );
                             let active = playing_slice == Some(i);
                             let selected = state.selected_slice == Some(i);
+                            let hovered = s_resp.hovered()
+                                && s_resp.hover_pos().is_some_and(|pos| sr.contains(pos));
                             let (bg, border, fg) = if active {
                                 (
                                     pal.select_bg,
@@ -1772,6 +1799,8 @@ pub(super) fn draw_sample_slice(
                                 )
                             } else if selected {
                                 (mix(pal.select_bg, pal.white, 0.14), pal.white, pal.white)
+                            } else if hovered {
+                                (pal.btn_bg_hover, pal.yellow, pal.yellow)
                             } else if i % 2 == 0 {
                                 (mix(pal.scope_bg, pal.blue, 0.25), pal.panel_line, pal.lblue)
                             } else {
@@ -2084,7 +2113,7 @@ pub(super) fn draw_sample_slice(
                     "REMOVE SLICE [Del]",
                     pal,
                     false,
-                    Some(if can_remove { pal.white } else { pal.dgray }),
+                    Some(if can_remove { pal.lred } else { pal.dgray }),
                     None,
                     Vec2::new(146.0 * sc, bh),
                     fs - 0.8,
@@ -2174,8 +2203,8 @@ pub(super) fn draw_sample_slice(
                     apply_label,
                     pal,
                     state.valid,
-                    Some(if state.valid { pal.lgreen } else { pal.dgray }),
-                    None,
+                    Some(if state.valid { pal.black } else { pal.dgray }),
+                    state.valid.then_some(pal.lgreen),
                     Vec2::new(260.0 * sc, bh + 2.0),
                     fs - 0.5,
                 )
@@ -2183,6 +2212,22 @@ pub(super) fn draw_sample_slice(
                     && state.valid
                 {
                     *act = Some(Action::SliceConfirm);
+                }
+                if let Some(si) = state.selected_slice {
+                    if bevel_button(
+                        ui,
+                        &format!("PLAY SLICE {}", si + 1),
+                        pal,
+                        false,
+                        Some(pal.lcyan),
+                        None,
+                        Vec2::new(112.0 * sc, bh + 2.0),
+                        fs - 0.6,
+                    )
+                    .clicked()
+                    {
+                        pick_slice = Some(si);
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if bevel_button(

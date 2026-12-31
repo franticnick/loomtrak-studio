@@ -21,6 +21,7 @@ fn model_tag(model: SoundModel) -> (&'static str, u32) {
         SoundModel::Fx => ("FX ", 0xFF6EE6),
         SoundModel::Sid => ("SID", 0x55FF7A),
         SoundModel::Acid => ("303", 0xFF6464),
+        SoundModel::Studio => ("STU", 0x55E6FF),
     }
 }
 
@@ -221,6 +222,11 @@ pub fn draw_export_screen(
     let mut browse_dir = false;
     let mut open_folder: Option<std::path::PathBuf> = None;
     let mut preview_sfx = false;
+    let mut stop_preview_sfx = false;
+    let sfx_preview_running = eng.raw_preview_active()
+        || eng.sid_preview_active()
+        || eng.acid_preview_active()
+        || eng.studio_preview_active();
 
     egui::ScrollArea::vertical()
         .id_salt("lt_export_left")
@@ -334,16 +340,6 @@ pub fn draw_export_screen(
                         let st = &mut app.export_studio;
                         if toggle_pill(ui, "WAV", st.export_wav, pal, 52.0 * sc, bh, fs - 0.6) {
                             st.export_wav = !st.export_wav;
-                            st.preset = ExportPreset::Custom;
-                            dirty = true;
-                        }
-                        if toggle_pill(ui, "XM", st.export_xm, pal, 48.0 * sc, bh, fs - 0.6) {
-                            st.export_xm = !st.export_xm;
-                            st.preset = ExportPreset::Custom;
-                            dirty = true;
-                        }
-                        if toggle_pill(ui, "MOD", st.export_mod, pal, 52.0 * sc, bh, fs - 0.6) {
-                            st.export_mod = !st.export_mod;
                             st.preset = ExportPreset::Custom;
                             dirty = true;
                         }
@@ -705,17 +701,25 @@ pub fn draw_export_screen(
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if bevel_button(
                                 ui,
-                                "PREVIEW",
+                                if sfx_preview_running { "STOP" } else { "PREVIEW" },
                                 pal,
-                                false,
-                                Some(pal.lgreen),
+                                sfx_preview_running,
+                                Some(if sfx_preview_running {
+                                    pal.yellow
+                                } else {
+                                    pal.lgreen
+                                }),
                                 None,
                                 Vec2::new(72.0 * sc, bh),
                                 fs - 0.8,
                             )
                             .clicked()
                             {
-                                preview_sfx = true;
+                                if sfx_preview_running {
+                                    stop_preview_sfx = true;
+                                } else {
+                                    preview_sfx = true;
+                                }
                             }
                         });
                     });
@@ -792,17 +796,25 @@ pub fn draw_export_screen(
                                     |ui| {
                                         if bevel_button(
                                             ui,
-                                            "PREVIEW",
+                                            if sfx_preview_running { "STOP" } else { "PREVIEW" },
                                             pal,
-                                            false,
-                                            Some(pal.lgreen),
+                                            sfx_preview_running,
+                                            Some(if sfx_preview_running {
+                                                pal.yellow
+                                            } else {
+                                                pal.lgreen
+                                            }),
                                             None,
                                             Vec2::new(72.0 * sc, bh),
                                             fs - 0.8,
                                         )
                                         .clicked()
                                         {
-                                            preview_sfx = true;
+                                            if sfx_preview_running {
+                                                stop_preview_sfx = true;
+                                            } else {
+                                                preview_sfx = true;
+                                            }
                                         }
                                     },
                                 );
@@ -1526,6 +1538,10 @@ pub fn draw_export_screen(
 
     if preview_sfx {
         app.export_preview_sfx_preset();
+        dirty = true;
+    } else if stop_preview_sfx {
+        app.lock().stop_preview();
+        app.sample_preview_active = false;
         dirty = true;
     }
     if cancel_export {

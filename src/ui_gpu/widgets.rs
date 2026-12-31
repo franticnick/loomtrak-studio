@@ -4,7 +4,8 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
 use crate::engine::SCOPE_LEN;
-use crate::model::{Envelope, Instrument, Pcm, Storage};
+use crate::model::{Envelope, Instrument, Pcm, Sample, Storage};
+use crate::synth::{SoundModel, SoundParams};
 use crate::ui::grid_icons::GridIcon;
 use crate::ui::layout::{env_graph_ticks, env_point_px};
 use crate::ui::visualizer::SPECTRUM_BARS;
@@ -601,6 +602,25 @@ pub fn draw_spectrum_bars(
 pub fn draw_env_preview(p: &egui::Painter, rect: Rect, ins: &Instrument, pal: &Palette) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
     p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    // Quiet grid and midline so empty/disabled envelopes still read as a graph.
+    for k in 1..4 {
+        let x = rect.min.x + rect.width() * (k as f32 / 4.0);
+        p.line_segment(
+            [
+                Pos2::new(x, rect.min.y + 1.0),
+                Pos2::new(x, rect.max.y - 1.0),
+            ],
+            Stroke::new(1.0_f32, mix(pal.scope_bg, pal.panel_line, 0.22)),
+        );
+    }
+    let mid_y = rect.center().y;
+    p.line_segment(
+        [
+            Pos2::new(rect.min.x + 1.0, mid_y),
+            Pos2::new(rect.max.x - 1.0, mid_y),
+        ],
+        Stroke::new(1.0_f32, mix(pal.scope_bg, pal.panel_line, 0.28)),
+    );
     let max_tick = env_graph_ticks(ins);
     let draw_one = |env: &Envelope, color: Color32| {
         if env.points.is_empty() {
@@ -623,15 +643,539 @@ pub fn draw_env_preview(p: &egui::Painter, rect: Rect, ins: &Instrument, pal: &P
                 Pos2::new(px as f32, py as f32)
             })
             .collect();
+        if env.enabled() && pts.len() >= 2 {
+            fill_curve_strip(p, &pts, rect.max.y - 1.0, c, 28);
+        }
         if pts.len() >= 2 {
             p.add(egui::Shape::line(pts.clone(), Stroke::new(1.2_f32, c)));
         }
         for pt in pts {
-            p.rect_filled(Rect::from_center_size(pt, Vec2::splat(3.5)), 0.0, c);
+            p.rect_filled(Rect::from_center_size(pt, Vec2::splat(3.0)), 0.0, c);
         }
     };
     draw_one(&ins.vol_env, pal.lgreen);
     draw_one(&ins.pan_env, pal.yellow);
+}
+
+/// Fill the area between a polyline and a baseline with a non-overlapping
+/// triangle-strip mesh (safe for concave curves and translucent colours).
+fn fill_curve_strip(p: &egui::Painter, pts: &[Pos2], baseline_y: f32, color: Color32, alpha: u8) {
+    if pts.len() < 2 || alpha == 0 {
+        return;
+    }
+    let fc = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+    let mut mesh = egui::epaint::Mesh::default();
+    let vertex = |pos: Pos2| egui::epaint::Vertex {
+        pos,
+        uv: egui::epaint::WHITE_UV,
+        color: fc,
+    };
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b.x <= a.x {
+            continue;
+        }
+        let base = mesh.vertices.len() as u32;
+        mesh.vertices.push(vertex(Pos2::new(a.x, baseline_y)));
+        mesh.vertices.push(vertex(a));
+        mesh.vertices.push(vertex(b));
+        mesh.vertices.push(vertex(Pos2::new(b.x, baseline_y)));
+        mesh.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    if !mesh.indices.is_empty() {
+        p.add(egui::Shape::mesh(mesh));
+    }
+}
+
+fn model_wave_short(params: &SoundParams) -> &'static str {
+    match params.model {
+        SoundModel::Synth => match params.waveform {
+            0 => "SIN",
+            1 => "TRI",
+            2 => "SAW",
+            3 => "SQR",
+            _ => "PLS",
+        },
+        SoundModel::Acid => {
+            if params.acid.waveform == 0 {
+                "SAW"
+            } else {
+                "SQR"
+            }
+        }
+        _ => "",
+    }
+}
+
+/// Compact adaptive preview of the selected layer's generator model. Mirrors
+/// the Sound Lab graph, scaled down for the deck's INSTRUMENT display well.
+pub fn draw_model_preview(
+    p: &egui::Painter,
+    rect: Rect,
+    params: &SoundParams,
+    accent: Color32,
+    pal: &Palette,
+    sc: f32,
+) {
+    let cp = &p.with_clip_rect(rect);
+    cp.rect_filled(rect, 0.0, pal.scope_bg);
+    cp.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    if rect.width() < 24.0 || rect.height() < 20.0 {
+        return;
+    }
+    let label_h = (10.0 * sc).clamp(9.0, 12.0);
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.min.x + 2.0, rect.min.y + label_h),
+        Pos2::new(rect.max.x - 2.0, rect.max.y - 2.0),
+    );
+    if inner.width() < 4.0 || inner.height() < 4.0 {
+        return;
+    }
+    let pt = |t: f32, y: f32| {
+        Pos2::new(
+            inner.min.x + t.clamp(0.0, 1.0) * inner.width(),
+            inner.max.y - y.clamp(0.0, 1.0) * inner.height(),
+        )
+    };
+    let n = 56usize;
+    let tau = std::f32::consts::TAU;
+    let draw = |pts: &[Pos2], col: Color32, fill: u8| {
+        if pts.len() < 2 {
+            return;
+        }
+        if fill > 0 {
+            fill_curve_strip(cp, pts, inner.max.y, col, fill);
+        }
+        cp.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.15_f32, col)));
+    };
+
+    let (label, detail) = match params.model {
+        SoundModel::Synth if params.looped => {
+            let loop_n = n;
+            let mut raw = Vec::with_capacity(loop_n + 1);
+            for i in 0..=loop_n {
+                let t = i as f32 / loop_n as f32;
+                let phase = t * tau * 2.0;
+                let main = crate::synth::wave_value(
+                    params.waveform,
+                    phase,
+                    params.brightness,
+                    params.pulse_width,
+                );
+                let sub = (phase * 0.5).sin() * (params.sub_mix as f32 / 64.0) * 0.8;
+                raw.push(main + sub);
+            }
+            let peak = raw.iter().fold(0.0f32, |a, &v| a.max(v.abs())).max(1e-6);
+            let pts: Vec<Pos2> = raw
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| {
+                    pt(
+                        i as f32 / loop_n as f32,
+                        0.5 + (v / peak * 0.44).clamp(-0.46, 0.46),
+                    )
+                })
+                .collect();
+            draw(&pts, accent, 34);
+            (
+                "SYNTH".to_string(),
+                format!(
+                    "{} H{} SUB{}",
+                    model_wave_short(params),
+                    params.brightness,
+                    params.sub_mix
+                ),
+            )
+        }
+        SoundModel::Synth => {
+            let ms = params.synth_length_ms.max(40) as f32;
+            let atk = (params.attack_ms as f32 / ms).clamp(0.0, 0.85);
+            let dec = params.decay_pct as f32 / 100.0;
+            let pt_ms = params.pitch_time_ms.max(1) as f32;
+            let mut amp = Vec::with_capacity(n + 1);
+            let mut pit = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let a = if atk <= 0.001 {
+                    1.0
+                } else {
+                    (t / atk).min(1.0)
+                };
+                amp.push(pt(t, a * (1.0 - dec * t).max(0.0)));
+                let k = (-(t * ms) / pt_ms).exp();
+                let st = params.pitch_end as f32
+                    + (params.pitch_start as f32 - params.pitch_end as f32) * k;
+                pit.push(pt(t, 0.5 + (st / 48.0).clamp(-0.48, 0.48)));
+            }
+            draw(&pit, pal.yellow, 0);
+            draw(&amp, accent, 34);
+            (
+                "SYNTH".to_string(),
+                format!("{} {}ms", model_wave_short(params), params.synth_length_ms),
+            )
+        }
+        SoundModel::Drum => {
+            let ms = params.drum_length_ms.max(30) as f32;
+            let bd = params.drum_body_decay.max(1) as f32;
+            let nd = params.noise_decay.max(1) as f32;
+            let pd = params.drum_pitch_decay.max(1) as f32;
+            let nm = (params.noise_mix as f32 / 100.0).clamp(0.0, 1.0);
+            let mut body = Vec::with_capacity(n + 1);
+            let mut noise = Vec::with_capacity(n + 1);
+            let mut pitch = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let tm = t * ms;
+                body.push(pt(t, (-tm / bd).exp()));
+                noise.push(pt(t, (-tm / nd).exp() * nm));
+                pitch.push(pt(t, (-tm / pd).exp() * 0.9 + 0.05));
+            }
+            draw(&noise, pal.lmagenta, 20);
+            draw(&pitch, pal.yellow, 0);
+            draw(&body, accent, 34);
+            (
+                "DRUM".to_string(),
+                format!("N{}% B{}", params.noise_mix, params.drum_body_decay),
+            )
+        }
+        SoundModel::Fx => {
+            let rising = params.fx_end_hz >= params.fx_start_hz;
+            let fo = params.fx_filter as f32 / 100.0;
+            let mut env = Vec::with_capacity(n + 1);
+            let mut flt = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let e = if rising {
+                    t.powf(1.2)
+                } else {
+                    (1.0 - t).powf(1.4)
+                };
+                env.push(pt(t, e * (t / 0.03).min(1.0)));
+                let motion = if rising { t } else { 1.0 - t };
+                flt.push(pt(t, 0.1 + 0.85 * fo * motion));
+            }
+            draw(&flt, pal.yellow, 0);
+            draw(&env, accent, 34);
+            (
+                "FX".to_string(),
+                format!("{}>{}Hz", params.fx_start_hz, params.fx_end_hz),
+            )
+        }
+        SoundModel::Sid => {
+            let s = &params.sid;
+            let a = (s.attack as f32 / 15.0) * 0.25 + 0.02;
+            let d = (s.decay as f32 / 15.0) * 0.25 + 0.04;
+            let sus = s.sustain as f32 / 15.0;
+            let r = (s.release as f32 / 15.0) * 0.22 + 0.04;
+            let hold = (1.0 - (a + d + r)).max(0.12);
+            let env = [
+                pt(0.0, 0.0),
+                pt(a, 1.0),
+                pt(a + d, sus),
+                pt(a + d + hold, sus),
+                pt(1.0, 0.0),
+            ];
+            let cut = s.cutoff as f32 / 2047.0;
+            let res = s.resonance as f32 / 15.0;
+            let mut fr = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let x = i as f32 / n as f32;
+                let diff = x - cut;
+                let peak = (-((diff * 9.0).powi(2))).exp() * res * 0.35;
+                let y = if diff <= 0.0 {
+                    0.55
+                } else {
+                    (0.55 - diff * 1.4).max(0.04)
+                };
+                fr.push(pt(x, (y + peak).clamp(0.0, 0.96)));
+            }
+            draw(&fr, pal.yellow, 0);
+            draw(&env, accent, 34);
+            (
+                "SID".to_string(),
+                format!(
+                    "{}{} C{}",
+                    if s.model == 0 { "6581" } else { "8580" },
+                    if s.clock == 0 { "P" } else { "N" },
+                    s.cutoff
+                ),
+            )
+        }
+        SoundModel::Acid => {
+            let a = &params.acid;
+            let atk = (a.filter_attack as f32 / 100.0) * 0.14 + 0.01;
+            let dec = (a.decay as f32 / 100.0) * 0.65 + 0.08;
+            let cut = a.cutoff as f32 / 100.0;
+            let res = a.resonance as f32 / 100.0;
+            let env_m = a.env_mod as f32 / 100.0;
+            let mut fenv = Vec::with_capacity(n + 1);
+            let mut resp = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let e = if t < atk {
+                    t / atk
+                } else {
+                    (-(t - atk) / dec).exp()
+                };
+                fenv.push(pt(t, (cut * 0.45 + e * env_m * 0.55).clamp(0.02, 0.98)));
+                let diff = t - cut;
+                let peak = (-((diff * 10.0).powi(2))).exp() * res * 0.42;
+                let base = if diff <= 0.0 {
+                    0.5
+                } else {
+                    (0.5 - diff * 1.8).max(0.03)
+                };
+                resp.push(pt(t, (base + peak).clamp(0.0, 0.96)));
+            }
+            draw(&resp, pal.yellow, 0);
+            draw(&fenv, accent, 34);
+            (
+                "LOOM3".to_string(),
+                format!(
+                    "{} C{} R{}",
+                    model_wave_short(params),
+                    a.cutoff,
+                    a.resonance
+                ),
+            )
+        }
+        SoundModel::Studio => {
+            let st = &params.studio;
+            let cut = st.cutoff as f32 / 100.0;
+            let res = st.resonance as f32 / 100.0;
+            let mut resp = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let x = i as f32 / n as f32;
+                let diff = x - cut;
+                let q_peak = (-((diff * 10.0).powi(2))).exp() * res * 0.38;
+                let base = match st.filter_mode {
+                    0 => {
+                        if diff <= 0.0 {
+                            0.62
+                        } else {
+                            (0.62 - diff * 1.9).max(0.04)
+                        }
+                    }
+                    1 => (-(diff * 6.5).powi(2)).exp() * 0.72 + 0.04,
+                    2 => {
+                        if diff >= 0.0 {
+                            0.62
+                        } else {
+                            (0.62 + diff * 1.9).max(0.04)
+                        }
+                    }
+                    _ => 0.62 - (-(diff * 9.0).powi(2)).exp() * 0.56,
+                };
+                resp.push(pt(x, (base + q_peak).clamp(0.02, 0.96)));
+            }
+            let a = (st.amp_attack as f32 / 100.0) * 0.24 + 0.015;
+            let d = (st.amp_decay as f32 / 100.0) * 0.24 + 0.04;
+            let sus = st.amp_sustain as f32 / 100.0;
+            let r = (st.amp_release as f32 / 100.0) * 0.22 + 0.04;
+            let hold = (1.0 - (a + d + r)).max(0.14);
+            let env = [
+                pt(0.0, 0.0),
+                pt(a, 0.92),
+                pt(a + d, sus * 0.92),
+                pt(a + d + hold, sus * 0.92),
+                pt(1.0, 0.0),
+            ];
+            draw(&env, accent, 30);
+            draw(&resp, pal.yellow, 0);
+            (
+                "STUDIO".to_string(),
+                format!("U{} C{} R{}", st.unison, st.cutoff, st.resonance),
+            )
+        }
+    };
+    let lf = font_mono((7.4 * sc).clamp(6.8, 8.8));
+    let tx = rect.min.x + 4.0;
+    let ty = rect.min.y + 2.0;
+    cp.text(
+        Pos2::new(tx, ty),
+        Align2::LEFT_TOP,
+        &label,
+        lf.clone(),
+        accent,
+    );
+    let label_w = label.chars().count() as f32 * (7.4 * sc).clamp(6.8, 8.8) * 0.62;
+    if tx + label_w + 16.0 < rect.max.x {
+        let clip = Rect::from_min_max(
+            Pos2::new(tx + label_w + 4.0, rect.min.y),
+            Pos2::new(rect.max.x - 2.0, rect.min.y + label_h),
+        );
+        cp.with_clip_rect(clip).text(
+            Pos2::new(clip.min.x, ty),
+            Align2::LEFT_TOP,
+            detail,
+            lf.clone(),
+            mix(pal.lgray, pal.scope_bg, 0.15),
+        );
+    }
+}
+
+/// Compact amplitude-contour fallback for an audio layer without envelopes.
+pub fn draw_amp_contour_preview(
+    p: &egui::Painter,
+    rect: Rect,
+    smp: &Sample,
+    pal: &Palette,
+    sc: f32,
+) {
+    let cp = &p.with_clip_rect(rect);
+    cp.rect_filled(rect, 0.0, pal.scope_bg);
+    cp.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    let len = smp.frames();
+    if len == 0 || rect.width() < 24.0 || rect.height() < 20.0 {
+        return;
+    }
+    let label_h = (10.0 * sc).clamp(9.0, 12.0);
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.min.x + 2.0, rect.min.y + label_h),
+        Pos2::new(rect.max.x - 2.0, rect.max.y - 2.0),
+    );
+    let cols = inner.width().floor().max(2.0) as usize;
+    let raw = smp.data.raw();
+    let ch = smp.channels();
+    let mut rms = Vec::with_capacity(cols);
+    for px in 0..cols {
+        let start = px * len / cols;
+        let end = ((px + 1) * len / cols).max(start + 1).min(len);
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for i in start..end {
+            for c in 0..ch {
+                if let Some(&v) = raw.get(i * ch + c) {
+                    if v.is_finite() {
+                        sum += (v as f64) * (v as f64);
+                        count += 1;
+                    }
+                }
+            }
+        }
+        rms.push(if count > 0 {
+            (sum / count as f64).sqrt() as f32
+        } else {
+            0.0
+        });
+    }
+    let peak = rms.iter().fold(0.0f32, |a, &v| a.max(v)).max(1e-6);
+    let pts: Vec<Pos2> = rms
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let t = (i as f32 + 0.5) / cols as f32;
+            let y = (v / peak * 0.94).clamp(0.0, 0.96);
+            Pos2::new(
+                inner.min.x + t * inner.width(),
+                inner.max.y - y * inner.height(),
+            )
+        })
+        .collect();
+    fill_curve_strip(cp, &pts, inner.max.y, pal.lcyan, 32);
+    cp.add(egui::Shape::line(pts, Stroke::new(1.15_f32, pal.lcyan)));
+    let lf = font_mono((7.4 * sc).clamp(6.8, 8.8));
+    cp.text(
+        Pos2::new(rect.min.x + 4.0, rect.min.y + 2.0),
+        Align2::LEFT_TOP,
+        "AMP",
+        lf.clone(),
+        pal.lcyan,
+    );
+    let detail = if smp.has_valid_loop() {
+        if smp.is_stereo() {
+            "ST LOOP"
+        } else {
+            "MO LOOP"
+        }
+    } else if smp.is_stereo() {
+        "STEREO"
+    } else {
+        "MONO"
+    };
+    cp.text(
+        Pos2::new(rect.min.x + 34.0, rect.min.y + 2.0),
+        Align2::LEFT_TOP,
+        detail,
+        lf,
+        mix(pal.lgray, pal.scope_bg, 0.15),
+    );
+}
+
+/// Waveform well for the deck instrument panel: PCM min/max plus loop-region
+/// shading/markers, stereo lane labels, model badge and live preview playhead.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_instrument_waveform_preview(
+    p: &egui::Painter,
+    rect: Rect,
+    smp: &Sample,
+    badge: (&str, Color32),
+    play_frame: Option<usize>,
+    pal: &Palette,
+    sc: f32,
+) {
+    let len = smp.frames();
+    let pf = play_frame.filter(|&f| f <= len);
+    draw_waveform_pcm(
+        p, rect, &smp.data, 0, len, pal.lcyan, pal.yellow, None, pf, pal,
+    );
+    let inner = rect.shrink(1.0);
+    if len > 0 && smp.has_valid_loop() {
+        let x0 = inner.min.x + (smp.loop_start as f32 / len as f32).clamp(0.0, 1.0) * inner.width();
+        let x1 = inner.min.x + (smp.loop_end() as f32 / len as f32).clamp(0.0, 1.0) * inner.width();
+        let (a, b) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        if b > a {
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(a, inner.min.y),
+                    Pos2::new(b.max(a + 1.0), inner.max.y),
+                ),
+                0.0,
+                Color32::from_rgba_unmultiplied(pal.lblue.r(), pal.lblue.g(), pal.lblue.b(), 18),
+            );
+            for x in [a, b] {
+                let mut yy = inner.min.y;
+                while yy < inner.max.y {
+                    let ye = (yy + 3.0).min(inner.max.y);
+                    p.line_segment(
+                        [Pos2::new(x, yy), Pos2::new(x, ye)],
+                        Stroke::new(1.0_f32, pal.lblue),
+                    );
+                    yy += 6.0;
+                }
+            }
+        }
+    }
+    let lf = font_mono((7.2 * sc).clamp(6.6, 8.4));
+    if smp.is_stereo() {
+        let mid = inner.center().y;
+        p.text(
+            Pos2::new(inner.max.x - 6.0, inner.min.y + 8.0),
+            Align2::CENTER_CENTER,
+            "L",
+            lf.clone(),
+            pal.lcyan,
+        );
+        p.text(
+            Pos2::new(inner.max.x - 6.0, mid + 8.0),
+            Align2::CENTER_CENTER,
+            "R",
+            lf,
+            mix(pal.lcyan, pal.lblue, 0.35),
+        );
+    }
+    let (txt, col) = badge;
+    if !txt.is_empty() {
+        let bw = (txt.chars().count() as f32 * 4.6 + 6.0).max(14.0);
+        let br = Rect::from_min_size(
+            Pos2::new(rect.min.x + 4.0, rect.min.y + 4.0),
+            Vec2::new(bw, 11.0),
+        );
+        p.rect_filled(br, 0.0, mix(pal.scope_bg, col, 0.24));
+        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, col));
+        p.text(br.center(), Align2::CENTER_CENTER, txt, font_mono(7.0), col);
+    }
 }
 
 /// Full-screen transparent backdrop placed behind foreground popup menus to
@@ -716,13 +1260,31 @@ pub fn popup_menu(
 
 /// Outcome returned by [`rotary_knob_ex`] so callers can record one undo
 /// entry per drag session instead of spamming every frame.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct KnobEvent {
     pub value: Option<i32>,
     pub drag_started: bool,
     pub drag_stopped: bool,
     pub wheel_changed: bool,
     pub clicked: bool,
+    pub hovered: bool,
+    pub center: Pos2,
+    pub radius: f32,
+}
+
+impl Default for KnobEvent {
+    fn default() -> Self {
+        Self {
+            value: None,
+            drag_started: false,
+            drag_stopped: false,
+            wheel_changed: false,
+            clicked: false,
+            hovered: false,
+            center: Pos2::ZERO,
+            radius: 0.0,
+        }
+    }
 }
 
 /// Precision hardware-inspired vector rotary knob with glowing LED arc ticks,
@@ -796,6 +1358,9 @@ pub fn rotary_knob_ex(
     ev.clicked = resp.clicked();
     ev.drag_started = resp.drag_started();
     ev.drag_stopped = resp.drag_stopped();
+    ev.hovered = hovered;
+    ev.center = center;
+    ev.radius = radius;
 
     if selected {
         let b = rect.shrink(1.0);
@@ -933,8 +1498,15 @@ pub fn rotary_knob_ex(
     );
 
     let drag_orig_key = egui::Id::new(("lt_knob_orig", &id));
+    let drag_acc_key = egui::Id::new(("lt_knob_acc", &id));
+    if hovered || active {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
     if ev.drag_started {
-        ui.ctx().data_mut(|d| d.insert_temp(drag_orig_key, value));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(drag_orig_key, value);
+            d.insert_temp(drag_acc_key, value as f32);
+        });
     }
     if active && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         if let Some(orig) = ui.ctx().data(|d| d.get_temp::<i32>(drag_orig_key)) {
@@ -970,12 +1542,16 @@ pub fn rotary_knob_ex(
     }
     if resp.dragged() {
         let dy = -resp.drag_delta().y;
-        if dy.abs() > 0.15 {
+        if dy.abs() > 0.01 {
             let fine = ui.input(|i| i.modifiers.shift);
-            let sens = if fine { 0.0022 } else { 0.0075 };
-            let next = (value as f32 + dy * sens * span)
-                .round()
-                .clamp(min as f32, max as f32) as i32;
+            let sens = if fine { 0.0025 } else { 0.0085 };
+            let prev_acc = ui
+                .ctx()
+                .data(|d| d.get_temp::<f32>(drag_acc_key))
+                .unwrap_or(value as f32);
+            let next_acc = (prev_acc + dy * sens * span).clamp(min as f32, max as f32);
+            ui.ctx().data_mut(|d| d.insert_temp(drag_acc_key, next_acc));
+            let next = next_acc.round().clamp(min as f32, max as f32) as i32;
             if next != value {
                 ev.value = Some(next);
             }

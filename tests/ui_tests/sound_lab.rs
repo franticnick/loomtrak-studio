@@ -94,9 +94,9 @@ fn starter_kit_cli_samplepack_exports_wavs_and_module() {
     assert_eq!(wav.channels, 1);
     assert_eq!(wav.bits_per_sample, 16);
     assert!(!wav.samples.is_empty());
-    let xm_path = dir.join("starter.xm");
-    assert!(xm_path.exists());
-    let module = loomtrak_studio::load_module(&xm_path).unwrap();
+    let proj_path = dir.join("starter.ltstudio");
+    assert!(proj_path.exists());
+    let module = loomtrak_studio::load_module(&proj_path).unwrap();
     assert_eq!(module.name, "Starter Kit");
     assert_eq!(module.instruments[0].name, "Kick Tight");
     assert!(module.instruments[0].has_samples());
@@ -280,27 +280,6 @@ fn chiptune_sid_sound_lab_live_playback_project_and_exports() {
         .samples
         .iter()
         .all(|s| !s.data.is_empty()));
-
-    // XM export carries the baked 16-zone multisamples (no SID chunk needed).
-    let xm_path = dir.join("sid.xm");
-    loomtrak_studio::save_module(&xm_path, &module).unwrap();
-    let xm_loaded = loomtrak_studio::load_module(&xm_path).unwrap();
-    assert!(xm_loaded.instruments[0].sid.is_none());
-    assert_eq!(xm_loaded.instruments[0].samples.len(), 16);
-    assert!(xm_loaded.instruments[0]
-        .samples
-        .iter()
-        .all(|s| !s.data.is_empty()));
-
-    // MOD export bakes a single C-4 sample and reports the approximation.
-    let (mod_bytes, report) = loomtrak_studio::modfile::write_mod(&module).unwrap();
-    assert!(report
-        .warnings
-        .iter()
-        .any(|w| w.contains("SID instruments were baked")));
-    let mod_loaded = loomtrak_studio::modfile::parse_mod(&mod_bytes).unwrap();
-    assert_eq!(mod_loaded.instruments[0].samples.len(), 1);
-    assert!(!mod_loaded.instruments[0].samples[0].data.is_empty());
 
     // Live playback through a pattern applies the patch and SID automation
     // effects (Yxx pulse width / Zxx cutoff) and produces audio.

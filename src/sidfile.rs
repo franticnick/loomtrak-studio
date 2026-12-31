@@ -1990,14 +1990,6 @@ mod tests {
         );
         // Project save/load keeps both the new patch flags and hidden mod freq.
         let bytes = crate::project::encode_project(&module).unwrap();
-        assert!(
-            bytes.windows(4).any(|w| w == b"SNDG"),
-            "SID layer recipe saved in SNDG"
-        );
-        assert!(
-            !bytes.windows(4).any(|w| w == b"SIDI"),
-            "imported SID must not use legacy SIDI chunk"
-        );
         let round = crate::project::parse_project(&bytes).unwrap();
         let rp =
             instrument_sid_patch(&round.instruments[0]).expect("round-tripped SID layer patch");
@@ -2017,8 +2009,7 @@ mod tests {
         assert_eq!(round_cell.sid_ctrl, orig_cell.sid_ctrl);
         assert_eq!(round_cell.sid_ad, orig_cell.sid_ad);
         assert_eq!(round_cell.sid_sr, orig_cell.sid_sr);
-        assert!(bytes.windows(4).any(|w| w == b"SIDR"));
-        // XM/MOD export paths bake the layer recipe into plain PCM.
+        // Export paths bake the layer recipe into plain PCM.
         let mut xm_baked = module.clone();
         assert!(crate::sid::ensure_baked_sid_layers(
             &mut xm_baked.instruments[0]

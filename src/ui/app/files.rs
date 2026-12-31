@@ -3,60 +3,6 @@
 use super::*;
 use crate::ui::input::file_scroll_into_view;
 
-/// Short summary of the song data that only `.ltstudio` projects store and an
-/// XM/MOD export drops (arranger lanes, GRID instruments, groups, Sound
-/// Lab/SID recipes), or `None` when an XM save would keep everything.
-pub(super) fn project_only_data_note(module: &Module) -> Option<String> {
-    let mut notes: Vec<&'static str> = Vec::new();
-    if module.has_arranger_overrides() {
-        notes.push("arranger flattened");
-    }
-    if !module.grids.is_empty() {
-        notes.push("GRID defs");
-    }
-    if !module.channel_groups.is_empty() || !module.instrument_groups.is_empty() {
-        notes.push("groups");
-    }
-    let has_recipes = module
-        .instruments
-        .iter()
-        .any(|i| i.sid.is_some() || i.samples.iter().any(|s| s.generator.is_some()));
-    if has_recipes {
-        notes.push("Sound Lab/SID baked");
-    }
-    if module
-        .instruments
-        .iter()
-        .any(|i| i.samples.iter().any(|s| s.data.is_stereo()))
-    {
-        notes.push("stereo samples downmixed");
-    }
-    if module.instruments.iter().any(|i| {
-        i.samples
-            .iter()
-            .any(|s| s.frames() > crate::model::EXPORT_MAX_SAMPLE_FRAMES)
-    }) {
-        notes.push("long samples truncated");
-    }
-    if !module.mixer.is_default() {
-        notes.push("mixer/limiter");
-    }
-    if module.master_fx != MasterFx::default() {
-        notes.push("Master FX");
-    }
-    if !crate::routing::routing_is_default(module) {
-        notes.push("routing/automation");
-    }
-    if module.scale_root_pc() != 0
-        || module.scale_idx() != 0
-        || module.scale_lock
-        || !module.custom_scales.is_empty()
-    {
-        notes.push("scale");
-    }
-    (!notes.is_empty()).then(|| notes.join(", "))
-}
-
 /// Resolve a file-browser directory to an absolute path. Relative paths can
 /// come from a relative song path at launch, a typed relative location, or an
 /// old bookmark; leaving them relative makes `..` resolve to an empty parent.
@@ -106,7 +52,7 @@ impl App {
 
     pub fn default_save_name(&self) -> String {
         let name = self.module_display_name();
-        Self::sanitize_filename(&name, "untitled", ".xm")
+        Self::sanitize_filename(&name, "untitled", ".ltstudio")
     }
 
     pub fn default_save_project_name(&self) -> String {
@@ -130,11 +76,6 @@ impl App {
         format!("{stem}_P{pat:02X}.wav")
     }
 
-    pub fn default_export_mod_name(&self) -> String {
-        let name = self.module_display_name();
-        Self::sanitize_filename(&name, "song", ".mod")
-    }
-
     pub fn open_file_browser(&mut self, mode: FileMode) {
         let raw_dir = if self.last_dir.is_dir() {
             self.last_dir.clone()
@@ -147,7 +88,6 @@ impl App {
             FileMode::SaveProject => self.default_save_project_name(),
             FileMode::ExportWav => self.default_export_name(),
             FileMode::ExportPatternWav => self.default_export_pattern_name(),
-            FileMode::ExportMod => self.default_export_mod_name(),
             FileMode::ExportMidi => self.default_midi_export_name(),
             _ => String::new(),
         };
@@ -165,7 +105,6 @@ impl App {
                     | FileMode::SaveProject
                     | FileMode::ExportWav
                     | FileMode::ExportPatternWav
-                    | FileMode::ExportMod
                     | FileMode::ExportMidi
             ),
             location: dir.display().to_string(),
@@ -222,13 +161,12 @@ impl App {
         match mode {
             FileMode::OpenModule => is_module_filename(name),
             FileMode::ImportSid => lower.ends_with(".sid"),
-            FileMode::SaveModule => lower.ends_with(".xm"),
+            FileMode::SaveModule => crate::project::is_project_filename(name),
             FileMode::SaveProject => crate::project::is_project_filename(name),
             FileMode::ExportWav | FileMode::ExportPatternWav => lower.ends_with(".wav"),
             FileMode::ImportSample => {
                 audiofile::is_supported_audio_path(std::path::Path::new(name))
             }
-            FileMode::ExportMod => lower.ends_with(".mod"),
             FileMode::ExportMidi => lower.ends_with(".mid") || lower.ends_with(".midi"),
             FileMode::SelectExportDir => false,
         }
@@ -260,10 +198,7 @@ impl App {
                         path,
                         is_dir: true,
                     });
-                } else if Self::file_matches_mode(state.mode, &name)
-                    || state.mode == FileMode::SaveModule
-                        && name.to_ascii_lowercase().ends_with(".xm")
-                {
+                } else if Self::file_matches_mode(state.mode, &name) {
                     files.push(FileEntry {
                         name,
                         path,
@@ -356,7 +291,6 @@ impl App {
             | FileMode::SaveProject
             | FileMode::ExportWav
             | FileMode::ExportPatternWav
-            | FileMode::ExportMod
             | FileMode::ExportMidi => {
                 let fname = state.filename.trim().to_string();
                 if fname.is_empty() {
@@ -368,9 +302,7 @@ impl App {
                     return;
                 }
                 let ext = match state.mode {
-                    FileMode::SaveModule => ".xm",
-                    FileMode::SaveProject => ".ltstudio",
-                    FileMode::ExportMod => ".mod",
+                    FileMode::SaveModule | FileMode::SaveProject => ".ltstudio",
                     FileMode::ExportMidi => ".mid",
                     _ => ".wav",
                 };
@@ -448,7 +380,6 @@ impl App {
                 | FileMode::SaveProject
                 | FileMode::ExportWav
                 | FileMode::ExportPatternWav
-                | FileMode::ExportMod
         );
         if raw.is_empty() {
             if let Some(Dialog::File(state)) = self.dialog.as_mut() {
@@ -742,7 +673,6 @@ impl App {
             | FileMode::SaveProject
             | FileMode::ExportWav
             | FileMode::ExportPatternWav
-            | FileMode::ExportMod
             | FileMode::ExportMidi => {
                 if entry.is_dir {
                     self.file_enter_dir(entry.path);
@@ -1108,7 +1038,7 @@ impl App {
                         self.autosave_clear();
                         self.record_recent_project(&path);
                         self.set_status(format!("Saved project {}", path.display()));
-                        self.finish_close_after_save(false);
+                        self.finish_close_after_save();
                     }
                     Err(e) => {
                         self.pending_quit_after_save = false;
@@ -1121,18 +1051,12 @@ impl App {
                 }
             }
             FileMode::SaveModule => {
-                let (module, lossy_note) = {
-                    let eng = self.lock();
-                    (eng.module.clone(), project_only_data_note(&eng.module))
-                };
-                let result = save_module(&path, &module);
+                let module = { self.lock().module.clone() };
+                let result = crate::project::write_project(&path, &module);
                 if result.is_ok() {
                     let mut eng = self.lock();
                     eng.module.path = Some(path.clone());
-                    // GRID, groups, arranger lanes and Sound Lab/SID recipes
-                    // exist only in .ltstudio projects: after a lossy XM save
-                    // the song still has content that no file holds.
-                    eng.module.modified = lossy_note.is_some();
+                    eng.module.modified = false;
                 }
                 match result {
                     Ok(()) => {
@@ -1142,22 +1066,10 @@ impl App {
                             }
                         }
                         self.refresh_song_folder_nav();
-                        // Saved in full: no autosave needed any more. A lossy
-                        // XM save leaves project-only data unsaved, so its
-                        // autosave stays until a project save.
-                        if lossy_note.is_none() {
-                            self.autosave_clear();
-                        }
+                        self.autosave_clear();
                         self.record_recent_project(&path);
-                        if let Some(note) = lossy_note.as_deref() {
-                            self.set_status(format!(
-                                "Saved {} ({note}; Ctrl+Shift+S for lossless .ltstudio)",
-                                path.display()
-                            ));
-                        } else {
-                            self.set_status(format!("Saved {}", path.display()));
-                        }
-                        self.finish_close_after_save(lossy_note.is_some());
+                        self.set_status(format!("Saved {}", path.display()));
+                        self.finish_close_after_save();
                     }
                     Err(e) => {
                         self.pending_quit_after_save = false;
@@ -1171,46 +1083,6 @@ impl App {
             }
             FileMode::ExportWav => self.start_wav_export(path),
             FileMode::ExportPatternWav => self.start_pattern_wav_export(path),
-            FileMode::ExportMod => {
-                let module = { self.lock().module.clone() };
-                match crate::modfile::save_mod(&path, &module) {
-                    Ok(report) => {
-                        if let Some(parent) = path.parent() {
-                            if !parent.as_os_str().is_empty() {
-                                self.last_dir = parent.to_path_buf();
-                            }
-                        }
-                        let summary = format!(
-                            "Exported ProTracker MOD: {} ({} ch, {} patterns, {} samples, {} orders)",
-                            path.display(),
-                            report.channels_used,
-                            report.patterns_written,
-                            report.sample_slots,
-                            report.orders_written
-                        );
-                        if report.warnings.is_empty() {
-                            self.set_status(summary);
-                        } else {
-                            let mut lines = vec![summary, String::new()];
-                            for w in &report.warnings {
-                                lines.extend(wrap_text(&format!("- {w}"), 60));
-                            }
-                            self.dialog = Some(Dialog::Message {
-                                title: "MOD exported with changes".into(),
-                                lines,
-                                error: false,
-                            });
-                        }
-                    }
-                    Err(e) => {
-                        self.dialog = Some(Dialog::Message {
-                            title: "MOD export failed".into(),
-                            lines: wrap_text(&format!("{e}"), 62),
-                            error: true,
-                        });
-                    }
-                }
-            }
             FileMode::ExportMidi => {
                 if let Err(e) = self.perform_midi_export(path) {
                     self.dialog = Some(Dialog::Message {
@@ -1230,8 +1102,8 @@ impl App {
             .as_ref()
             .filter(|p| !crate::path_is_native_save_format(p))
         {
-            // Imported MOD/S3M/IT/SID: never write XM data under the original
-            // file name and extension. Offer "Save XM" with <stem>.xm instead.
+            // Imported MOD/S3M/IT/SID: never overwrite the source file with
+            // project data. Offer Save As with <stem>.ltstudio instead.
             self.open_file_browser(FileMode::SaveModule);
             let stem = path
                 .file_stem()
@@ -1242,10 +1114,10 @@ impl App {
                     state.dir = parent.to_path_buf();
                     Self::refresh_file_entries(state);
                 }
-                let fname = Self::sanitize_filename(&stem, "untitled", ".xm");
+                let fname = Self::sanitize_filename(&stem, "untitled", ".ltstudio");
                 state.set_filename(fname);
             }
-            self.set_status("Imported module: choose a file name to save it as XM");
+            self.set_status("Imported module: choose a file name to save it as .ltstudio");
             return;
         }
         if let Some(path) = path {
@@ -1261,26 +1133,13 @@ impl App {
     }
 
     /// After a save requested by the unsaved-close prompt: exit once the song
-    /// is fully stored. A lossy XM save leaves `.ltstudio`-only song data
-    /// unsaved, so offer the lossless project save instead of exiting silently
-    /// (Esc in that dialog keeps LoomTrak Studio open).
-    fn finish_close_after_save(&mut self, lossy: bool) {
+    /// has been stored as a native `.ltstudio` project.
+    fn finish_close_after_save(&mut self) {
         if !self.pending_quit_after_save {
             return;
         }
-        if !lossy {
-            self.pending_quit_after_save = false;
-            self.quit = true;
-            return;
-        }
-        self.open_file_browser(FileMode::SaveProject);
-        let note = {
-            let eng = self.lock();
-            project_only_data_note(&eng.module).unwrap_or_else(|| "some song data".to_string())
-        };
-        self.set_status(format!(
-            "XM saved; {note} exist only in .ltstudio projects - save the project to keep them (Esc keeps LoomTrak Studio open)"
-        ));
+        self.pending_quit_after_save = false;
+        self.quit = true;
     }
 
     /// Handle the OS window close button. Returns `true` when the window must
@@ -1316,11 +1175,8 @@ impl App {
         self.dialog = None;
         self.pending_quit_after_save = true;
         self.quick_save();
-        if let Some(Dialog::File(state)) = self.dialog.as_ref() {
-            // A follow-up project save (after a lossy XM) explains itself.
-            if state.mode != FileMode::SaveProject {
-                self.set_status("Choose a file name to save and close");
-            }
+        if let Some(Dialog::File(_)) = self.dialog.as_ref() {
+            self.set_status("Choose a file name to save and close");
             return;
         }
         if matches!(self.dialog, Some(Dialog::Message { .. })) {
@@ -1331,9 +1187,7 @@ impl App {
             self.pending_quit_after_save = false;
             self.quit = true;
         } else {
-            // quick_save wrote a lossy XM: the remaining unsaved content is
-            // project-only data, which needs a .ltstudio project.
-            self.finish_close_after_save(true);
+            self.finish_close_after_save();
         }
     }
 

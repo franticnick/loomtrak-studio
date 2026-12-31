@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use crate::agent_api::{instrument_hex_label, parse_instrument_slot, parse_root_pc, AgentSession};
 use crate::grid;
 use crate::json::Json;
+use crate::load_module;
 use crate::model::{
     note_to_string, CustomScale, LaneRef, Module, Pattern, JAM_ROOT_NAMES, JAM_SCALES,
     MAX_CHANNELS, MAX_CUSTOM_SCALES, MAX_PATTERNS, MAX_ROWS,
 };
 use crate::project::write_project;
-use crate::{load_module, save_module};
 
 impl AgentSession {
     pub(crate) fn new_song(&mut self, args: &Json) -> Result<Json, String> {
@@ -59,20 +59,15 @@ impl AgentSession {
                 .clone()
                 .ok_or("no current path; pass 'path'")?,
         };
-        let is_project = crate::project::is_project_path(&path);
-        if is_project {
-            write_project(&path, &self.module).map_err(|e| e.to_string())?;
-        } else {
-            save_module(&path, &self.module).map_err(|e| e.to_string())?;
+        if !crate::project::is_project_path(&path) {
+            return Err("LoomTrak Studio saves songs as .ltstudio projects; use export_wav/export_stems/export_midi for audio or MIDI export".into());
         }
+        write_project(&path, &self.module).map_err(|e| e.to_string())?;
         self.module.path = Some(path.clone());
         self.module.modified = false;
         Ok(Json::obj(vec![
             ("saved", Json::str(path.to_string_lossy().to_string())),
-            (
-                "format",
-                Json::str(if is_project { "ltstudio" } else { "xm" }),
-            ),
+            ("format", Json::str("ltstudio")),
         ]))
     }
 

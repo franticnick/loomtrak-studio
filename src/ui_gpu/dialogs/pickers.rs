@@ -1738,6 +1738,12 @@ pub(super) fn draw_add_instrument(
                     false,
                 ),
                 (
+                    "RECORD AUDIO AS NEW INSTRUMENT...   (R)",
+                    Action::OpenAudioRecord,
+                    pal.lcyan,
+                    false,
+                ),
+                (
                     "STARTER KIT - 28 INSTRUMENTS   (S)",
                     Action::InstrumentAddStarter,
                     pal.lgray,
@@ -1806,7 +1812,7 @@ pub(super) fn draw_add_instrument(
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(
-                        "L Sound Lab  N blank  W audio  S starter  A Loom3  1-5 kit  Esc",
+                        "L Sound Lab  N blank  W audio  R record  S starter  A Loom3  1-5 kit  Esc",
                     )
                     .font(font_ui(fs - 1.0))
                     .color(mix(pal.lblue, pal.lgray, 0.35)),

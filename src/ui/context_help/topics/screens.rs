@@ -62,7 +62,7 @@ pub(crate) static ARRANGER_DETAILS: &[HelpDetail] = &[
             "To Pat is undoable with Ctrl+Z and needs a free pattern slot (limit 256).",
             "Use Save Proj / Ctrl+Shift+S instead when you want to keep the lane overrides editable later.",
         ],
-        tip: "To Pat changes only the selected slot; with no overrides it still creates an independent copy of the primary pattern. XM/MOD export flattens lanes automatically, so To Pat is for editing the baked result in Pattern.",
+        tip: "To Pat changes only the selected slot; with no overrides it still creates an independent copy of the primary pattern. Use it to materialize a mixed slot for editing in Pattern while native .ltstudio projects keep lanes editable.",
     },
     HelpDetail {
         body: "Each row is a song slot (order) and each column is a channel lane. Pxx means the channel plays the slot's primary pattern (the pattern edited in Pattern and assigned to the slot's order); *Pxx borrows that channel column from another pattern; OFF silences the channel in this slot. The playing slot is highlighted red. Slot length follows the primary pattern: shorter sources read as empty rows and longer ones are clipped.",
@@ -384,9 +384,8 @@ pub(crate) static HELP_KEYS: &[HelpKey] = &[
     k("Ctrl+T", "LoomTrak Studio Academy tour"),
     k("F2/F3", "Pattern / Instrument"),
     k("F12", "Orders & song settings"),
-    k("F9/F10/F11", "Open / Save XM / Export WAV"),
+    k("F9/F10/F11", "Open / Save / Export WAV"),
     k("Ctrl+Shift+S", "Save .ltstudio project"),
-    k("Ctrl+M", "Export ProTracker MOD"),
     k("Esc", "Stop / close / back to Pattern"),
     k("Ctrl+Shift+W/R", "Pattern WAV / rescan MIDI"),
 ];

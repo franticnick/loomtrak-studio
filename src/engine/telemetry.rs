@@ -133,6 +133,7 @@ pub(super) struct AudioSnapshot {
     pub(super) row_preview_active: bool,
     pub(super) sid_preview_active: bool,
     pub(super) acid_preview_active: bool,
+    pub(super) studio_preview_active: bool,
     pub(super) raw_preview_active: bool,
     pub(super) ch_active: [bool; MAX_CHANNELS],
     pub(super) ch_note: [u8; MAX_CHANNELS],
@@ -163,6 +164,7 @@ impl AudioSnapshot {
         };
         let sid_preview_active = matches!(eng.active_preview, Some(ActivePreview::Sid(_)));
         let acid_preview_active = matches!(eng.active_preview, Some(ActivePreview::Acid(_)));
+        let studio_preview_active = matches!(eng.active_preview, Some(ActivePreview::Studio(_)));
         let raw_preview_active = matches!(eng.active_preview, Some(ActivePreview::Raw(_)));
         let mut s = Self {
             mix_rate: eng.mix_rate,
@@ -198,6 +200,7 @@ impl AudioSnapshot {
             row_preview_active: eng.row_preview.is_some(),
             sid_preview_active,
             acid_preview_active,
+            studio_preview_active,
             raw_preview_active,
             ch_active: [false; MAX_CHANNELS],
             ch_note: [0; MAX_CHANNELS],
@@ -261,6 +264,7 @@ impl AudioSnapshot {
         self.row_preview_active = eng.row_preview.is_some();
         self.sid_preview_active = matches!(eng.active_preview, Some(ActivePreview::Sid(_)));
         self.acid_preview_active = matches!(eng.active_preview, Some(ActivePreview::Acid(_)));
+        self.studio_preview_active = matches!(eng.active_preview, Some(ActivePreview::Studio(_)));
         self.raw_preview_active = matches!(eng.active_preview, Some(ActivePreview::Raw(_)));
         self.write_channels_from(eng);
         self.vu_l = eng.vu_l;

@@ -45,10 +45,10 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "save_song",
-            "Save current song as .ltstudio (lossless) or .xm. AI Assist asks the user to confirm file writes.",
+            "Save current song as a lossless .ltstudio project. AI Assist asks the user to confirm file writes.",
             vec![(
                 "path",
-                prop("string", "Destination path (optional if already saved)."),
+                prop("string", "Destination .ltstudio path (optional if already saved)."),
             )],
             vec![],
         ),
@@ -389,7 +389,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "set_instrument_params",
-            "Edit instrument mix/envelope settings (name, volume, panning, finetune, relative_note, fadeout, envelopes) and ANY layer's full Sound Lab parameters (synth/drum/fx/sid/acid) via flat keys or nested params/synth/drum/fx/sid/acid objects; applies preset; auto re-renders generated layers. Slots are 1-based decimal; layers 0-based (default 0). Use layer_name for the layer name and name for the instrument name.",
+            "Edit instrument mix/envelope settings (name, volume, panning, finetune, relative_note, fadeout, envelopes) and ANY layer's full Sound Lab parameters (synth/drum/fx/sid/acid/studio) via flat keys or nested params/synth/drum/fx/sid/acid/studio objects; applies preset; auto re-renders generated layers. Slots are 1-based decimal; layers 0-based (default 0). Use layer_name for the layer name and name for the instrument name.",
             vec![
                 ("slot", prop("integer", "1-based decimal instrument slot 1..=128 (or UI hex string like \"0D\").")),
                 ("layer", prop("integer", "0-based target layer index (default 0).")),
@@ -432,6 +432,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
                 ("fx_filter", prop("integer", "FX filter 5..100.")),
                 ("sid", prop("object", "Optional nested SID fields object: model/chip, clock, waveform, pulse_width, attack, decay, sustain, release, cutoff, resonance, filter_mode, filter_env_amount, filter_env_decay, pwm_rate, pwm_depth, legato, ring_mod, sync, mod_pitch. Flat SID keys are also accepted at the top level.")),
                 ("acid", prop("object", "LOOM3 acid fields: waveform, tuning, cutoff, resonance, env_mod, decay, accent, drive, pre_drive, filter_attack, amp_decay, amp_release, slide_time, key_track, accent_decay, pulse_width, sub_level (also accepted flat at top level).")),
+                ("studio", prop("object", "Flagship live stereo Studio synth fields: osc1_wave, osc1_octave, osc1_pw, osc2_wave, osc2_octave, osc2_detune, osc2_mix, osc2_pw, unison (1..5), unison_detune, stereo_spread, sub_level, noise_level, filter_mode (0=LP,1=BP,2=HP,3=Notch), cutoff, resonance, key_track, filter_drive, filt_env_amt (-100..100), filt_attack, filt_decay, filt_sustain, filt_release, amp_attack, amp_decay, amp_sustain, amp_release, glide, tuning, gain, plus two assignable LFO modulators lfo1/lfo2: {waveform (0..5 or sine/tri/saw_up/saw_down/square/random), rate 0..100 (~0.05..20 Hz), depth 0..100, target (0..29 or name: off, cutoff, pitch, pulse_width/pw, pan, resonance, osc2_detune, osc2_mix, unison_detune, stereo_spread, sub_level, noise_level, filter_drive, filter_env_amt, amplitude, osc1_pw, osc2_pw, filter_decay, amp_attack, amp_release, unison, key_track, filter_attack, filter_sustain, filter_release, amp_decay, amp_sustain, glide, tuning, gain)}. Flat lfo1_/lfo2_ waveform/rate/depth/target keys are also accepted.")),
             ],
             vec!["slot"],
         ),
@@ -545,13 +546,6 @@ pub(crate) fn tool_defs() -> Vec<Json> {
                 ("rate", prop("integer", "Sample rate Hz.")),
                 ("duration", prop("number", "Max seconds.")),
             ],
-            vec!["path"],
-        ),
-
-        tool_def(
-            "export_mod",
-            "Export current song as a 4-channel ProTracker MOD. AI Assist asks the user to confirm file writes.",
-            vec![("path", prop("string", "Output .mod path."))],
             vec!["path"],
         ),
 

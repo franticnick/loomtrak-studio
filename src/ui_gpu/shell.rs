@@ -33,11 +33,11 @@ use super::theme::{
     mapped, mix, Palette, Tokens,
 };
 use super::widgets::{
-    bevel_button, draw_beat_leds, draw_bevel, draw_env_preview, draw_icon, draw_led_slit,
+    bevel_button, draw_amp_contour_preview, draw_beat_leds, draw_bevel, draw_env_preview,
+    draw_icon, draw_instrument_waveform_preview, draw_led_slit, draw_model_preview,
     draw_scope_ring, draw_spectrum_bars, draw_theme_texture, draw_triangle_down,
-    draw_triangle_right, draw_triangle_up, draw_vu_bar_ex, draw_waveform_pcm, icon_button,
-    mixer_bar, mono_box, panel_frame, peak_hold_step, popup_backdrop, popup_menu,
-    scroll_wheel_steps, VectorIcon,
+    draw_triangle_right, draw_triangle_up, draw_vu_bar_ex, icon_button, mixer_bar, mono_box,
+    panel_frame, peak_hold_step, popup_backdrop, popup_menu, scroll_wheel_steps, VectorIcon,
 };
 
 fn deck_collapsed_key() -> egui::Id {
@@ -904,40 +904,8 @@ fn draw_top_bar(
     lx = brand_r.max.x + gap + 2.0;
 
     let is_linear = eng.module.linear();
-    let eng_label = if is_linear { "XM-LIN" } else { "PT-AMI" };
-    let eng_fg = if is_linear { pal.lcyan } else { pal.lgreen };
-    let eng_r = Rect::from_min_size(Pos2::new(lx, cy - btn_h * 0.5), Vec2::new(62.0 * sc, btn_h));
-    let mut eng_ui = ui.new_child(egui::UiBuilder::new().max_rect(eng_r));
-    let eng_resp = bevel_button(
-        &mut eng_ui,
-        eng_label,
-        pal,
-        false,
-        Some(eng_fg),
-        Some(mix(
-            pal.scope_bg,
-            eng_fg,
-            if pal.is_light { 0.08 } else { 0.14 },
-        )),
-        eng_r.size(),
-        fs - 1.0,
-    );
-    // Hardware engine-mode LED slit along the left edge of the badge.
-    ui.painter().rect_filled(
-        Rect::from_min_size(
-            Pos2::new(eng_r.min.x + 2.0, eng_r.min.y + 3.0),
-            Vec2::new(2.0, (eng_r.height() - 6.0).max(4.0)),
-        ),
-        0.0,
-        eng_fg,
-    );
-    set_hover_hint(app, &eng_resp, &Action::ToggleLinear);
-    if eng_resp.clicked() {
-        act = Some(Action::ToggleLinear);
-    }
-    lx = eng_resp.rect.max.x + gap;
 
-    // Classic Amiga Paula 4-channel chip badge when running in PT-AMI mode.
+    // Classic Amiga Paula 4-channel chip badge when running in Amiga period mode.
     if !is_linear {
         let paula_r = Rect::from_min_size(
             Pos2::new(lx, cy - btn_h * 0.42),
@@ -1684,34 +1652,68 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         Pos2::new(env_rect.max.x + 4.0, wf_top),
         Vec2::new(wf_w, wf_h),
     );
+    let (badge_txt, badge_col) = match smp.and_then(|s| s.generator.as_deref()).map(|g| g.model) {
+        Some(crate::synth::SoundModel::Synth) => ("SY", pal.lcyan),
+        Some(crate::synth::SoundModel::Drum) => ("DR", pal.lcyan),
+        Some(crate::synth::SoundModel::Fx) => ("FX", pal.lcyan),
+        Some(crate::synth::SoundModel::Sid) => ("SD", pal.lgreen),
+        Some(crate::synth::SoundModel::Acid) => ("L3", mapped(app.theme, 0xFF8833)),
+        Some(crate::synth::SoundModel::Studio) => ("ST", mapped(app.theme, 0x55E6FF)),
+        None if ins.is_some_and(|i| i.sid.is_some()) => ("SD", pal.lgreen),
+        None => ("AU", pal.white),
+    };
+    // Adaptive left well: model response for generated patches, otherwise
+    // instrument envelopes, otherwise an amplitude contour for audio layers.
     if let Some(i) = ins {
-        draw_env_preview(&ip_clip, env_rect, i, pal);
+        if let Some(params) = smp.and_then(|s| s.generator.as_deref()) {
+            draw_model_preview(&ip_clip, env_rect, params, badge_col, pal, sc);
+        } else if let Some(sid) = i.sid {
+            let mut params = crate::synth::SoundParams::defaults(crate::synth::SoundModel::Sid);
+            params.sid = sid;
+            draw_model_preview(&ip_clip, env_rect, &params, badge_col, pal, sc);
+        } else if !i.vol_env.points.is_empty() || !i.pan_env.points.is_empty() {
+            draw_env_preview(&ip_clip, env_rect, i, pal);
+        } else if let Some(s) = smp.filter(|s| !s.data.is_empty()) {
+            draw_amp_contour_preview(&ip_clip, env_rect, s, pal, sc);
+        } else {
+            ip_clip.rect_filled(env_rect, 0.0, pal.scope_bg);
+            ip_clip.rect_stroke(env_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        }
     } else {
         ip_clip.rect_filled(env_rect, 0.0, pal.scope_bg);
         ip_clip.rect_stroke(env_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
     }
     if let Some(s) = smp.filter(|s| !s.data.is_empty()) {
-        draw_waveform_pcm(
+        let play_frame = eng
+            .preview_sample_pos(ins_num, smp_idx)
+            .map(|pos| pos.round().max(0.0) as usize);
+        draw_instrument_waveform_preview(
             &ip_clip,
             wav_rect,
-            &s.data,
-            0,
-            s.data.frames(),
-            pal.lcyan,
-            pal.yellow,
-            None,
-            None,
+            s,
+            (badge_txt, badge_col),
+            play_frame,
             pal,
+            sc,
         );
     } else {
         ip_clip.rect_filled(wav_rect, 0.0, pal.scope_bg);
         ip_clip.rect_stroke(wav_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        let empty_txt = if ins.is_some_and(|i| i.sid.is_some()) {
+            "SID PATCH"
+        } else {
+            "NO SAMPLE"
+        };
         ip_clip.text(
             wav_rect.center(),
             Align2::CENTER_CENTER,
-            "NO SAMPLE",
+            empty_txt,
             font_ui_bold((fs - 1.5).max(8.5)),
-            pal.dgray,
+            if empty_txt == "SID PATCH" {
+                badge_col
+            } else {
+                pal.dgray
+            },
         );
     }
 
@@ -4321,11 +4323,7 @@ fn draw_sidebar_inspector(
     };
     let engine_line = format!(
         "{}  {}",
-        if module.linear() {
-            "XM-LINEAR"
-        } else {
-            "PT-AMIGA"
-        },
+        if module.linear() { "LINEAR" } else { "AMIGA" },
         state_line
     );
     p.text(
@@ -4494,7 +4492,7 @@ fn draw_sidebar_inspector(
             &[
                 "Dbl-click pattern opens F2",
                 "ARRANGER edits slots/lanes",
-                "Ctrl+M exports ProTracker MOD",
+                "Ctrl+S saves .ltstudio",
                 "F5/F6/F7 playback",
             ]
         }
@@ -4636,8 +4634,8 @@ fn draw_sidebar_inspector(
             info.push("Default window 1920x1080".into());
             &[
                 "F2-F3 editor screens",
-                "F9 open  F10 save XM",
-                "F11 WAV  Ctrl+M MOD",
+                "F9 open  F10 save",
+                "F11 WAV  Ctrl+S .ltstudio",
                 "Window is resizable (16:9)",
             ]
         }
