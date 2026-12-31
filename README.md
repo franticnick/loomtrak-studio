@@ -122,482 +122,269 @@ mode.
 
 ## What's inside
 
-- **Dual-engine identity** — the top bar shows and toggles the frequency
-  engine: **`XM-LIN`** (FT2 linear periods) or **`PT-AMI`** (ProTracker/Amiga
-  periods). XM files open with the XM engine and MOD files with ProTracker;
-  switching applies to the song, pattern, preview, Jam, WAV and CLI renderers.
+### At a glance
+
+| Area | Details |
+|---|---|
+| **Frequency engines** | Dual toggle: **`XM-LIN`** (FT2 linear periods) and **`PT-AMI`** (ProTracker/Amiga periods) |
+| **Capacity** | 32 channels · 128 instruments · up to 16 mixed layers/instrument · 12-point vol/pan envelopes |
+| **Sound Lab** | 6 engines · **104 built-in presets** + custom user presets (`SAVE PRESET [P]`) |
+| **Effects** | 40 FX Assist entries (38 XM commands + SID/Loom3 `Yxx`/`Zxx`) + volume-column commands |
+| **Native format** | Self-contained **`.ltstudio` v3** (`HEAD`/`PATT`/`INST` + optional metadata chunks, exact `f32` mono/stereo PCM) |
+| **Import / Export** | Import XM, MOD, S3M, IT, C64 SID/PSID, WAV/MP3/FLAC · Export `.ltstudio`, WAV (16-bit stereo), stems, loops, MIDI (SMF type 1) |
+| **Themes & Help** | 14 built-in palette presets · interactive `F1` contextual help · 10-lesson tutorial |
+| **AI & MCP** | OpenAI-compatible AI Assist (up to 10 tool rounds) · **90-tool** MCP server (`--live` or headless; ~28-tool Core profile) |
+
+### Audio engine & mixer
+
+- **Dual-engine identity** — top-bar toggle switches between **`XM-LIN`** and
+  **`PT-AMI`** (XM files open in XM mode, MOD files in ProTracker). Switching
+  applies across song, pattern, preview, Jam, WAV and CLI renderers.
 - **FT2-style replayer** — 32 channels, tick timing (`2.5 / BPM`), linear and
-  Amiga period tables, 8/16-bit samples, forward and ping-pong loops,
-  volume/panning envelopes with sustain/loop/fade-out, auto-vibrato, and the XM
-  effect set (`0`–`F`, `G`, `H`, `K`, `L`, `P`, `R`, `T`, `X`) including
-  volume-column commands. The mixer uses 4-point cubic interpolation,
-  constant-power panning and a transparent lookahead peak limiter (2 ms
-  lookahead, 0.98 ceiling, 80 ms release, fully linear below the ceiling);
-  output defaults to unity gain with 0–200% master and per-channel mixer
-  faders.
-- **Crisp resizable native GPU UI** (`eframe`/`egui`) — scales smoothly to any
-  window size and DPI. A
-  persistent right sidebar keeps a scrollable **INSTRUMENTS** list (all 128
-  slots with names and sample counts, click/wheel to select, double-click an
-  instrument or group header to rename it, plus header **+**/**-**
-  buttons — **+** opens an Add Instrument chooser (new blank slot, import audio as
-  new instrument, Starter Kit, five built-in drum kits as instruments/groups, or a
-  new LOOM3 instrument from any built-in/custom LOOM3 preset)
-  and **-** clears the selected instrument(s) (pressing **Del** with the list
-  focused, or on `F3` with no envelope point selected, opens the same
-  confirmation); **Shift-click** selects a contiguous range and **Ctrl-click**
-  cherry-picks individual rows for multi-delete — handy for reading module-author
-  messages; deck **ORDER** list and `F12` handle song order), a
-  10-channel **Mixer** with **VOL / PAN / WID** strip modes (volume 0–200%,
-  pan/balance 0–255 with 128 = centre, stereo width 0–200% where 0 = mono and
-  100 = normal), **M** (mute) and **S** (solo) buttons plus a **MSTR**
-  master-output strip (mixer and limiter state are stored per song in
-  `.ltstudio` `MIXS` chunks and loaded with the song), a
-  clickable **AUDIO** strip (calm DSP load bar, held pre-limiter peak in dBFS,
-  limiter-hit `L` and hard-clip `C` counters) opening an **Audio Monitor &
-  Limiter** dialog with limiter ON/OFF, ceiling presets (-0.2/-1/-3/-6 dBFS),
-  manual `MSTR -5%`, counter reset, an output device picker (`D`), a live
-  buffer-size chooser (`B`; AUTO/512/1024/2048/4096 frames) and a MIDI record
-  offset, and a
-  context **Inspector** visible on every screen, including always-visible **UNDO/REDO** buttons with history counts. Every scrollbar supports
-  click-to-jump, thumb dragging and mouse wheel. A top-bar **`? F1`**
-  button opens contextual help from anywhere.
-- **Contextual visual help (`F1` / `?`)** — interactive overlay that
-  explains exactly what is on screen: an annotated schematic with numbered
-  pins, a plain-language legend for every region, and key/mouse shortcuts.
-  Clicking any map pin or guide row (or pressing `1-9`) opens a deeper detail
-  page with expanded explanation, how-to steps, related areas, full shortcuts
-  and a tip; related entries are clickable and `Esc`/`Backspace` steps back to
-  the topic map. F1 always reflects the active top tab (or dialog, with **TAB
-  HELP** to jump to the underlying tab's guide). Works on all 10 screens and
-  every dialog (each dialog header has a **`?`** button); opening help
-  preserves the dialog underneath, `Esc`/`F1` returns, and
-  `Left`/`Right`/wheel browse topics. Click **`MANUAL`** inside `F1` to open
-  the full static key reference without leaving your editor (`Esc`/`BACK`
-  returns).
-- **Pattern editor** — 8 channels × 34 rows at a time (plus a spanning group banner and toolbar) with a horizontal channel
-  scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
-  edit/keyjazz modes (starts in safe JAZZ/audition; `Ctrl+Space` toggles EDIT, `Space` toggles play/pause, `Shift+Space` restarts the current pattern from row 0, `F5` plays from start); EDIT = step entry when stopped,
-  REC = live record while playing, with distinct toolbar/border indicators), subtle alternating channel-lane backgrounds, beat-row background bands every 4 rows (slightly stronger on every 16-row bar), per-channel VUs, global undo/redo, automatic centered playback follow that scrolls the pattern stream continuously in pixel steps (dimmed neighbouring patterns above/below keep song loops rotating seamlessly; `Ctrl+F` toggles follow, and scrolling the pattern or clicking an order pauses it until `Ctrl+F` re-enables it),
-  block selection with mouse drag (auto-scrolls at grid edges), clicking/dragging
-  the hexadecimal row numbers for whole lines across all channels, clicking a
-  channel header for its whole track, or `Shift+Arrows`; selections are framed
-  with a bottom-right **Loop?** checkbox and **▼ / ▲** transpose buttons — tick
-  **Loop?** and press **F5** to loop-preview those rows/channels, click
-  **PLAY SEL** / right-click the grid (also loops the block and auto-ticks
-  **Loop?**; cell-block selections keep unselected channels silent, row-line
-  selections play all channels), or use **▼ / ▲** to
-  transpose the selected notes by one scale step while `LOCK` is on (else ±1
-  semitone; **Shift+click** transposes a full octave).
-  When playback is stopped or paused, clicking a cell auditions that channel's
-  note with its volume column, effect/parameter, envelopes and auto-vibrato
-  (only that channel; the row is held and the preview auto-stops after about
-  1.3s; while paused, clicking another row (or moving the cursor) moves the
-  paused position there, so Space/PAUSE resumes from that row instead of the
-  row where it was paused; clicking while actively playing never interrupts
-  the song), plus
-  copy/cut/paste, linear interpolation (`Ctrl+E`),
-  transpose shortcuts, **edit step** (`Ctrl+1`–`9`/`0`,
-  `Ctrl+-`/`=`, 0–64 rows), **insert/delete row** (`Insert`, `Shift+Delete`),
-  and **live recording** (`REC` button or `Ctrl+R`) that captures MIDI and
-  computer-keyboard notes at the playing row while the song or pattern plays,
-  with a soft red-tinted playhead band centered across the grid.
-  Whole-track copy/cut/paste (`Ctrl+Shift+C`/`X`/`V`) and a copy scope filter
-  (`Ctrl+Shift+F`: all fields, note+instrument, or note only) make reusing
-  tracks fast. A clickable pattern toolbar exposes TOOLS, edit STEP, WRAP,
-  REC, copy scope, CHORD + chord-type drop-up, EDIT and UNDO/REDO controls;
-  **Pattern Tools** (`Ctrl+P`) add Fill
-  Down, Reverse, Fade In/Out, Echo, logarithmic interpolation, seeded Humanize
-  (velocity + `EDx` timing + pan) and rule-based Groove (swing/accent/ghost); pattern wrap
-  continues step entry into the next order; chord mode (`Ctrl+H`) spreads
-  entered/live notes across channels. Top-bar **PAT WAV** (or `Ctrl+Shift+W`)
-  exports just the current pattern as WAV.
-- **Channel groups (`.ltstudio`)** — group contiguous channels into named,
-  collapsible Pattern-editor groups. Select a channel block (or put the cursor on
-  a channel) and press `Ctrl+G`; click the group banner to select it and click
-  its arrow (or `Ctrl+Shift+G`, or `Enter` when selected) to collapse/expand;
-  `R` renames and `Del` ungroups. Collapsed channels are hidden and cannot be
-  edited; navigation skips them. Expanded groups take no column of their own:
-  their channels stay side by side and a spanning banner above them carries the
-  group name, GRID badge and a live 5-segment aggregate meter, while member
-  columns get the group's accent tint, header stripe and bracket rails;
-  collapsed groups show a single header lane with a vertical LED meter. Groups
-  are non-destructive metadata stored only in `.ltstudio` projects — no extra
-  channels or mixer controls.
-- **Instrument groups (`.ltstudio`)** — organize contiguous instrument slots in
-  the sidebar into named, collapsible groups. Shift-click a range in the
-  **INSTRUMENTS** list (Ctrl-click toggles cherry-picked rows for multi-delete
-  with `Del`; Esc clears) and press `Ctrl+G` on the Instrument screen (or with a
-  sidebar range selected anywhere); click a header to select it and click its
-  arrow or `Ctrl+Shift+G` to toggle; double-click a header to rename it directly
-  from the INSTRUMENTS list on any screen. With a header selected on the
-  Instrument screen (`F3`), `Enter`/`Space` toggles, `R` also renames and `Del`
-  ungroups (these keys do not hijack Pattern/Sample editing). Collapsed members are hidden and
-  navigation skips them. Stored as an `IGRP`
-  chunk in `.ltstudio`; independent of channels and stored only in native projects.
-  The built-in Neon Circuit demo starts with `DRUMS`, `SYNTH` and `ACCENTS`
-  groups expanded so the feature is visible immediately.
-- **Drag & drop audio instruments (WAV, MP3, FLAC)** — drop one or more
-  `.wav`/`.wave`, `.mp3` or `.flac` files (or a folder of supported audio files)
-  from Finder, File Explorer or a Linux file manager onto the LoomTrak Studio window to
-  add them as new instruments. MP3 is decoded by pure-Rust `sori-mp3-dec` and
-  FLAC by pure-Rust `claxon` (both MIT/Apache-2.0, no C libraries); stereo files
-  import as true interleaved stereo samples (L/R untouched) and imported audio
-  is stored losslessly in `.ltstudio` with no frame cap.
-  Each file fills an empty slot (the selected slot first if it is empty),
-  becomes a one-sample instrument mapped to all notes, and names itself from the
-  filename; a multi-file drop prompts **SEPARATELY** or **GROUPED** (the grouped
-  path also creates a sidebar instrument group named after the folder), and is
-  one undoable change. Samples are copied into
-  the module and embedded losslessly in `.ltstudio` projects (stereo stays
-  stereo), so projects stay self-contained and keep
-  working if the original audio files are moved or deleted. The sample Import browser also accepts these formats and supports
-  multi-select (Ctrl/Shift-click, Space, Ctrl+A); Add Instrument import can
-  create one instrument per selected file and group them in the sidebar. Native drops
-  are handled natively by `eframe`/`winit` across Linux (X11/Wayland), Windows
-  and macOS. Dropping a song or project (XM, MOD, S3M, IT, SID,
-  `.ltstudio`) opens it like File > Open, prompting first for unsaved changes;
-  audio files dropped in the same gesture are imported into the new song.
-- **In-app recording & resampling** — the Sample child editor has a zoomable **waveform workspace** (time ruler, loop/selection lanes, zoom 1×–64×, wheel scroll / Shift+Wheel zoom / `-`/`+`/`0`/`[`/`]`, live playhead) and a tabbed **SAMPLE INSPECTOR** (EDIT / LOOP-FX / PARAMS / INFO) so operations are grouped instead of crowding the screen. **Record** captures CPAL mic/line-in/wave with a cleaned-up card dialog (live L/R + time cards, remembered input device, **SLICE AFTER** default ON to open the Slice planner on the take) into a new or current instrument; **Render** bounces the current pattern, one soloed channel, or the whole song through the live mixer/arranger at stereo 44.1 kHz (optional normalize, 2:00 cap). **Slice** opens a planner with waveform marker preview and Transient / Beat Grid / Equal Parts / Manual modes, region selection, continuous sensitivity knob/max slices/step/parts, normalize, zero-crossing snap and edge fades, plus slice audition (Space plays all slices with a live playhead; click a slice bar segment or waveform slice to select and hear one; Delete or **REMOVE SLICE** drops the selected slice immediately, skipping its region and renumbering the rest). Output can be one merged instrument (sample map from C-4, pitch-compensated), an **Instrument Group** with one instrument per slice (optionally creating a **GRID** and jumping straight to it), or **Split into Layers** replacing the selected layer with one layer per slice inside the same instrument — all one undo step. Every result is an ordinary embedded sample stored losslessly in `.ltstudio`.
-- **GRID (`F4` / `Ctrl+Shift+B`)** — a non-destructive 16-step view over
-  ordinary channel lines, laid out like a tracker: instruments are columns
-  left-to-right and time runs top-to-bottom. The redesigned **GRID SETUP**
-  screen builds a new GRID from audio directly: **RECORD AUDIO -> SLICE -> GRID**
-  (`R`) captures a take as a new instrument and opens Slice locked to
-  Instrument Group + Create GRID, while **SLICE SAMPLE -> GRID** (`S`) does the
-  same for the currently selected audio sample/recording (both honor the target
-  start channel and return to setup on Esc). Below are clickable **INSTRUMENT
-  GROUPS** (including sliced `Recording SLC` groups), four **CHIPTUNE / SID
-  KITS** plus the **CUSTOM SID KIT…** builder (`C`, mark 2–16 live SID presets
-  for a Group + GRID), five **DEFAULT DRUM KITS**, the compact **LOOM3 ACID
-  SEQUENCER** button (`A`), and **EXISTING GRIDS** tabs. `+ GRID` reopens setup,
-  and `<`/`>`/`Tab` or edge Left/Right switch units. The setup **TARGET CHANNELS** selector (`<` / `>` or
-  Left/Right; **AUTO**/Home resets) chooses the start channel; default is AUTO
-  append after the last channel. Attaching to existing channels is
-  **non-destructive**: pattern
-  cells, existing channel groups and arranger lane overrides are left
-  untouched, and existing notes in the span simply show as steps. If the span
-  has no overlapping channel group, a matching collapsible channel group is
-  added for Pattern view (kept in sync as columns extend/detach). A span overlapping another
-  GRID is refused (up to CH32); missing trailing channels are added empty only
-  when the range runs past the current end. Columns map 1:1 to consecutive
-  channels in instrument-slot order (kits put Kick leftmost and Cymbal
-  rightmost, every sound on its own channel); headers read `CHxx-II` (channel +
-  default instrument slot). Columns extend/detach at the right end without
-  deleting channels or data (`+ COL` attaches the next channel; `- LAST`
-  detaches the column, and removing the final one removes the GRID unit). The
-  floating **SOUND PALETTE** popup opens on right-click near the pointer and
-  lists the distinct instruments bound to the GRID's columns as color swatches,
-  plus an **OFF key-off** tile for stopping sustained notes (SID/pads):
-  hover a swatch to audition that sound, click it to select that paint color
-  and close the popup (Esc, right-click or clicking outside also closes), or
-  click **OFF key-off** to paint key-off cells, then paint into cells. A plain
-  click on an empty cell paints it, while clicking a lit cell selects it so you
-  can edit it in the always-on bottom **Step Inspector** without deleting it;
-  dragging on an empty cell paint-strokes steps (one undo), dragging
-  horizontally on a lit cell scrubs velocity (`V1..V8`) live with a floating
-  badge, and **`Delete`** / **`Backspace`** (or **`CLR STEP`**) clears a step.
-  Lit cells, bars and column headers take the
-  instrument's color, while the info strip shows the active `PAINT` color. The
-  **NOTE** button opens a visual note &
-  scale picker: pick root/scale (click the SCALE value for a dropdown of
-  Chromatic, Minor, Major, Dorian, Penta Min/Maj) and octave (or **OFF** for a
-  key-off command), hover a note to audition the active sound at that pitch,
-  click to set the pencil pitch (AUTO follows the column root); piano keys snap
-  to the active scale and the key/scale persists per GRID in `.ltstudio`
-  projects. The bottom **Step Inspector** provides `NOTE` stepping, `VEL 1..8`
-  quick pills, a clickable **`FX` picker box** (2-column popup catalog), live
-  parameter sliders and preset chips; `Shift+Enter` still opens the full FX
-  Assist modal with non-destructive draft audio preview (auto-audition on
-  change, TEST / Space loop, AUTO toggle). Effect codes show as cell badges and
-  in the selected-cell strip, and FX travels with block
-  moves.
-  Steps write ordinary pattern cells: per-step velocity levels 1–8 live in the
-  XM volume column (bar width), piano keys write real notes, and **ROOT** sets
-  each column's default/root note; velocity/note edits preserve existing
-  instruments, and copy/paste and rhythm transforms carry each hit's instrument
-  and effect. Ten columns fit
-  on screen at once; wider grids scroll horizontally (Shift+wheel, horizontal
-  scroll, or moving the selection); pages navigate 16-row bars; Shift+drag (or
-  Shift+arrows) selects a beat block, Ctrl+C/X/V copies/cuts/pastes it, and
-  left-clicking another cell pastes the copied block there (Esc clears
-  selection). Rhythm tools target the selection or current column: **Ctrl+E**
-  opens a Euclidean/random-fill generator dialog, Ctrl+Up/Down rotate in time, F
-  flips time, O inverts, Ctrl+Left/Right mirror columns, and Ctrl+D duplicates
-  the block to the next page; every edit is undoable and
-  playback works unchanged. Pressing PLAY/F5 on GRID
-  loop-previews the current 16-step page with only the **active** GRID
-  instrument's channels audible (STOP ends it). F6/PTN or **PLAY PAT** loops the
-  full current pattern with all channels; F7 plays the song from the cursor.
-  GRID setup, root notes and per-GRID key/scale are stored in `.ltstudio`
-  (`GRID` for one unit, `GRDS` for multiple); palette membership follows the
-  column instruments and colors are derived from the instrument slot, so no
-  extra palette state is stored.
-  GRID steps write ordinary notes, instruments, volume columns and channels into
-  the pattern, while the view binding stays native to `.ltstudio`.
-- **FX Assist (`Enter`)** — a retro effect picker/editor overlay for all 40
-  effect entries (38 XM commands plus SID `Yxx` pulse-width and `Zxx`
-  filter-cutoff automation). Browse by name and category, use sliders,
-  steppers, quick chips, presets, mouse wheel or keyboard, and see the
-  resulting hex byte and plain-English summary before applying. Every write is
-  undoable.
-- **Instrument & layer editors (F3)** — instruments hold up to 16 mixed
-  **layers**: imported audio samples, generated **Synth / Drum / FX** layers and
-  live **SID** patch layers can coexist in one instrument. F3 is organised as a
-  full-width **instrument bar** (INS number, prev/next, name + **Rename INS**,
-  **New INS**, **Dup INS**, **Starter Kit**), a left **INSTRUMENT** panel with
-  **ENVELOPE** and **MAP** tabs, and a right **layer workspace** with a 16-slot
-  vertical **LAYERS** list, action toolbar (**New**, **Import**, **Record**,
-  **Name**, **Dup Layer**, **Delete**, **To New INS**) and an adaptive layer
-  inspector. The ENVELOPE tab has 12-point volume/panning envelopes with mouse
-  editing (click-drag points; right-click removes a point), sustain/loop flags,
-  fade-out and auto-vibrato; the MAP tab holds the framed 96-note sample map
-  (click cycles, drag paints, **MAP ALL** fills; yellow digits mark the selected
-  sample, subtle blue frames mark other mapped notes, unmapped cells stay dim).
-  `PgUp`/`PgDn` switch ENVELOPE/MAP tabs. Audio layers show volume, finetune,
-  panning, relative note, loop mode/start/length, bits and frames with **EDIT
-  SAMPLE [Enter]**; generated/SID/Loom3 layers show a patch summary plus mix
-  fields and **EDIT PATCH [Enter]** (Sound Lab). Click a layer to preview it,
-  double-click (or press `Enter`) to open its type-appropriate editor —
-  Synth/Drum/FX/SID open the parameter/preview dialog, audio layers open the
-  Sample child editor (`BACK`/F3 returns). **New** opens a type chooser
-  (Synth/Drum/FX/SID/LOOM3) and then the matching layer editor, or **RECORD**
-  captures mic/line-in as a new layer in the current instrument with Slice
-  After armed; a first sample added to an empty instrument maps all notes
-  automatically. Slicing a layer offers **SPLIT INTO LAYERS** to replace it
-  with one layer per slice inside the same instrument, and the Slice dialog
-  auditions slices (Space plays all slices; click a slice bar segment to
-  select and hear one; Delete or REMOVE SLICE drops the selected slice before
-  applying).
-  Instrument, sample, envelope, order, arranger and song-setting edits
-  all join the global undo/redo history (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`) with
-  labeled status messages (e.g. `Undo: reverse sample`). The F3 instrument bar
-  **Starter Kit** button opens a scrollable 20-row picker of the 28 procedurally
-  synthesized sounds (drums, bass, leads, pads/keys, FX): click a row or wheel
-  to select and preview it, then **ADD LAYER [Enter]** appends it as an audio
-  layer in the current instrument; **Add Instrument** can still load the full 28-instrument
-  bank into slots 01–28, and `loomtrak-studio samplepack DIR` exports it as WAVs
-  (mono/stereo matching each sample; the current kit is mono) + `starter.ltstudio`. **Sound Lab** (`Ctrl+Shift+D`; opened by New or double-clicking
-  a generated/SID/Loom3 layer) is the context-aware
-  layer/instrument designer with retro pixel-art **rotary-knob faceplates** across
-  all six engines — Synth, Drum, FX, **ChipTune/SID**, **Loom3** diode-ladder
-  acid bass, and the flagship **Studio** synth (dual polyBLEP oscillators,
-  unison, multimode filter, dual ADSRs and **two assignable LFO modulators**;
-  click `LNK` then any Studio knob to assign modulation) — with a type-filtered
-  preset browser (104 presets: 14 Synth, 14 Drum, 12 FX, 24 SID, 10 Loom3,
-  30 Studio; click to preview, drag or wheel knobs). Piano keys
-  audition the current sound like in Pattern (`Z-M` / `Q-U`, release to stop;
-  `Shift+Up/Down` changes the preview octave). LOOM3's
-  expanded voice adds filter attack, amp decay/release, key tracking, glide
-  time, accent decay, pre-filter drive, pulse width and a sine sub oscillator
-  alongside waveform/tuning/cutoff/resonance/env-mod/decay/accent/drive.
-  Custom sounds can be saved as named user presets (`SAVE PRESET [P]`) and appear
-  alongside built-ins in Sound Lab and the GRID LOOM3 preset selector/list.
-  In **`F4 GRID`**, the **LOOM3 ACID** starter card creates a standalone
-  1-channel bassline sequencer with 6 live rotary knobs, a **`< preset (i/N) >`**
-  header selector (arrows cycle built-in + custom presets; click the preset name
-  or press `I` for the full list), `NOTE`/`OCT`/`GATE`/
-  `ACC`/`SLD`/`CUT`-`RES` lanes, and `RAND`/`MUT`/rotate/transpose tools while
-  keeping top-to-bottom pattern playback intact. Its vertical **`STEP`** view lays
-  up to four 16-step pages out side by side (`PAGE 1`..`PAGE 4`): edit any page by
-  clicking or drag-painting, page headers select and preview just that page,
-  arrow keys flow across pages, and `PLAY` previews all pages sequentially. Click the GRID title in either
-  GRID view to open a list of existing GRID instruments; every GRID also shows
-  clickable **`L3`** (orange) / **`GR`** (cyan) header badges in Pattern view
-  to jump straight into `F4 GRID`.
-  On an empty slot it creates a **new instrument**; on a generated/SID layer it
-  reopens and **edits that layer in place** (with `SAVE AS NEW` and explicit
-  `ADD LAYER` paths). Synth/Drum/FX/SID layer recipes persist in `.ltstudio`
-  (`SNDG` chunk) so layers stay non-destructively editable; imported/audio
-  samples open read-only with a shortcut to the Sample editor.
-  The ChipTune model (clean-room MOS 6581/8580 voice via the MIT `sidera` core)
-  installs a regular tracker instrument that plays live with waveform combos,
-  PWM LFO, ADSR, ring modulation / oscillator sync (with a tunable internal
-  modulator oscillator), resonance/filter modes, filter-envelope sweeps and
-  `Yxx`/`Zxx` pattern automation; `.ltstudio` stores live SID layers as
-  editable Sound Lab recipes (`SNDG` chunk, with `SIDI` retained for legacy
-  instrument-level patches). WAV render is exact. On `F3`, the bottom
-  **LAYER PREVIEW** panel has a shaded loop region, two-tone waveform, yellow
-  draggable playhead and **PLAY/PAUSE [Space]**: LMB click/drag on the
-  waveform moves the playhead (seeking live while playing, or moving the
-  paused needle), and Space toggles play/pause from that position; clicking a
-  layer cell in the F3 **LAYERS** list or an instrument row in the sidebar
-  **INSTRUMENTS** panel selects and previews its audio from the start (clicking
-  another switches; double-clicking a layer, pressing `Enter`, or clicking
-  **EDIT** on the preview strip opens its editor). The Sample child editor
-  (opened from an audio layer) shows the same live/paused playhead on its waveform editor and has **BACK [F3]** plus a header **PLAY/PAUSE [Space]**
-  button; stereo samples draw stacked cyan L / green R waveform lanes and expose
-  **Mono**, **Swap**, **To M/S**, **To L/R**, **Narrow** and **Widen** mid/side
-  tools plus stereo RMS/correlation stats; the header also has **Record** and
-  **Render**, while **Trim** and **Slice** (the Slice Sample planner) sit in the tabbed **SAMPLE INSPECTOR** together with loop/stereo tools, numeric params and stats. Piano keys
-  audition the selected sample, and edits restart an active preview so the
-  result is heard from the start.
-- **MIDI keyboard input** — USB/MIDI keyboards are detected automatically at
-  startup (all available input ports); top-bar **RESCAN** (or `Ctrl+Shift+R`)
-  reconnects devices plugged in later without restarting. Notes preview the selected instrument or
-  sample, apply envelopes/auto-vibrato, and step-record into the pattern when
-  EDIT is on in the note column; arm **REC** (`Ctrl+R`) to live-record while
-  playback runs. Each MIDI event's arrival time is carried to the UI and mapped
-  back to the row where it was played, with output-latency compensation plus a
-  user **REC OFFSET** (`-`/`+`/`0` in the Audio Monitor, persisted). Sustain
-  pedal (CC64) is supported, and released live notes write `OFF` at the release
-  row. Use `--no-midi` to disable MIDI input.
-- **Novation Launchkey Mini integration** — auto-detected and configured for
-  DAW mode: Play/Record/Scene/Stop-Solo-Mute buttons, Shift+track navigation,
-  mixer pads with **multicolor RGB LED feedback** (mute, solo, stop, Jam clip
-  and drum-pad states), and 8 mapped knobs (Tempo, live **Swing**, Speed,
-  Global Volume, Edit Step, Instrument, Channel, Order). Hold Launchkey Shift
-  for **Master volume** (knob 4) and the selected channel's **mixer fader**
-  (knob 7). Drum-layout pads play/record notes; built-in Arp, Fixed Chord,
-  Transpose and Octave feed notes normally.
-- **Automation & expressive depth (Orders → `ROUTE`)** — a dedicated **ROUTING & AUTOMATION**
-  modal with four tabs: **CHANNELS** (per-channel **SEND A → Delay** and
-  **SEND B → Reverb** levels, per-channel low-pass **FILTER**, and sidechain
-  **DUCK** triggered by a source channel's note-ons with depth/release),
-  **BUSES** (shared wet-only Delay and Reverb returns with sync/free time,
-  feedback, tone, size/damp/pre-delay and return level), **AUTOMATION**
-  (song-timeline **Volume / Pan / Filter / PWM** envelopes with linear
-  breakpoints over absolute song rows) and **MACROS** (eight macro controls
-  writing all 12 Master FX knobs, sends, channel filter, bus return or duck
-  depth). Every edit is live and undoable and persists in `.ltstudio` `MIXR`
-  chunks. All 12 **Master FX** knobs support **MIDI learn** (`Left`/`Right`
-  select, `L` arms learn for the next CC, `U` clears; macros can learn too),
-  and learned CCs work with the dialog closed. The same features are exposed
-  to AI/MCP via `get_routing`, `set_routing` and `set_automation`.
-- **Song Arranger (`ARRANGER`)** — per-channel lanes let you
-  reuse a channel column from another pattern (`*P03`), keep the slot's
-  **Primary** pattern (`P00`), or silence it (`OFF`). Layer songs without
-  duplicating whole patterns; **To Pat** materializes a slot into a new pattern.
-  Lanes play in Song, Jam and WAV renders; native **`.ltstudio` projects**
-  preserve them non-destructively. Channel columns use the Pattern editor's
-  shared two-row header: `CHxx` with the live scope and grid badge, then
-  `M`/`S`, an inline pan bar, `RT` + six FX dots (quick mix / Routing) and a
-  volume bar; the gutter `MIX` toggle collapses the second row.
-- **Live Jam clip & stem launcher (`Ctrl+J`)** — color-coded clip grid (40
-  clips/page) with live progress bars, `NEXT IN Xr` quantize countdown,
-  active-channel dots, **`Q:PAT/16r/32r/NOW`** launch quantization (`Shift+Q`),
-  **`LOOP`/`SEQ`** auto-chain (`Shift+C`), **Capture Performance**
-  (`CAP`/`APPLY`/`CLR`, `Shift+R`/`Shift+A`), **`STEMS`** scene × channel live
-  mute/launch matrix (`Tab`), dynamic **`SCALE PADS N`** / **`FREE PADS 12`**
-  strip matching the scale's note count, and `Ctrl+1–0`
-  clip hotkeys (`Ctrl+Shift+1–0` launches immediately).
-- **Visualizer (`Ctrl+K` / `VIS` tab)** — zero-crossing-triggered
-  **oscilloscopes for every channel** (click one to mute it), a 40-band **LED
-  spectrum analyzer** (2048-point FFT, 30 Hz–18 kHz, falling peak caps), and a
-  mid/side **stereo vectorscope** with a phase **correlation meter**. Click the
-  deck's **SCOPE** box on any screen to flip it to a mini spectrum.
-- **AI Assist & MCP server** — click the cyan **`AI`** button in the top tab
-  bar (or press `Ctrl+Shift+I`) for the retro VGA **AI Assist** modal: streaming
-  chat with quick prompts, live tool/token progress and up to 10 tool rounds
-  against any OpenAI-compatible endpoint (**Ollama**, **llama.cpp**,
-  **LM Studio**, **OpenAI**, **OpenRouter**, compatible servers) with one-click
-  **`SCAN LOCAL AI`** discovery. Edits run on a background thread against a
-  song snapshot plus the live mixer/limiter state and land as a single undo
-  step (`Ctrl+Z`). File-writing tools (`save_song`, WAV/stems/MIDI export)
-  always pause for an explicit **`ALLOW`** / **`DENY`** confirmation showing
-  the destination path before touching disk. The API key is
-  stored owner-only in the OS config dir (`ai_config`, mode `0600`) or read
-  from `LOOMTRAK_STUDIO_AI_API_KEY` / `OPENAI_API_KEY`, is never passed on a command
-  line, and remote endpoints require `https://`. The same tool layer powers
-  the **MCP server** — `loomtrak-studio mcp --live` attaches external agents to the
-  running GUI via a loopback-only token-authenticated bridge, while `--new` /
-  `--file PATH` run headless — exposing **90 music-semantic JSON-RPC tools**
-  for song inspection, `create_starter` templates, scale/degree/roman-numeral
-  harmony helpers (`get_scale`, `write_progression`, `set_grid_scale`),
-  deterministic seeded melody/bass/arp/chord/motif generators
-  (`generate_melody`, `generate_bassline`, `generate_arp`, `generate_chords`,
-  `develop_motif`), atomic validated pattern writing (`write_track` with
-  bar/beat addressing, degrees/roman chords, chords, lengths/auto-OFF and
-  dry-run), symbolic composition critique and melodic feedback
-  (`analyze_composition`/`critique_song` + `critique_melody`), mixed-layer
-  sound design (`add_layer`/`edit_layer`/`remove_layer`, `apply_motion_recipe`,
-  isolated `analyze_timbre`),
-  role-tagged `list_presets`, drum-kit mapping and `get_grid`/`generate_drums`
-  programming, guided iterative composition (`get_agent_guide`),
-  deterministic offline analysis (LUFS/true peak/crest,
-  10-band & 1/3-octave spectrum, per-channel masking conflicts, clipping and
-  limiter events, stem-vs-master comparison, arrangement energy), audio-aware
-  feedback with actionable suggestions, scale-lock-aware transpose, groove/
-  humanize (velocity + `EDx` timing + pan) and batch transforms, arrangement
-  building/editing, GRID / LOOM3 acid lines, Sound Lab / SID / LOOM3 sound
-  design, stereo-aware sample import/edit/auto-trim/transient slicing/
-  render-to-sample, multi-instrument removal, mixer, Master FX, channel routing/send buses/sidechain ducking/automation lanes/macros, transport,
-  MIDI file generation and WAV/MOD/stems export. Every mutating call is
-  deterministic and undoable; read-only analysis never pushes undo. See
-  [AI & MCP guide](docs/AI_AND_MCP.md).
-- **Colour themes** — 14 built-in palette presets: **Studio Slate** (default),
-  **Classic VGA**, **Green Phosphor**, **Amber Phosphor**, **Cobalt**, **Royal
-  Blue**, **Graphite Orange**, **Steel Teal**, **Lagoon**, **High Contrast**
-  (colourblind-safe), **Paper Light**, **Warm Concrete**, **Midnight Pulse**,
-  and **Nordic Mist**.
-  Click the top-bar **THEME** button for a dropdown of all 14, or cycle with
-  `Ctrl+Shift+T`; interactive changes are saved and
-  restored on the next launch, or start with `--theme NAME` for a single
-  launch. Presets are original palette interpretations with
-  neutral names — no logos, fonts, artwork or UI layouts are copied, and
-  LoomTrak Studio is independent of any classic hardware or tracker rights holders.
-- **Song dialog & folder browsing** — click the song title in the top bar to
-  open the **SONG / SONGS IN FOLDER** dialog (also for unsaved songs) with
-  **OPEN...**, **NEW SONG**, **SAVE**, **SAVE AS**, **SAVE PROJECT**,
-  **EXPORT WAV** and **PAT WAV** actions plus the folder song
-  picker: click any row to load it (unsaved songs list the last folder), or use
-  `Ctrl+PgUp` / `Ctrl+PgDn`, the `<` / `>` buttons just before **PLAY**, or
-  **< PREV** / **NEXT >** in Song Info (`I`) to step through every supported
-  module/project in the same folder (wraps around; position shown in Song Info
-  and the status bar; unsaved changes are confirmed first). If a song is playing
-  when you step or pick, the new song starts playing too (same Song/Pattern/Jam
-  mode; paused or stopped stays silent).
-- **Instant order jumps & `F12 SONG` / `ARRANGER`** — **`F12 SONG`** focuses on
-  song settings, exports (**MIDI**, **ANALYZE**, Exp WAV, Pat WAV), and **Pattern Usage** (counting effective lane
-  usage; double-click opens a pattern in `F2`). **`ARRANGER`** (`Ctrl+Shift+M`)
-  owns all slot/order/lane arranging with double-click `SLOT` play, vertical
-  scrollbar, `+New`/`Dup`/`Del`/`Up`/`Dn`/`Copy`/`Cut`/`Paste`/`Paste Below`,
-  and a right-click `SLOT` menu. While playing, double-click an order in the
-  deck `ORDER` list or `ARRANGER` `SLOT` column to jump immediately. The
-  expanded deck ORDER panel uses the full right side of the deck as a compact
-  Arranger-style lane grid (`Pxx` primary, `*Pxx` override, `OFF`) with a
-  horizontal scrollbar for wide modules; left-click a lane cell to increment
-  its pattern number, right-click to decrement it. Footer buttons `+`/`-`
-  (add/remove order), `N` (new pattern + order) and `P-`/`P+` (assign
-  previous/next pattern) remain available.
-- **Files & export** — load XM, 31-sample ProTracker MOD, Scream Tracker 3
-  **S3M**, Impulse Tracker **IT** (including IT 2.14/2.15 compressed samples),
-  Commodore 64 **SID/PSID** files and `.ltstudio` projects; S3M/IT/SID are
-  converted into the XM engine on load (effects, envelopes, sample maps and
-  channel panning are translated; SID player frames become patterns with live
-  ChipTune/SID voices and `Yxx`/`Zxx` automation; see
-  [S3M and IT import](docs/REFERENCE.md#s3m-and-it-import) and
-  [SID import](docs/REFERENCE.md#sid-psid-import) for what is approximated;
-  conversion notes are listed in a **NOTES** dialog from Song Info and by
-  `loomtrak-studio info`) and save as native `.ltstudio` — quick save never
-  overwrites the original `.s3m`/`.it`/`.mod`/`.sid`; SID import preserves exact captured
-  pitch/PWM/ADSR/waveform automation for authentic pitch bends/arpeggios and
-  mid-note timbre changes; the song-title dialog adds **IMPORT SID...**
-  (`D`) for browsing `.sid` files directly; save native `.ltstudio` v3 projects;
-  **MIDI export** (SMF type 1: Song, current Pattern or
-  selected Pattern block, plus Current Channel Only); import WAV/MP3/FLAC audio
-  samples; export 16-bit stereo WAV in the background with a progress dialog,
-  safe Cancel, atomic temp-file rename and the live master/channel/mute/solo
-  mix. **Mix Analysis** (`ANALYZE` on Orders or `Ctrl+Shift+A`) renders offline
-  through the live mixer/limiter and reports loudness/LUFS, true peak, stereo,
-  spectrum, masking, clipping/limiter events, stem-vs-master comparison,
-  arrangement energy and actionable feedback across six tabs.
-  Built-in file browser (save/export dialogs include **Load Song** / `F9` to
-  switch to Open mode in place; `Ctrl+L` or clicking the DIR line types a path,
-  and `B` toggles a bookmark for the current folder with clickable bookmarks
-  shown in the right-hand panel), overwrite
-  confirmation, unsaved-changes prompt and editable Song Info
-  (`I` — title, author/tracker, format, counts, engine, arranger overrides and
-  estimated length).
-- **Built-in demo & learning** — the procedurally synthesized eight-channel
-  *Neon Circuit* demo (all eight lanes populated in the startup view), the
-  10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
-  this README and the complete [Reference](docs/REFERENCE.md).
-- **CLI** — render modules to WAV, export MOD, print module info, write the
-  demo song, and render UI screenshots headlessly for documentation and testing.
-- **App icon & desktop entry** — a custom pixel-art icon embedded into the X11
-  window (and packaged as PNG/SVG/ICO with a `.desktop` launcher for Wayland
-  and menus).
+  Amiga period tables, 8/16-bit imported samples (stored internally as exact
+  `f32` PCM), forward and ping-pong loops, 12-point volume/panning envelopes
+  with sustain/loop/fade-out, auto-vibrato, and the full XM effect set
+  (`0`–`F`, `G`, `H`, `K`, `L`, `P`, `R`, `T`, `X`) plus volume-column commands.
+- **Mixer & lookahead limiter** — 4-point cubic interpolation, constant-power
+  panning, unity-gain default with 0–200% master and per-channel faders, and a
+  transparent lookahead peak limiter (`2 ms` lookahead, `0.98` ceiling, `80 ms`
+  release, linear below ceiling).
+- **Audio Monitor & Limiter** — click the sidebar **AUDIO** strip (DSP load bar,
+  held pre-limiter peak in dBFS, limiter-hit `L` / hard-clip `C` counters) for
+  limiter ON/OFF, ceiling presets (`-0.2` / `-1` / `-3` / `-6 dBFS`), manual
+  `MSTR -5%`, counter reset, output device picker (`D`), live buffer size
+  (`B`: `AUTO` / `512` / `1024` / `2048` / `4096` frames), and MIDI record offset.
+
+### Interface, themes & contextual help
+
+- **Resizable native GPU UI (`eframe`/`egui`)** — scales cleanly to any window
+  size and DPI, with click-to-jump / draggable / wheel scrollbars and a custom
+  embedded app icon + `.desktop` launcher.
+- **Persistent right sidebar** — always accessible across every screen:
+  - **INSTRUMENTS** (128 slots): click/wheel to select, double-click an
+    instrument or group header to rename, **Shift-click** range / **Ctrl-click**
+    cherry-pick for multi-delete (`Del` or `-`). Header **`+`** opens Add
+    Instrument (blank slot, audio import, Starter Kit, 5 drum kits, or new LOOM3
+    instrument from any built-in/custom preset).
+  - **10-channel Mixer**: **VOL / PAN / WID** strips (vol 0–200%, pan 0–255 with
+    128 = centre, width 0–200% where 0 = mono / 100 = normal), **M**/**S**
+    buttons, and **MSTR** fader (state persisted per song in `.ltstudio` `MIXS`).
+  - **AUDIO** strip & **Inspector**: context info plus always-visible
+    **UNDO/REDO** buttons with history counts.
+- **Interactive contextual help (`F1` / `?`)** — annotated schematic with
+  numbered pins, legend, and shortcuts. Click any pin/row (or press `1`–`9`) for
+  detail pages, how-to steps, related links, and tips (`Esc`/`Backspace` steps
+  back). Covers all 10 screen topics (plus Export via `FileExportWav`) and every
+  dialog (`?` in each header, **TAB HELP** jumps to the underlying tab,
+  **`MANUAL`** opens the static key reference, `Left`/`Right`/wheel browse).
+- **14 colour themes** — **Studio Slate** (default), **Classic VGA**, **Green
+  Phosphor**, **Amber Phosphor**, **Cobalt**, **Royal Blue**, **Graphite
+  Orange**, **Steel Teal**, **Lagoon**, **High Contrast** (colourblind-safe),
+  **Paper Light**, **Warm Concrete**, **Midnight Pulse**, and **Nordic Mist**.
+  Switch from the top-bar **THEME** dropdown, cycle with `Ctrl+Shift+T` (saved),
+  or launch once with `--theme NAME`.
+- **Song dialog & folder browsing** — click the song title for **OPEN…**, **IMPORT
+  SID…** (`D`), **NEW SONG**, **SAVE**, **SAVE AS**, **SAVE PROJECT**, **EXPORT
+  WAV**, **PAT WAV**, and a folder song picker (`Ctrl+PgUp`/`PgDn`, `<`/`>`
+  before **PLAY**, or Song Info `I` `< PREV`/`NEXT >`). Stepping/picking while
+  playing starts the new song in the same mode.
+
+### Composition, arrangement & visualization
+
+- **Pattern editor (`F2`)** — 8 channels × 34 rows visible (horizontal scroll up
+  to 32 channels), alternating lanes, 4-row beat / 16-row bar bands, per-channel
+  VUs, and continuous centered playback follow (`Ctrl+F` toggles; scrolling or
+  clicking an order pauses follow).
+  - **Shared two-row channel headers** — reused in both Pattern and Arranger:
+    `CHxx` + live scope + clickable `L3`/`GR` grid badges, then `M`/`S`, inline
+    pan bar, `RT` + 6 FX dots (Quick Mix / Routing), and volume bar (gutter
+    `MIX` toggle collapses the second row).
+  - **Modes & playback** — starts in safe `JAZZ`/audition (`Ctrl+Space` toggles
+    `EDIT`, `Space` play/pause, `Shift+Space` restart pattern from row 0, `F5`
+    song, `Ctrl+R`/`REC` live record with red playhead band). Clicking a cell
+    while stopped/paused auditions that channel for ~1.3 s (and updates the
+    paused resume row).
+  - **Selections & tools** — drag blocks, drag row numbers for full lines, click
+    a channel header for its track (`Shift+click` mutes), or `Shift+Arrows`.
+    Framed selections include **Loop?** + **▼ / ▲** transpose (scale-aware while
+    `LOCK` is on; `Shift+click` = octave). Whole-track `Ctrl+Shift+C/X/V` with
+    copy scope (`Ctrl+Shift+F`), edit step (`0–64`), `Insert`/`Shift+Delete`,
+    linear interpolation (`Ctrl+E`), Pattern Tools (`Ctrl+P`: Fill Down,
+    Reverse, Fade In/Out, Echo, log interpolation, seeded Humanize, Groove),
+    pattern wrap, chord mode (`Ctrl+H`), and top-bar **PAT WAV** (`Ctrl+Shift+W`).
+- **FX Assist (`Enter`)** — picker/editor for all **40** effect entries (38 XM
+  commands plus SID/Loom3 `Yxx` pulse-width/resonance and `Zxx` cutoff) with
+  categories, sliders, steppers, chips, presets, live hex preview, and undo.
+- **Channel & instrument groups (`.ltstudio`)** — contiguous collapsible groups:
+  - *Channel groups* (`GRPS`): `Ctrl+G` on Pattern; expanded groups show a
+    spanning banner with group name, GRID badge, and 5-segment meter while
+    keeping member channels side by side (`R` rename, `Del` ungroup,
+    `Ctrl+Shift+G` toggle).
+  - *Instrument groups* (`IGRP`): `Ctrl+G` on a sidebar range; double-click
+    header to rename from any screen (*Neon Circuit* opens with `DRUMS`, `SYNTH`,
+    and `ACCENTS` expanded).
+- **GRID step sequencer (`F4` / `Ctrl+Shift+B`)** — non-destructive 16-step
+  tracker-style view over ordinary channels (10 visible columns; horizontal
+  scroll for wider units):
+  - **GRID SETUP** — build from **RECORD AUDIO → SLICE → GRID** (`R`), **SLICE
+    SAMPLE → GRID** (`S`), existing instrument groups, **4 Chiptune/SID kits** +
+    **Custom SID Kit…** (`C`, 2–16 presets), **5 drum kits**, **LOOM3 ACID**
+    sequencer (`A`), or **EXISTING GRIDS**. **TARGET CHANNELS** attaches
+    non-destructively (adds a matching channel group when ungrouped, extends
+    with `+ COL` / detaches with `- LAST`, up to `CH32`).
+  - **Dynamic headers & controls** — column headers reflect the actual lit note
+    steps on the current page (`CHxx-II` default when empty, actual
+    slot/name/color when single, `CHxx-MIX` + `<Dominant> +N` when mixed).
+    Click a normal header to **solo/unsolo** (exclusive, clears mute on solo,
+    honored in GRID preview playback); `Shift+click` mutes/unmutes. Multi-page
+    `PG` headers select their page.
+  - **Painting & Step Inspector** — right-click any step for the **Sound
+    Palette** popup (color swatches + `OFF` key-off, hover to audition); click
+    empty to paint, click lit to select, drag empty to stroke, drag lit
+    horizontally to scrub velocity (`V1..V8`), `Delete`/`Backspace` to clear.
+    **NOTE** picks root/scale/octave (persists per GRID); the bottom **Step
+    Inspector** offers `NOTE`, `VEL 1..8`, 2-column **`FX` picker**, sliders and
+    presets (`Shift+Enter` opens full FX Assist with draft audio preview).
+  - **Rhythm tools & playback** — `Shift+drag`/`Arrows` block select,
+    `Ctrl+C/X/V`, `Ctrl+E` Euclidean/random generator, `Ctrl+Up/Down` rotate,
+    `F` flip, `O` invert, `Ctrl+Left/Right` mirror, `Ctrl+D` duplicate to next
+    page. `PLAY`/`F5` loops the active GRID's page (honoring mute/solo),
+    `F6`/`PLAY PAT` loops the full pattern, `F7` plays from cursor.
+  - **LOOM3 ACID view** — standalone 1-channel sequencer with 6 live rotary
+    knobs, `< preset (i/N) >` selector (`I` for list),
+    `NOTE`/`OCT`/`GATE`/`ACC`/`SLD`/`CUT`-`RES` lanes, `RAND`/`MUT`/rotate/transpose,
+    and a side-by-side 4-page **`STEP`** view.
+- **Song Arranger (`ARRANGER` / `Ctrl+Shift+M`) & `F12 SONG`** — `F12` handles
+  song settings, exports (**MIDI**, **ANALYZE**, Exp WAV, Pat WAV), and Pattern
+  Usage (double-click opens in `F2`). **ARRANGER** uses a compact lane matrix
+  (`Pxx` primary stamped on every cell, `*Pxx` override with star badge, `OFF`)
+  sharing Pattern's two-row channel header. Click any cell (or press `Enter` /
+  `Pick`) to open the compact **Lane Source dropdown** anchored right beside the
+  cell (16-step silhouette, voice tag, note count, `CUR`/`MAIN` badges,
+  hazard-striped `× OFF`; click outside or `Esc` closes). Includes `+New`/`Dup`/`Del`/`Up`/`Dn`/`Copy`/`Cut`/`Paste`/`Paste Below`,
+  drag-to-reorder slots, double-click `SLOT` play/jump, right-click `SLOT`
+  menu, and **To Pat** (`U`). The expanded deck `ORDER` panel mirrors this as a
+  compact clickable lane grid.
+- **Live Jam (`Ctrl+J`)** — 40 clips/page (`4×10`) with progress bars,
+  `NEXT IN Xr` countdown, active-channel dots, `Q:PAT/16r/32r/NOW` quantization
+  (`Shift+Q`), `LOOP`/`SEQ` auto-chain (`Shift+C`), Capture Performance
+  (`CAP`/`APPLY`/`CLR`), **`STEMS`** matrix (`Tab`), dynamic `SCALE PADS N` /
+  `FREE PADS 12`, and `Ctrl+1–0` / `Ctrl+Shift+1–0` hotkeys.
+- **Visualizer (`Ctrl+K` / `VIS`)** — per-channel zero-crossing oscilloscopes
+  (click to mute), 40-band LED spectrum analyzer (2048-point FFT, 30 Hz–18 kHz,
+  falling peak caps), and mid/side stereo vectorscope with phase correlation.
+  Click the deck **SCOPE** box on any screen for a mini spectrum.
+
+### Instruments, Sound Lab & sampling
+
+- **Instrument & layer editor (`F3`)** — up to **16 mixed layers** per
+  instrument (audio samples + Synth/Drum/FX/SID/LOOM3/Studio). Full-width
+  instrument bar, left **ENVELOPE** (12-point mouse-editable curves, sustain,
+  loop, fade-out, auto-vibrato) and **MAP** (96-note grid) tabs (`PgUp`/`PgDn`),
+  right 16-slot **LAYERS** list + adaptive inspector, and bottom **LAYER
+  PREVIEW** with draggable live/paused playhead (`Space`). The **Starter Kit**
+  button opens a scrollable picker of 28 procedurally synthesized sounds (also
+  exportable via `loomtrak-studio samplepack DIR`).
+- **Sound Lab (`Ctrl+Shift+D`)** — context-aware rotary-knob designer across
+  six engines (**104 built-in presets** + custom user presets via `SAVE PRESET
+  [P]`):
+
+  | Engine | Presets | Highlights |
+  |---|---:|---|
+  | **Synth** | 14 | Poly/lead/bass/pad procedural generator |
+  | **Drum** | 14 | Kicks, snares, hats, claps, percussion |
+  | **FX** | 12 | Risers, drops, sweeps, impacts |
+  | **ChipTune / SID** | 24 | Clean-room MOS 6581/8580 via MIT `sidera` (ring mod/sync, PWM LFO, filter env, `Yxx`/`Zxx`) |
+  | **LOOM3** | 10 | 17-parameter diode-ladder acid bass (sub osc, pre-drive, key track, glide, PW, accent/amp/filter envs) |
+  | **Studio** | 30 | Dual polyBLEP oscillators, 1–5 voice unison, spread, sub/noise, multimode SVF, dual ADSRs, **2 assignable LFOs** (`RATE`/`DEPTH` knob clusters, `LNK` click-to-assign, 30 destinations, live modulation-span rings & orbiting comet) |
+
+  Audition with piano keys (`Z-M`/`Q-U`, `Shift+Up/Down` octave); edits update
+  generated layers in place (with `SAVE AS NEW` / `ADD LAYER`). All recipes
+  persist non-destructively inside `.ltstudio` `INST` chunks.
+- **Drag & drop + Sample Editor** — drop `.wav`/`.wave`, `.mp3` (pure-Rust
+  `sori-mp3-dec`), or `.flac` (pure-Rust `claxon`) files or folders anywhere on
+  the window (true interleaved stereo preserved losslessly with no frame cap;
+  multi-file drops offer **SEPARATELY** or **GROUPED**). Dropping a song opens
+  it (prompting for unsaved changes). The Sample child editor offers 1×–64×
+  zoom, stacked stereo L/R lanes + mid/side tools (**Mono**, **Swap**, **To
+  M/S**, **To L/R**, **Narrow**, **Widen**), tabbed **SAMPLE INSPECTOR**
+  (`EDIT`/`LOOP-FX`/`PARAMS`/`INFO`), **Record** (CPAL mic/line-in with
+  remembered device and `SLICE AFTER` default ON), **Render** (pattern, soloed
+  channel, or song at 44.1 kHz stereo, 2:00 cap), and **Slice** (Transient /
+  Beat Grid / Equal Parts / Manual, audition/remove slices, output as merged
+  instrument, Instrument Group + optional GRID, or **Split into Layers** — one
+  undo step).
+
+### MIDI, Launchkey & Routing/Automation
+
+- **MIDI keyboard input** — auto-detects all input ports at startup (**RESCAN**
+  / `Ctrl+Shift+R` reconnects later; `--no-midi` disables). Supports audition,
+  step-entry (`EDIT`), live recording (`REC`), arrival-time mapping with
+  output-latency compensation + persisted **REC OFFSET**, and CC64 sustain pedal.
+- **Novation Launchkey Mini** — auto-configured DAW mode with transport buttons,
+  Shift+track nav, multicolor RGB LED mixer pads (mute/solo/stop/Jam/drum), and
+  8 mapped knobs (Shift for Master volume & channel fader).
+- **Routing & Automation (`Orders` → `ROUTE`)** — 4 tabs persisted in
+  `.ltstudio` `MIXR` chunks: **CHANNELS** (Delay/Reverb sends, LP/HP filter, EQ,
+  drive, sidechain **DUCK**, FX stage order), **BUSES** (shared wet-only Delay &
+  Reverb), **AUTOMATION** (song-timeline Volume/Pan/Filter/PWM/HPF envelopes),
+  and **MACROS** (8 macros). All 12 Master FX knobs and macros support **MIDI
+  learn** (`L` arm, `U` clear), active even with the dialog closed.
+
+### AI Assist & MCP server
+
+- **AI Assist (`AI` button / `Ctrl+Shift+I`)** — streaming chat (up to 10 tool
+  rounds) against any OpenAI-compatible endpoint (Ollama, llama.cpp, LM Studio,
+  OpenAI, OpenRouter, etc.) with one-click **`SCAN LOCAL AI`**. Edits run on a
+  background thread and land as one undo step; file writes always require
+  explicit **`ALLOW`/`DENY`** confirmation. API keys stay owner-only in
+  `ai_config` (`0600`) or `LOOMTRAK_STUDIO_AI_API_KEY` / `OPENAI_API_KEY`, and
+  remote URLs require `https://`.
+- **MCP server (`loomtrak-studio mcp`)** — `--live` attaches to the running GUI
+  via a loopback token-authenticated bridge; `--new` / `--file PATH` run
+  headless. Exposes **90 JSON-RPC tools** (or a ~28-tool Core profile including
+  `analyze_masking` and `analyze_timbre`) covering inspection, `create_starter`,
+  scale/roman-numeral harmony, seeded generators, atomic `write_track`,
+  composition/melody critique, mixed-layer sound design, `analyze_timbre`,
+  `get_agent_guide`, offline mix/spectrum/masking/clipping/stem/arrangement
+  analysis, groove/humanize/batch transforms, GRID/LOOM3/SID design, sample
+  editing/slicing/render-to-sample, mixer/Master FX/routing/automation/macros,
+  transport, MIDI export, and WAV/stems export. See [AI & MCP
+  guide](docs/AI_AND_MCP.md).
+
+### Files, `.ltstudio` v3 format, CLI & learning
+
+- **Import & export** — load XM, 31-sample MOD, S3M, IT (incl. 2.14/2.15
+  compressed), C64 SID/PSID (with conversion **NOTES** in Song Info and `info`,
+  and exact captured pitch/PWM/ADSR/waveform automation), and `.ltstudio`. Quick
+  save never overwrites imported formats; all saves write **`.ltstudio` v3**
+  (required chunks: `HEAD`, `PATT`, `INST` with exact UTF-8 names, exact `f32`
+  mono/stereo PCM, SID patches, and Sound Lab recipes; optional chunks: `GRPS`,
+  `IGRP`, `GRDS`, `CSCL`, `SCAL`, `MFX1`, `MIXR`, `MIXS`). Exports: 16-bit
+  stereo WAV (background thread, progress/cancel, atomic rename), stems/loops,
+  and SMF type 1 MIDI (Song, Pattern, Block, Current Channel Only). **Mix
+  Analysis** (`Ctrl+Shift+A` / `ANALYZE`) runs offline across 6 tabs. Built-in
+  file browser supports `F9` switch-to-open, `Ctrl+L` path entry, bookmarks
+  (`B`), overwrite confirmation, and editable Song Info (`I`).
+- **CLI subcommands** (`loomtrak-studio <cmd>`):
+
+  | Command | Purpose |
+  |---|---|
+  | `render <FILE> [-o OUT.wav]` | Render a module/project to 16-bit stereo WAV (`--rate`, `--duration`) |
+  | `info <FILE>` | Print module/instrument info and S3M/IT/SID import notes |
+  | `demo [OUT.ltstudio]` | Write the built-in 8-channel *Neon Circuit* demo |
+  | `samplepack [DIR]` | Export the 28-sound Starter Kit WAVs + `starter.ltstudio` |
+  | `loop-export <FILE> -o DIR` | Export tail-wrapped loop WAV, optional intro/stems + manifest JSON |
+  | `variations <PRESET> -o DIR` | Export seeded Sound Lab WAV variations + manifest JSON |
+  | `mcp [--live \| --file \| --new]` | Run stdio MCP server (`--profile core\|full`) |
+  | `help` / `version` | Print usage or version |
+
+  *(Documentation screenshots are captured by launching the GUI with `--screen` /
+  `--dialog` / `--mute-audio` / `--no-midi` under `xvfb-run` + ImageMagick
+  `import`; see [Building & CLI](docs/BUILDING_AND_CLI.md#refreshing-documentation-screenshots).)*
+- **Built-in demo & docs** — 8-channel procedural *Neon Circuit* demo, 10-lesson
+  in-app tutorial, [User Guide](docs/USER_GUIDE.md), this README, and
+  [Reference](docs/REFERENCE.md).
 
 ---
 
