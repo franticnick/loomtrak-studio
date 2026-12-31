@@ -140,6 +140,7 @@ pub(super) struct AudioSnapshot {
     pub(super) ch_voice_instrument: [u8; MAX_CHANNELS],
     pub(super) vu_l: [f32; MAX_CHANNELS],
     pub(super) vu_r: [f32; MAX_CHANNELS],
+    pub(super) duck_env: [f32; MAX_CHANNELS],
     pub(super) scope: [f32; SCOPE_LEN],
     pub(super) scope_pos: usize,
     pub(super) dsp_load: f32,
@@ -204,6 +205,7 @@ impl AudioSnapshot {
             ch_voice_instrument: [0; MAX_CHANNELS],
             vu_l: eng.vu_l,
             vu_r: eng.vu_r,
+            duck_env: eng.duck_env,
             scope: eng.scope,
             scope_pos: eng.scope_pos,
             dsp_load: eng.dsp_load,
@@ -263,6 +265,7 @@ impl AudioSnapshot {
         self.write_channels_from(eng);
         self.vu_l = eng.vu_l;
         self.vu_r = eng.vu_r;
+        self.duck_env = eng.duck_env;
         self.scope = eng.scope;
         self.scope_pos = eng.scope_pos;
         self.dsp_load = eng.dsp_load;

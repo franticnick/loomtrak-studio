@@ -77,6 +77,152 @@ impl App {
         ));
     }
 
+    /// Open the Routing modal directly on the MACROS tab (Tab 4).
+    pub fn open_routing_macros(&mut self, macro_idx: usize) {
+        self.open_routing_for_channel(self.cursor_channel);
+        if let Some(Dialog::Routing(st)) = self.dialog.as_mut() {
+            st.tab = 3;
+            st.macro_idx = macro_idx.min(MAX_MACROS - 1);
+            st.routing_clamp_fields();
+        }
+    }
+
+    /// Jump straight to (or create) the automation lane for `(channel, param)`
+    /// seeded at the current cursor/playhead song row with the channel's live value.
+    pub fn open_automation_lane(&mut self, channel: usize, param: AutomationParam) {
+        let (ch, edit_row, seed_val, lane_idx) = {
+            let mut eng = self.lock();
+            let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+            let ch = channel.min(channels - 1);
+            let edit_row = self.routing_edit_row_for(&eng);
+            let seed_val = match param {
+                AutomationParam::Volume => {
+                    ((eng.channel_volume[ch].min(crate::engine::MAX_CHANNEL_VOLUME) as f32
+                        / crate::engine::MAX_CHANNEL_VOLUME as f32)
+                        * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8
+                }
+                AutomationParam::Pan => ((eng.channel_pan[ch] as f32 / 255.0) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8,
+                AutomationParam::Filter => eng.module.channel_filter[ch].min(100),
+                AutomationParam::Hpf => eng.module.channel_hpf[ch].min(100),
+                AutomationParam::Pwm => param.default_value(),
+            };
+            let existing = eng
+                .module
+                .automation
+                .iter()
+                .position(|l| l.channel == ch as u8 && l.param == param);
+            let idx = if let Some(pos) = existing {
+                Some(pos)
+            } else if eng.module.automation.len() < MAX_AUTOMATION_LANES {
+                eng.module.automation.push(AutomationLane {
+                    channel: ch as u8,
+                    param,
+                    points: vec![AutomationPoint {
+                        row: edit_row,
+                        value: seed_val,
+                        curve: 0,
+                    }],
+                });
+                eng.module.modified = true;
+                Some(eng.module.automation.len() - 1)
+            } else {
+                None
+            };
+            (ch, edit_row, seed_val, idx)
+        };
+        let _ = seed_val;
+        self.arr_slot_menu = None;
+        self.arr_slot_menu_hover = None;
+        self.arr_pan_popup = None;
+        self.arr_pan_drag = false;
+        self.routing_knob_drag = None;
+        self.cursor_channel = ch;
+        let mut state = RoutingState {
+            channel: ch,
+            edit_row,
+            tab: 2,
+            ..RoutingState::default()
+        };
+        if let Some(idx) = lane_idx {
+            state.lane = idx;
+            state.point = 0;
+            state.lane_field = 4;
+            self.dialog = Some(Dialog::Routing(state));
+            self.set_status(format!(
+                "Automation CH{:02} · {} (Ctrl+Drag empty area to approximate curve)",
+                ch + 1,
+                param.label()
+            ));
+        } else {
+            self.dialog = Some(Dialog::Routing(state));
+            self.set_status("Automation lane limit reached");
+        }
+    }
+
+    /// Record a live automation breakpoint at the current playhead song row
+    /// when `REC` (`live_record`) is armed and transport is actively playing.
+    /// Returns `true` if a lane was created or updated.
+    pub fn record_live_automation(
+        &mut self,
+        channel: usize,
+        param: AutomationParam,
+        norm_val: u8,
+    ) -> bool {
+        if !self.live_record {
+            return false;
+        }
+        let val = norm_val.min(100);
+        let mut eng = self.lock();
+        if !eng.playing || eng.paused {
+            return false;
+        }
+        let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+        if channel >= channels {
+            return false;
+        }
+        let row = (eng.module.rows_before_order(eng.song_pos) + eng.row as u64).min(u32::MAX as u64)
+            as u32;
+        let lane_pos = if let Some(pos) = eng
+            .module
+            .automation
+            .iter()
+            .position(|l| l.channel == channel as u8 && l.param == param)
+        {
+            pos
+        } else if eng.module.automation.len() < MAX_AUTOMATION_LANES {
+            eng.module.automation.push(AutomationLane {
+                channel: channel as u8,
+                param,
+                points: Vec::new(),
+            });
+            eng.module.automation.len() - 1
+        } else {
+            return false;
+        };
+        let lane = &mut eng.module.automation[lane_pos];
+        if let Some(ex) = lane.points.iter_mut().find(|pt| pt.row == row) {
+            if ex.value == val {
+                return false;
+            }
+            ex.value = val;
+        } else if lane.points.len() < MAX_AUTOMATION_POINTS {
+            lane.points.push(AutomationPoint {
+                row,
+                value: val,
+                curve: 0,
+            });
+            lane.points.sort_by_key(|pt| pt.row);
+        } else {
+            return false;
+        }
+        eng.module.modified = true;
+        true
+    }
+
     pub fn close_routing(&mut self) {
         self.routing_knob_drag = None;
         self.dialog = None;
@@ -381,6 +527,7 @@ impl App {
                 points: vec![AutomationPoint {
                     row: edit_row,
                     value: param.default_value(),
+                    curve: 0,
                 }],
             });
             (true, Some(m.automation.len() - 1))
@@ -448,6 +595,7 @@ impl App {
             lane.points.push(AutomationPoint {
                 row: edit_row,
                 value,
+                curve: 0,
             });
             let clean = lane.clone().sanitized();
             *lane = clean;
@@ -845,7 +993,25 @@ impl App {
         false
     }
 
-    pub(crate) fn handle_routing_key(&mut self, key: Key, shift: bool, _ctrl: bool) {
+    pub(crate) fn handle_routing_key(&mut self, key: Key, shift: bool, ctrl: bool) {
+        if ctrl {
+            match key {
+                Key::Z => {
+                    if shift {
+                        self.do_redo();
+                    } else {
+                        self.do_undo();
+                    }
+                    self.clamp_all();
+                }
+                Key::Y => {
+                    self.do_redo();
+                    self.clamp_all();
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(Dialog::Routing(st)) = self.dialog.as_ref() else {
             return;
         };

@@ -423,42 +423,59 @@ impl Engine {
                 let mut l = chan_l[i];
                 let mut r = chan_r[i];
                 let mut vmono = chan_vis[i];
-                let duck = duck_mul[i];
-                if duck != 1.0 {
-                    l *= duck;
-                    r *= duck;
-                    vmono *= duck;
-                }
-                if let Some(cut) = filter_cut[i] {
-                    let (fl, fr) = channel_lowpass(&mut chan_filter[i], l, r, cut, sr);
-                    l = fl;
-                    r = fr;
-                } else {
-                    chan_filter[i] = ChannelFilterState::default();
-                }
-                if let Some(hpf) = hpf_cut[i] {
-                    let (hl, hr) = channel_highpass(&mut chan_hpf[i], l, r, hpf, sr);
-                    l = hl;
-                    r = hr;
-                } else {
-                    chan_hpf[i] = ChannelFilterState::default();
-                }
-                let eq_l = module.channel_eq_low[i].clamp(-12, 12) as f32;
-                let eq_m = module.channel_eq_mid[i].clamp(-12, 12) as f32;
-                let eq_h = module.channel_eq_high[i].clamp(-12, 12) as f32;
-                if eq_l != 0.0 || eq_m != 0.0 || eq_h != 0.0 {
-                    let (el, er) = channel_eq3(&mut chan_eq[i], l, r, eq_l, eq_m, eq_h, sr);
-                    l = el;
-                    r = er;
-                } else {
-                    chan_eq[i] = ChannelEqState::default();
-                }
-                let drv = module.channel_drive[i].min(100);
-                if drv > 0 {
-                    let (dl, dr) = channel_drive(l, r, drv as f32);
-                    l = dl;
-                    r = dr;
-                    vmono = channel_drive_mono(vmono, drv as f32);
+                let order = crate::model::sanitize_channel_fx_order(module.channel_fx_order[i]);
+                for stage in order {
+                    match stage {
+                        crate::model::FX_STAGE_DUCK => {
+                            let duck = duck_mul[i];
+                            if duck != 1.0 {
+                                l *= duck;
+                                r *= duck;
+                                vmono *= duck;
+                            }
+                        }
+                        crate::model::FX_STAGE_LPF => {
+                            if let Some(cut) = filter_cut[i] {
+                                let (fl, fr) = channel_lowpass(&mut chan_filter[i], l, r, cut, sr);
+                                l = fl;
+                                r = fr;
+                            } else {
+                                chan_filter[i] = ChannelFilterState::default();
+                            }
+                        }
+                        crate::model::FX_STAGE_HPF => {
+                            if let Some(hpf) = hpf_cut[i] {
+                                let (hl, hr) = channel_highpass(&mut chan_hpf[i], l, r, hpf, sr);
+                                l = hl;
+                                r = hr;
+                            } else {
+                                chan_hpf[i] = ChannelFilterState::default();
+                            }
+                        }
+                        crate::model::FX_STAGE_EQ => {
+                            let eq_l = module.channel_eq_low[i].clamp(-12, 12) as f32;
+                            let eq_m = module.channel_eq_mid[i].clamp(-12, 12) as f32;
+                            let eq_h = module.channel_eq_high[i].clamp(-12, 12) as f32;
+                            if eq_l != 0.0 || eq_m != 0.0 || eq_h != 0.0 {
+                                let (el, er) =
+                                    channel_eq3(&mut chan_eq[i], l, r, eq_l, eq_m, eq_h, sr);
+                                l = el;
+                                r = er;
+                            } else {
+                                chan_eq[i] = ChannelEqState::default();
+                            }
+                        }
+                        crate::model::FX_STAGE_DRIVE => {
+                            let drv = module.channel_drive[i].min(100);
+                            if drv > 0 {
+                                let (dl, dr) = channel_drive(l, r, drv as f32);
+                                l = dl;
+                                r = dr;
+                                vmono = channel_drive_mono(vmono, drv as f32);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 let sa = module.channel_send_a[i].min(100) as f32 / 100.0;
                 if sa > 0.0 {

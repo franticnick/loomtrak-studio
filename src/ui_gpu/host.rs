@@ -461,9 +461,49 @@ impl eframe::App for LoomTrakStudioShell {
         let rt_changed = self.poll_runtime();
         let had_text = !text_chars.is_empty() || !paste_chars.is_empty();
         let text_edit_focused = ctx.wants_keyboard_input();
+        let fx_value_popover_open = self.app.screen == Screen::Pattern
+            && self.app.dialog.is_none()
+            && self.app.context_help.is_none()
+            && ctx
+                .data(|d| {
+                    d.get_temp::<bool>(egui::Id::new(
+                        super::screens::pattern::FX_VALUE_POPOVER_OPEN_ID,
+                    ))
+                })
+                .unwrap_or(false);
+        let vis_dialog_open = self.app.dialog.is_none()
+            && self.app.context_help.is_none()
+            && ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
+                .unwrap_or(false);
+        let manual_dialog_open = self.app.dialog.is_none()
+            && self.app.context_help.is_none()
+            && ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID)))
+                .unwrap_or(false);
+        // Ctrl+K toggles the floating Visualizer Lab dialog instead of switching tabs.
+        let mut keys = keys;
+        if ctrl
+            && !shift
+            && !alt
+            && self.app.dialog.is_none()
+            && self.app.context_help.is_none()
+            && !text_edit_focused
+            && keys.contains(&Key::K)
+        {
+            let vis_id = egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID);
+            let manual_id = egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID);
+            ctx.data_mut(|d| {
+                d.insert_temp(vis_id, !vis_dialog_open);
+                if !vis_dialog_open {
+                    d.remove::<bool>(manual_id);
+                }
+            });
+            keys.retain(|k| *k != Key::K);
+        }
         // Allow AltGr characters (Ctrl+Alt on Windows/X11 layouts) through as text,
         // and never block explicit clipboard paste events because Ctrl is held.
-        if !text_edit_focused {
+        if !text_edit_focused && !fx_value_popover_open && !vis_dialog_open && !manual_dialog_open {
             if !text_chars.is_empty() && (!ctrl || alt) {
                 self.app.handle_text_chars(&text_chars);
             }
@@ -474,7 +514,21 @@ impl eframe::App for LoomTrakStudioShell {
 
         self.app.mouse_ctrl = ctrl;
         self.app.update_preview_hold(&held);
-        if text_edit_focused {
+        if fx_value_popover_open || manual_dialog_open {
+            // Let the popover / MANUAL dialog own Escape/Enter without firing
+            // editor shortcuts or stopping playback behind it.
+        } else if vis_dialog_open {
+            // Allow basic transport controls while watching the Visualizer dialog,
+            // keeping Escape strictly for closing the dialog.
+            let forward: Vec<Key> = keys
+                .iter()
+                .copied()
+                .filter(|k| matches!(k, Key::Space | Key::F5 | Key::F6 | Key::F7 | Key::F8))
+                .collect();
+            if !forward.is_empty() {
+                self.app.handle_keys(&forward, shift, ctrl);
+            }
+        } else if text_edit_focused {
             // While an egui TextEdit owns keyboard input, keep editing shortcuts
             // (Ctrl+A/C/X/V/Z/Y, arrows, Backspace/Delete, Home/End) inside the widget
             // and forward only Escape so edits never double-fire global tracker actions.

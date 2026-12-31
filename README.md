@@ -162,7 +162,7 @@ mode.
   context **Inspector** visible on every screen, including always-visible **UNDO/REDO** buttons with history counts. Every scrollbar supports
   click-to-jump, thumb dragging and mouse wheel. A top-bar **`? F1`**
   button opens contextual help from anywhere.
-- **Contextual visual help (`F1` / `?`)** — Bitwig-inspired overlay that
+- **Contextual visual help (`F1` / `?`)** — interactive overlay that
   explains exactly what is on screen: an annotated schematic with numbered
   pins, a plain-language legend for every region, and key/mouse shortcuts.
   Clicking any map pin or guide row (or pressing `1-9`) opens a deeper detail
@@ -197,7 +197,7 @@ mode.
   row where it was paused; clicking while actively playing never interrupts
   the song), plus
   copy/cut/paste, linear interpolation (`Ctrl+E`),
-  transpose shortcuts, Renoise-style **edit step** (`Ctrl+1`–`9`/`0`,
+  transpose shortcuts, **edit step** (`Ctrl+1`–`9`/`0`,
   `Ctrl+-`/`=`, 0–64 rows), **insert/delete row** (`Insert`, `Shift+Delete`),
   and **live recording** (`REC` button or `Ctrl+R`) that captures MIDI and
   computer-keyboard notes at the playing row while the song or pattern plays,

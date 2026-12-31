@@ -11,7 +11,7 @@ use crate::ui::layout::*;
 use crate::ui::pattern_tools::PatternToolsState;
 use crate::ui::sound_lab::SoundLabState;
 
-/// Upper bound for the Renoise-style edit step (rows skipped after entering
+/// Upper bound for the edit step (rows skipped after entering
 /// a note or note-off). `0` keeps the cursor on the current row.
 pub const MAX_EDIT_STEP: usize = 64;
 

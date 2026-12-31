@@ -10,7 +10,7 @@ mod audio;
 mod basic;
 mod master_fx;
 mod pickers;
-mod routing;
+pub(crate) mod routing;
 mod scale_editor;
 mod sound_lab;
 
@@ -1669,6 +1669,87 @@ pub fn draw_fit_scale_dialog(
 
     if dirty {
         ctx.data_mut(|d| d.insert_temp(state_id, st));
+    }
+    dirty
+}
+
+pub(crate) const VIS_DIALOG_OPEN_ID: &str = "lt_vis_dialog_open";
+pub(crate) const MANUAL_DIALOG_OPEN_ID: &str = "lt_manual_dialog_open";
+
+/// Render the floating `VIS` (Visualizer Lab) and `MANUAL` reference dialogs
+/// toggled from the top-right header bar (without switching editor tabs).
+pub fn draw_vis_and_manual_dialogs(
+    ctx: &egui::Context,
+    app: &mut App,
+    eng: &Engine,
+    pal: &Palette,
+    sc: f32,
+) -> bool {
+    if app.dialog.is_some() || app.context_help.is_some() {
+        return false;
+    }
+    let vis_id = egui::Id::new(VIS_DIALOG_OPEN_ID);
+    let manual_id = egui::Id::new(MANUAL_DIALOG_OPEN_ID);
+    let vis_open = ctx.data(|d| d.get_temp::<bool>(vis_id)).unwrap_or(false);
+    let manual_open = ctx.data(|d| d.get_temp::<bool>(manual_id)).unwrap_or(false);
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let win = ctx.screen_rect();
+    let mut dirty = false;
+
+    if vis_open {
+        let sz = Vec2::new(
+            (win.width() * 0.90).min(1280.0 * sc).max(360.0),
+            (win.height() * 0.86).min(760.0 * sc).max(260.0),
+        );
+        let (closed, _) = show_modal_frame_ex(
+            ctx,
+            "lt_dlg_vis",
+            "VISUALIZER LAB",
+            Some("Esc closes · Space play/pause"),
+            sz,
+            pal,
+            sc,
+            true,
+            false,
+            Some(egui::Id::new("lt_dlg_vis_pos")),
+            |ui| {
+                let (body_r, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body_r));
+                dirty |= super::screens::visualizer::draw_visualizer_screen(
+                    &mut child, body_r, app, eng, pal, sc,
+                );
+            },
+        );
+        if closed || esc {
+            ctx.data_mut(|d| d.remove::<bool>(vis_id));
+            dirty = true;
+        }
+    } else if manual_open {
+        let sz = Vec2::new(
+            (win.width() * 0.86).min(1120.0 * sc).max(360.0),
+            (win.height() * 0.84).min(700.0 * sc).max(260.0),
+        );
+        let (closed, _) = show_modal_frame_ex(
+            ctx,
+            "lt_dlg_manual",
+            "MANUAL — KEYBOARD & MOUSE REFERENCE",
+            Some("Esc closes"),
+            sz,
+            pal,
+            sc,
+            true,
+            false,
+            Some(egui::Id::new("lt_dlg_manual_pos")),
+            |ui| {
+                let (body_r, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body_r));
+                super::screens::help::draw_help_body(&mut child, body_r, pal, sc);
+            },
+        );
+        if closed || esc {
+            ctx.data_mut(|d| d.remove::<bool>(manual_id));
+            dirty = true;
+        }
     }
     dirty
 }

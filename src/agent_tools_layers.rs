@@ -1626,7 +1626,8 @@ impl AgentSession {
                     points.push(AutomationPoint {
                         row: (base_song_row + (row_start + off) as u64).min(u32::MAX as u64) as u32,
                         value: val,
-                    });
+                        curve: 0,
+});
                     off += step_rows;
                 }
                 // Ensure final point at row_end-1.
@@ -1640,7 +1641,8 @@ impl AgentSession {
                     points.push(AutomationPoint {
                         row: last_row,
                         value: value_at(phase).round().clamp(0.0, 100.0) as u8,
-                    });
+                        curve: 0,
+});
                 }
                 let before = self.module.clone();
                 let mut next = self.module.clone();
@@ -1929,7 +1931,8 @@ impl AgentSession {
                             row: (base_song_row + (row_start + off) as u64).min(u32::MAX as u64)
                                 as u32,
                             value: val,
-                        });
+                            curve: 0,
+});
                         off += step;
                     }
                     let last_row =
@@ -1939,6 +1942,7 @@ impl AgentSession {
                             row: last_row,
                             value: (if sweep_up { hi } else { lo }).round().clamp(0.0, 100.0)
                                 as u8,
+                            curve: 0,
                         });
                     }
                     next.automation

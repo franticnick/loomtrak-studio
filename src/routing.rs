@@ -9,8 +9,9 @@
 
 use crate::error::{format_err, Result};
 use crate::model::{
-    AutomationLane, AutomationParam, AutomationPoint, ChannelDucking, DelayBus, Macro, MacroTarget,
-    MacroTargetKind, MidiMapping, MidiTarget, Module, ReverbBus, SendBuses, DEFAULT_CHANNEL_FILTER,
+    sanitize_channel_fx_order, AutomationLane, AutomationParam, AutomationPoint, ChannelDucking,
+    DelayBus, Macro, MacroTarget, MacroTargetKind, MidiMapping, MidiTarget, Module, ReverbBus,
+    SendBuses, DEFAULT_CHANNEL_FILTER, DEFAULT_CHANNEL_FX_ORDER, FX_STAGE_COUNT,
     MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS, MAX_MIDI_MAPPINGS,
 };
 
@@ -19,6 +20,10 @@ const MIXR_EQDR_TAG: &[u8; 4] = b"EQDR";
 const MIXR_EQDR_VERSION: u8 = 1;
 const MIXR_EQ3B_TAG: &[u8; 4] = b"EQ3B";
 const MIXR_EQ3B_VERSION: u8 = 1;
+const MIXR_ACRV_TAG: &[u8; 4] = b"ACRV";
+const MIXR_ACRV_VERSION: u8 = 1;
+const MIXR_FXOR_TAG: &[u8; 4] = b"FXOR";
+const MIXR_FXOR_VERSION: u8 = 1;
 
 /// True when every routing feature is at its neutral default, so the `MIXR`
 /// chunk can be omitted from saved projects.
@@ -32,6 +37,7 @@ pub fn routing_is_default(m: &Module) -> bool {
         && m.channel_eq_mid == [0; MAX_CHANNELS]
         && m.channel_eq_high == [0; MAX_CHANNELS]
         && m.channel_duck == [ChannelDucking::default(); MAX_CHANNELS]
+        && m.channel_fx_order == [DEFAULT_CHANNEL_FX_ORDER; MAX_CHANNELS]
         && m.send_buses == SendBuses::default()
         && m.automation.is_empty()
         && m.macros == [Macro::default(); MAX_MACROS]
@@ -142,6 +148,35 @@ pub fn encode_routing(m: &Module) -> Vec<u8> {
             out.push(m.channel_eq_high[i].clamp(-12, 12) as u8);
         }
     }
+    // Optional backwards-compatible trailer for custom per-channel FX chain order.
+    let has_fxor = (0..channels).any(|i| m.channel_fx_order[i] != DEFAULT_CHANNEL_FX_ORDER);
+    if has_fxor {
+        out.extend_from_slice(MIXR_FXOR_TAG);
+        out.push(MIXR_FXOR_VERSION);
+        for i in 0..channels {
+            let order = sanitize_channel_fx_order(m.channel_fx_order[i]);
+            out.extend_from_slice(&order);
+        }
+    }
+    // Optional backwards-compatible trailer for automation segment curve tension.
+    let has_acrv = lanes.iter().any(|l| l.points.iter().any(|p| p.curve != 0));
+    if has_acrv {
+        out.extend_from_slice(MIXR_ACRV_TAG);
+        out.push(MIXR_ACRV_VERSION);
+        let curved_lanes: Vec<(usize, &AutomationLane)> = lanes
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.points.iter().any(|p| p.curve != 0))
+            .collect();
+        put_u32(&mut out, curved_lanes.len() as u32);
+        for (li, lane) in curved_lanes {
+            put_u32(&mut out, li as u32);
+            put_u32(&mut out, lane.points.len() as u32);
+            for pt in &lane.points {
+                out.push(pt.curve.clamp(-100, 100) as u8);
+            }
+        }
+    }
     out
 }
 
@@ -205,6 +240,7 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
     module.channel_eq_mid = [0; MAX_CHANNELS];
     module.channel_eq_high = [0; MAX_CHANNELS];
     module.channel_duck = [ChannelDucking::default(); MAX_CHANNELS];
+    module.channel_fx_order = [DEFAULT_CHANNEL_FX_ORDER; MAX_CHANNELS];
     for i in 0..channels {
         let sa = r.u8()?;
         let sb = r.u8()?;
@@ -270,7 +306,11 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
         for _ in 0..point_count {
             let row = r.u32()?;
             let value = r.u8()?.min(100);
-            points.push(AutomationPoint { row, value });
+            points.push(AutomationPoint {
+                row,
+                value,
+                curve: 0,
+            });
         }
         let lane = AutomationLane {
             channel,
@@ -337,6 +377,43 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
                 module.channel_eq_mid[i] = (r.u8()? as i8).clamp(-12, 12);
                 module.channel_eq_high[i] = (r.u8()? as i8).clamp(-12, 12);
             }
+        } else if tag == MIXR_FXOR_TAG {
+            let ver = r.u8()?;
+            if ver != MIXR_FXOR_VERSION {
+                return format_err(format!(
+                    "unsupported LoomTrak Studio routing FXOR version {ver}"
+                ));
+            }
+            for i in 0..channels {
+                let raw = r.take(FX_STAGE_COUNT)?;
+                let mut arr = [0u8; FX_STAGE_COUNT];
+                arr.copy_from_slice(raw);
+                module.channel_fx_order[i] = sanitize_channel_fx_order(arr);
+            }
+        } else if tag == MIXR_ACRV_TAG {
+            let ver = r.u8()?;
+            if ver != MIXR_ACRV_VERSION {
+                return format_err(format!(
+                    "unsupported LoomTrak Studio routing ACRV version {ver}"
+                ));
+            }
+            let curved_count = r.u32()? as usize;
+            if curved_count > MAX_AUTOMATION_LANES {
+                return format_err("LoomTrak Studio routing curve lane count exceeds limit");
+            }
+            for _ in 0..curved_count {
+                let li = r.u32()? as usize;
+                let pc = r.u32()? as usize;
+                if pc > MAX_AUTOMATION_POINTS {
+                    return format_err("LoomTrak Studio routing curve point count exceeds limit");
+                }
+                let raw = r.take(pc)?;
+                if let Some(lane) = module.automation.get_mut(li) {
+                    for (pt, &b) in lane.points.iter_mut().zip(raw.iter()) {
+                        pt.curve = (b as i8).clamp(-100, 100);
+                    }
+                }
+            }
         } else {
             return format_err("LoomTrak Studio routing chunk length mismatch");
         }
@@ -379,8 +456,16 @@ mod tests {
             channel: 1,
             param: AutomationParam::Filter,
             points: vec![
-                AutomationPoint { row: 64, value: 80 },
-                AutomationPoint { row: 0, value: 20 },
+                AutomationPoint {
+                    row: 64,
+                    value: 80,
+                    curve: 0,
+                },
+                AutomationPoint {
+                    row: 0,
+                    value: 20,
+                    curve: 0,
+                },
             ],
         });
         m.macros[0] = Macro {
@@ -443,10 +528,15 @@ mod tests {
             channel: 0,
             param: AutomationParam::Volume,
             points: vec![
-                AutomationPoint { row: 10, value: 0 },
+                AutomationPoint {
+                    row: 10,
+                    value: 0,
+                    curve: 0,
+                },
                 AutomationPoint {
                     row: 20,
                     value: 100,
+                    curve: 0,
                 },
             ],
         };
@@ -548,8 +638,16 @@ mod tests {
             channel: 1,
             param: AutomationParam::Volume,
             points: vec![
-                AutomationPoint { row: 0, value: 100 },
-                AutomationPoint { row: 64, value: 30 },
+                AutomationPoint {
+                    row: 0,
+                    value: 100,
+                    curve: 0,
+                },
+                AutomationPoint {
+                    row: 64,
+                    value: 30,
+                    curve: 0,
+                },
             ],
         });
         m.macros[0] = Macro {
@@ -634,5 +732,71 @@ mod tests {
         assert_eq!(decoded_eq.channel_eq_high[2], 6);
         assert_eq!(decoded_eq.channel_hpf[1], 48);
         assert_eq!(decoded_eq.channel_drive[2], 75);
+        assert_eq!(decoded_eq.channel_fx_order[0], DEFAULT_CHANNEL_FX_ORDER);
+
+        let custom = [
+            crate::model::FX_STAGE_DRIVE,
+            crate::model::FX_STAGE_HPF,
+            crate::model::FX_STAGE_EQ,
+            crate::model::FX_STAGE_LPF,
+            crate::model::FX_STAGE_DUCK,
+        ];
+        modern.channel_fx_order[1] = custom;
+        let fxor_bytes = encode_routing(&modern);
+        assert!(fxor_bytes.windows(4).any(|w| w == b"FXOR"));
+        let mut decoded_fxor = Module::new(4);
+        decode_routing(&fxor_bytes, &mut decoded_fxor).unwrap();
+        assert_eq!(decoded_fxor.channel_fx_order[1], custom);
+        assert_eq!(decoded_fxor.channel_fx_order[0], DEFAULT_CHANNEL_FX_ORDER);
+    }
+
+    #[test]
+    fn mixr_round_trips_automation_curve_tension() {
+        let mut linear = Module::new(4);
+        linear.automation.push(AutomationLane {
+            channel: 0,
+            param: AutomationParam::Volume,
+            points: vec![
+                AutomationPoint {
+                    row: 0,
+                    value: 0,
+                    curve: 0,
+                },
+                AutomationPoint {
+                    row: 64,
+                    value: 100,
+                    curve: 0,
+                },
+            ],
+        });
+        let lin_bytes = encode_routing(&linear);
+        assert!(!lin_bytes.windows(4).any(|w| w == b"ACRV"));
+
+        let mut curved = linear.clone();
+        curved.automation[0].points[0].curve = 50;
+        let curved_bytes = encode_routing(&curved);
+        assert!(curved_bytes.windows(4).any(|w| w == b"ACRV"));
+        let mut decoded = Module::new(4);
+        decode_routing(&curved_bytes, &mut decoded).unwrap();
+        assert_eq!(decoded.automation[0].points[0].curve, 50);
+        let mid_lin = linear.automation[0].value_at(32.0).unwrap();
+        let mid_crv = decoded.automation[0].value_at(32.0).unwrap();
+        assert!((mid_lin - 50.0).abs() < 0.01);
+        assert!(
+            mid_crv > 65.0,
+            "positive curve should bow upward: {mid_crv}"
+        );
+
+        // Negative curve bows downward.
+        curved.automation[0].points[0].curve = -50;
+        let neg_bytes = encode_routing(&curved);
+        let mut decoded_neg = Module::new(4);
+        decode_routing(&neg_bytes, &mut decoded_neg).unwrap();
+        assert_eq!(decoded_neg.automation[0].points[0].curve, -50);
+        let mid_neg = decoded_neg.automation[0].value_at(32.0).unwrap();
+        assert!(
+            mid_neg < 35.0,
+            "negative curve should bow downward: {mid_neg}"
+        );
     }
 }

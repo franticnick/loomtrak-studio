@@ -22,7 +22,7 @@ right where you need it:
 
 Press **`F1`** on any of the 10 main screens, click the top-bar
 **`? F1`** button, or press **`F1`** / click the **`?`** button in the
-top-right of **any dialog**. A Bitwig-inspired overlay opens on top of the
+top-right of **any dialog**. An interactive overlay opens on top of the
 current screen/dialog without changing anything underneath.
 
 ### What the overlay shows

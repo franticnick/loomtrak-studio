@@ -97,6 +97,59 @@ pub struct PlaybackQuirks {
     pub speed_zero_ends_song: bool,
 }
 
+/// Per-channel post-mixer FX stage identifiers for reorderable signal chains.
+pub const FX_STAGE_DUCK: u8 = 0;
+pub const FX_STAGE_LPF: u8 = 1;
+pub const FX_STAGE_HPF: u8 = 2;
+pub const FX_STAGE_EQ: u8 = 3;
+pub const FX_STAGE_DRIVE: u8 = 4;
+pub const FX_STAGE_COUNT: usize = 5;
+
+/// Default per-channel FX chain order (matches LoomTrak's DSP order).
+pub const DEFAULT_CHANNEL_FX_ORDER: [u8; FX_STAGE_COUNT] = [
+    FX_STAGE_DUCK,
+    FX_STAGE_LPF,
+    FX_STAGE_HPF,
+    FX_STAGE_EQ,
+    FX_STAGE_DRIVE,
+];
+
+/// Guarantee that `order` is a valid permutation of `0..FX_STAGE_COUNT`.
+pub fn sanitize_channel_fx_order(order: [u8; FX_STAGE_COUNT]) -> [u8; FX_STAGE_COUNT] {
+    let mut out = [0u8; FX_STAGE_COUNT];
+    let mut seen = [false; FX_STAGE_COUNT];
+    let mut n = 0;
+    for s in order {
+        let idx = s as usize;
+        if idx < FX_STAGE_COUNT && !seen[idx] {
+            seen[idx] = true;
+            out[n] = s;
+            n += 1;
+        }
+    }
+    for s in DEFAULT_CHANNEL_FX_ORDER {
+        let idx = s as usize;
+        if !seen[idx] && n < FX_STAGE_COUNT {
+            seen[idx] = true;
+            out[n] = s;
+            n += 1;
+        }
+    }
+    out
+}
+
+/// Short display name for a per-channel FX stage ID.
+pub fn channel_fx_stage_label(stage: u8) -> &'static str {
+    match stage {
+        FX_STAGE_DUCK => "DUCK",
+        FX_STAGE_LPF => "LPF",
+        FX_STAGE_HPF => "HPF",
+        FX_STAGE_EQ => "EQ",
+        FX_STAGE_DRIVE => "DRV",
+        _ => "?",
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Module {
     pub name: String,
@@ -147,6 +200,8 @@ pub struct Module {
     pub channel_eq_high: [i8; MAX_CHANNELS],
     /// Per-channel sidechain ducking configuration.
     pub channel_duck: [ChannelDucking; MAX_CHANNELS],
+    /// Per-channel reorderable FX stage order (permutation of `FX_STAGE_*`).
+    pub channel_fx_order: [[u8; FX_STAGE_COUNT]; MAX_CHANNELS],
     /// Shared send bus parameters.
     pub send_buses: SendBuses,
     /// Song-timeline automation envelopes (volume/pan/filter/PWM).
@@ -207,6 +262,7 @@ impl Module {
             channel_eq_mid: [0; MAX_CHANNELS],
             channel_eq_high: [0; MAX_CHANNELS],
             channel_duck: [ChannelDucking::default(); MAX_CHANNELS],
+            channel_fx_order: [DEFAULT_CHANNEL_FX_ORDER; MAX_CHANNELS],
             send_buses: SendBuses::default(),
             automation: Vec::new(),
             macros: [Macro::default(); MAX_MACROS],
@@ -1347,6 +1403,7 @@ impl Module {
             self.channel_eq_mid[i] = self.channel_eq_mid[i].clamp(-12, 12);
             self.channel_eq_high[i] = self.channel_eq_high[i].clamp(-12, 12);
             self.channel_duck[i] = self.channel_duck[i].sanitized();
+            self.channel_fx_order[i] = sanitize_channel_fx_order(self.channel_fx_order[i]);
         }
         self.send_buses = self.send_buses.sanitized();
         self.mixer = self.mixer.sanitized();

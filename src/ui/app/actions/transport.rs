@@ -42,6 +42,13 @@ impl App {
                 self.set_status("Playing song");
             }
             Action::PlayPattern => {
+                if self.screen == Screen::Pattern
+                    && self.pattern_sel_loop
+                    && self.pattern_sel.is_some_and(|sel| !sel.is_single_cell())
+                {
+                    self.play_selection_preview();
+                    return Ok(());
+                }
                 self.stop_preview_if_active();
                 self.clear_live_record_state();
                 self.follow_playback = true;

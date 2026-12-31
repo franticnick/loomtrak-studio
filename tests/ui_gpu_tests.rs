@@ -445,7 +445,7 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
     let render_eng = Engine::new(build_demo_song(), 44100);
     let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
 
-    // Press inside CH01 around row 5, jitter 2px downward, and release -> must stay unselected.
+    // Press inside CH01 note column around row 5, jitter 2px downward, and release -> must stay unselected.
     let _ = run_events(
         &ctx,
         &mut app,
@@ -453,9 +453,9 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         1280.0,
         720.0,
         vec![
-            egui::Event::PointerMoved(pos2(120.0, 320.0)),
+            egui::Event::PointerMoved(pos2(60.0, 320.0)),
             egui::Event::PointerButton {
-                pos: pos2(120.0, 320.0),
+                pos: pos2(60.0, 320.0),
                 button: egui::PointerButton::Primary,
                 pressed: true,
                 modifiers: egui::Modifiers::NONE,
@@ -468,7 +468,7 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         &render_eng,
         1280.0,
         720.0,
-        vec![egui::Event::PointerMoved(pos2(120.0, 322.0))],
+        vec![egui::Event::PointerMoved(pos2(60.0, 322.0))],
     );
     let _ = run_events(
         &ctx,
@@ -477,7 +477,7 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         1280.0,
         720.0,
         vec![egui::Event::PointerButton {
-            pos: pos2(120.0, 322.0),
+            pos: pos2(60.0, 322.0),
             button: egui::PointerButton::Primary,
             pressed: false,
             modifiers: egui::Modifiers::NONE,
@@ -489,7 +489,7 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         app.pattern_sel
     );
 
-    // Real drag downward across several rows -> must create a multi-row selection.
+    // Real drag downward across several rows (even starting on FX column) -> must create a multi-row selection.
     let _ = run_events(
         &ctx,
         &mut app,
@@ -532,6 +532,8 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         "real drag should select a multi-row block: {:?}",
         app.pattern_sel
     );
+    assert!(app.dialog.is_none());
+    assert!(!popover_is_open(&ctx));
 }
 
 #[test]
@@ -1823,4 +1825,821 @@ fn export_studio_tab_renders_presets_and_exports_pack() {
         "leftover temp files after cancel: {cancel_leftovers:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn send_single_click(
+    ctx: &Context,
+    app: &mut App,
+    render_eng: &Engine,
+    pos: Pos2,
+    t: &mut f64,
+    w: f32,
+    h: f32,
+) {
+    for pressed in [true, false] {
+        *t += 0.03;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(*t),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            let _ = shell::draw_native_shell(ctx, app, render_eng);
+        });
+    }
+}
+
+fn send_esc(ctx: &Context, app: &mut App, render_eng: &Engine, t: &mut f64, w: f32, h: f32) {
+    *t += 0.1;
+    let esc_input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+        time: Some(*t),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.run(esc_input, |ctx| {
+        let _ = shell::draw_native_shell(ctx, app, render_eng);
+    });
+}
+
+fn popover_is_open(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_fx_value_popover_open")))
+        .unwrap_or(false)
+}
+
+#[test]
+fn pattern_volume_and_fx_single_click_open_popovers_or_assist() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    let w = 1280.0;
+    let h = 720.0;
+    let mut t = 1.0_f64;
+
+    // Seed row 0 ch 0 with note E-2, inst 0B, vol 1A (0x2A), FX `C30`, and clear row 1 ch 0 FX/vol.
+    {
+        let mut eng = app.lock();
+        let pat_idx = app.current_pattern_index(&eng.module);
+        let chs = eng.module.channels;
+        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+            if let Some(c0) = p.get_mut(0, 0, chs) {
+                c0.note = 29; // E-2
+                c0.instrument = 0x0B;
+                c0.volume = 0x2A; // displays as 1A
+                c0.effect = loomtrak_studio::model::FX_SET_VOLUME;
+                c0.param = 0x30;
+            }
+            if let Some(c1) = p.get_mut(1, 0, chs) {
+                c1.volume = 0;
+                c1.effect = 0;
+                c1.param = 0;
+            }
+        }
+    }
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let out = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    // Locate row 0 ch 0 painted glyphs.
+    let (fx_c_pos, row0_y) = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "C" && p.y > 160.0 && p.x < 300.0)
+        .map(|(_, p, _)| (*p, p.y))
+        .expect("expected painted FX code 'C' on row 0 ch 0");
+    let fx_val_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "3" && (p.y - row0_y).abs() < 2.0 && p.x > fx_c_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected painted FX value digit '3' on row 0 ch 0");
+    let vol_pos = texts
+        .iter()
+        .find(|(txt, p, _)| {
+            txt == "1" && (p.y - row0_y).abs() < 2.0 && p.x < fx_c_pos.x && p.x > 60.0
+        })
+        .map(|(_, p, _)| *p)
+        .expect("expected painted volume digit '1' on row 0 ch 0");
+    let note_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "E" && (p.y - row0_y).abs() < 2.0 && p.x < vol_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected painted note 'E' on row 0 ch 0");
+    let empty_fx_code_pos = texts
+        .iter()
+        .find(|(txt, p, _)| {
+            txt == "."
+                && (p.x - fx_c_pos.x).abs() < 2.0
+                && p.y > row0_y + 6.0
+                && p.y < row0_y + 40.0
+        })
+        .map(|(_, p, _)| *p)
+        .expect("expected empty FX code '.' on row 1 ch 0");
+    let empty_fx_val_pos = pos2(fx_val_pos.x + 2.0, empty_fx_code_pos.y + 4.0);
+
+    // 1. Clicking note does NOT open dialog or popover (preview only).
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(note_pos.x + 2.0, note_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(app.dialog.is_none());
+    assert!(!popover_is_open(&ctx));
+
+    // 2. Single-clicking blue volume `1A` opens the compact volume slider popover.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(vol_pos.x + 2.0, vol_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(
+        app.dialog.is_none(),
+        "volume click should open popover, not modal"
+    );
+    assert!(
+        popover_is_open(&ctx),
+        "expected volume slider popover to open"
+    );
+    send_esc(&ctx, &mut app, &render_eng, &mut t, w, h);
+    assert!(!popover_is_open(&ctx), "Escape should close volume popover");
+    t += 0.05;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+
+    // 3. Single-clicking existing FX code `C` opens FX Assist loaded with C30.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(fx_c_pos.x + 2.0, fx_c_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    match app.dialog.as_ref() {
+        Some(Dialog::FxAssist(st)) => {
+            assert_eq!(st.def().effect, loomtrak_studio::model::FX_SET_VOLUME);
+            assert_eq!(st.param, 0x30);
+        }
+        other => panic!("expected FxAssist dialog on FX code click, got {other:?}"),
+    }
+    app.dialog = None;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t + 0.1),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    t += 0.2;
+
+    // 4. Single-clicking empty FX code `.` also opens FX Assist.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(empty_fx_code_pos.x + 2.0, empty_fx_code_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(matches!(app.dialog, Some(Dialog::FxAssist(_))));
+    app.dialog = None;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t + 0.1),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    t += 0.2;
+
+    // 5. Single-clicking empty FX value `.` also opens FX Assist (no dead spot).
+    send_single_click(&ctx, &mut app, &render_eng, empty_fx_val_pos, &mut t, w, h);
+    assert!(matches!(app.dialog, Some(Dialog::FxAssist(_))));
+    app.dialog = None;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t + 0.1),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    t += 0.2;
+
+    // 6. Single-clicking existing FX value digit `3` opens the compact FX slider popover.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(fx_val_pos.x + 2.0, fx_val_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(
+        app.dialog.is_none(),
+        "FX value click should open popover, not modal"
+    );
+    assert!(
+        popover_is_open(&ctx),
+        "expected FX value slider popover to open"
+    );
+    send_esc(&ctx, &mut app, &render_eng, &mut t, w, h);
+    assert!(
+        !popover_is_open(&ctx),
+        "Escape should close FX value slider popover"
+    );
+}
+
+#[test]
+fn pattern_channel_mix_row_controls_and_collapse() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    let w = 1280.0;
+    let h = 720.0;
+    let mut t = 1.0_f64;
+
+    // Give CH01 a delay send and non-center pan so active routing indicators light up.
+    {
+        let mut eng = app.lock();
+        eng.module.channel_send_a[0] = 40;
+        eng.set_channel_pan(0, 80);
+    }
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let out = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    let mix_pos = texts
+        .iter()
+        .find(|(txt, _, _)| txt == "MIX")
+        .map(|(_, p, _)| *p)
+        .expect("expected MIX collapse toggle in Pattern gutter");
+    let m_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "M" && (p.y - mix_pos.y).abs() < 4.0)
+        .map(|(_, p, _)| *p)
+        .expect("expected M mute button in channel mix row");
+    let s_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "S" && (p.y - mix_pos.y).abs() < 4.0 && p.x > m_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected S solo button in channel mix row");
+    let rt_pos = texts
+        .iter()
+        .find(|(txt, p, _)| txt == "RT" && (p.y - mix_pos.y).abs() < 4.0 && p.x > s_pos.x)
+        .map(|(_, p, _)| *p)
+        .expect("expected RT routing button in channel mix row");
+
+    // 1. Clicking M mutes CH01; clicking again unmutes.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(m_pos.x + 2.0, m_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(app.lock().mute[0], "expected CH01 to mute on M click");
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(m_pos.x + 2.0, m_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(
+        !app.lock().mute[0],
+        "expected CH01 to unmute on second M click"
+    );
+
+    // 2. Clicking S solos CH01.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(s_pos.x + 2.0, s_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(app.lock().solo[0], "expected CH01 to solo on S click");
+
+    // 3. Left-clicking RT opens the Quick Mix popover; Escape closes it.
+    let rt_pt = pos2(rt_pos.x + 3.0, rt_pos.y + 4.0);
+    send_single_click(&ctx, &mut app, &render_eng, rt_pt, &mut t, w, h);
+    assert!(
+        popover_is_open(&ctx),
+        "expected Quick Mix popover on left-click RT"
+    );
+    send_esc(&ctx, &mut app, &render_eng, &mut t, w, h);
+    assert!(
+        !popover_is_open(&ctx),
+        "Escape should close Quick Mix popover"
+    );
+    t += 0.05;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+
+    // 4. Right-clicking RT opens the full Routing modal for CH01.
+    for pressed in [true, false] {
+        t += 0.03;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                time: Some(t),
+                events: vec![
+                    egui::Event::PointerMoved(rt_pt),
+                    egui::Event::PointerButton {
+                        pos: rt_pt,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            },
+        );
+    }
+    assert!(
+        matches!(app.dialog, Some(Dialog::Routing(_))),
+        "expected Routing modal on right-click RT"
+    );
+    app.dialog = None;
+    t += 0.05;
+    let _ = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(t),
+            ..Default::default()
+        },
+        |ctx| {
+            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+        },
+    );
+
+    // 5. Clicking MIX collapses the 2nd strip.
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(mix_pos.x + 4.0, mix_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    let collapsed = ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_mix_row_collapsed")))
+        .unwrap_or(false);
+    assert!(
+        collapsed,
+        "expected MIX toggle to collapse 2nd header strip"
+    );
+}
+
+#[test]
+fn collapsed_group_header_shows_solo_and_mute_badges() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    {
+        let mut eng = app.lock();
+        eng.module.channel_groups.clear();
+        eng.module
+            .channel_groups
+            .push(loomtrak_studio::model::ChannelGroup {
+                name: "DRUMS".into(),
+                start: 0,
+                count: 2,
+                collapsed: true,
+            });
+        eng.set_channel_solo(0, true);
+        eng.set_channel_solo(1, true);
+    }
+    let render_eng_solo = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let mut solo_eng = render_eng_solo;
+    solo_eng.solo[0] = true;
+    solo_eng.solo[1] = true;
+    let out = run_frame(&ctx, &mut app, &solo_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    assert!(
+        texts.iter().any(|(t, _, _)| t == "SOLO"),
+        "expected SOLO badge on collapsed soloed group header"
+    );
+
+    // Switch to all-muted and verify MUTE badge renders.
+    solo_eng.solo[0] = false;
+    solo_eng.solo[1] = false;
+    solo_eng.mute[0] = true;
+    solo_eng.mute[1] = true;
+    let out_m = run_frame(&ctx, &mut app, &solo_eng, 1280.0, 720.0);
+    let mut texts_m = Vec::new();
+    collect_text_positions(&out_m.shapes, &mut texts_m);
+    assert!(
+        texts_m.iter().any(|(t, _, _)| t == "MUTE"),
+        "expected MUTE badge on collapsed muted group header"
+    );
+}
+
+#[test]
+fn routing_modal_all_four_tabs_render_and_automation_click_adds_point() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    app.open_routing_for_channel(0);
+    {
+        let mut eng = app.lock();
+        eng.module.channel_send_a[0] = 45;
+        eng.module.channel_send_b[0] = 25;
+        eng.module.channel_filter[0] = 72;
+        eng.module.channel_hpf[0] = 20;
+        eng.module.channel_drive[0] = 35;
+        eng.module.channel_eq_low[0] = 3;
+        eng.module.channel_eq_high[0] = -2;
+        eng.module.channel_duck[0].source = 1;
+        eng.module.channel_duck[0].depth = 60;
+        eng.module.channel_duck[0].release_ms = 180;
+    }
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+
+    // Render all 4 tabs cleanly at 1280x720 and ensure none blow up the modal width.
+    for tab in 0..4 {
+        app.routing_tab(tab);
+        let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+        assert!(!out.shapes.is_empty(), "routing tab {tab} rendered empty");
+        if tab == 1 {
+            let mut texts = Vec::new();
+            collect_text_positions(&out.shapes, &mut texts);
+            let bus_a = texts
+                .iter()
+                .find(|(t, _, _)| t.contains("BUS A"))
+                .map(|(_, p, _)| *p)
+                .expect("expected BUS A header");
+            let bus_b = texts
+                .iter()
+                .find(|(t, _, _)| t.contains("BUS B"))
+                .map(|(_, p, _)| *p)
+                .expect("expected BUS B header");
+            assert!(
+                (bus_b.x - bus_a.x) < 500.0,
+                "BUSES tab widened unexpectedly (bus_a={bus_a:?}, bus_b={bus_b:?})"
+            );
+            assert!(
+                (bus_b.y - bus_a.y).abs() < 4.0,
+                "BUS A and BUS B should align side by side (bus_a={bus_a:?}, bus_b={bus_b:?})"
+            );
+        }
+        if tab == 3 {
+            let mut texts = Vec::new();
+            collect_text_positions(&out.shapes, &mut texts);
+            let m_xs: Vec<f32> = (1..=4)
+                .map(|n| {
+                    let lbl = format!("MACRO {n}");
+                    texts
+                        .iter()
+                        .find(|(t, _, _)| t == &lbl)
+                        .map(|(_, p, _)| p.x)
+                        .unwrap_or_else(|| panic!("missing {lbl}"))
+                })
+                .collect();
+            let d0 = m_xs[1] - m_xs[0];
+            let d1 = m_xs[2] - m_xs[1];
+            let d2 = m_xs[3] - m_xs[2];
+            assert!(
+                (d0 - d1).abs() < 4.0 && (d1 - d2).abs() < 4.0,
+                "MACROS 1-4 should be evenly spaced: {m_xs:?}"
+            );
+        }
+    }
+
+    // Create an automation lane and click the interactive canvas to add a point.
+    app.routing_tab(2);
+    app.execute_action(Action::RoutingNewLane);
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    let axis_50 = texts
+        .iter()
+        .find(|(t, _, _)| t == "50")
+        .map(|(_, p, _)| *p)
+        .expect("expected 50% axis label on interactive automation canvas");
+    let before_pts = app.lock().module.automation[0].points.len();
+    let mut t = 1.0_f64;
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(axis_50.x + 180.0, axis_50.y + 4.0),
+        &mut t,
+        1280.0,
+        720.0,
+    );
+    let after_pts = app.lock().module.automation[0].points.len();
+    assert!(
+        after_pts > before_pts,
+        "clicking automation canvas should add a point ({before_pts} -> {after_pts})"
+    );
+
+    // Ctrl+Z while Routing modal is open must undo the added point.
+    app.handle_keys(&[loomtrak_studio::ui::key::Key::Z], false, true);
+    let after_undo = app.lock().module.automation[0].points.len();
+    assert_eq!(
+        after_undo, before_pts,
+        "Ctrl+Z inside Routing modal should undo automation edit"
+    );
+}
+
+#[test]
+fn routing_automation_usability_upgrades_work_end_to_end() {
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Pattern;
+    let w = 1280.0;
+    let h = 720.0;
+    let mut t = 1.0_f64;
+
+    // 1. open_automation_lane seeds and jumps straight to Tab 3 with the requested param.
+    app.open_automation_lane(1, loomtrak_studio::model::AutomationParam::Filter);
+    match app.dialog.as_ref() {
+        Some(Dialog::Routing(st)) => assert_eq!(st.tab, 2),
+        other => panic!("expected Routing tab 2, got {other:?}"),
+    }
+    assert_eq!(app.lock().module.automation.len(), 1);
+    assert_eq!(
+        app.lock().module.automation[0].param,
+        loomtrak_studio::model::AutomationParam::Filter
+    );
+    // Add a second point so curve presets & ALL|PAT zoom operate on a real segment.
+    {
+        let mut eng = app.lock();
+        eng.module.automation[0]
+            .points
+            .push(loomtrak_studio::model::AutomationPoint {
+                row: 32,
+                value: 25,
+                curve: 0,
+            });
+        eng.module.orders = vec![0, 0];
+    }
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let _ = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let out = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+
+    // Click PAT zoom toggle.
+    let pat_pos = texts
+        .iter()
+        .find(|(txt, _, _)| txt == "PAT")
+        .map(|(_, p, _)| *p)
+        .expect("expected PAT zoom button on Automation tab");
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(pat_pos.x + 6.0, pat_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    let zoom_pat = ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_rt_auto_zoom_pat")))
+        .unwrap_or(false);
+    assert!(zoom_pat, "expected PAT zoom button to enable pattern zoom");
+
+    // Click EXP curve preset pill.
+    let exp_pos = texts
+        .iter()
+        .find(|(txt, _, _)| txt == "EXP")
+        .map(|(_, p, _)| *p)
+        .expect("expected EXP curve preset pill on Automation tab");
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(exp_pos.x + 6.0, exp_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert_eq!(
+        app.lock().module.automation[0].points[0].curve,
+        -60,
+        "expected EXP preset to set curve tension to -60"
+    );
+    app.dialog = None;
+
+    // 2. record_live_automation only writes when REC armed AND actively playing.
+    assert!(!app.record_live_automation(2, loomtrak_studio::model::AutomationParam::Volume, 42));
+    app.live_record = true;
+    {
+        let mut eng = app.lock();
+        eng.playing = true;
+        eng.paused = false;
+        eng.song_pos = 0;
+        eng.row = 8;
+    }
+    assert!(app.record_live_automation(2, loomtrak_studio::model::AutomationParam::Volume, 42));
+    assert!(app.lock().module.automation.iter().any(|l| {
+        l.channel == 2
+            && l.param == loomtrak_studio::model::AutomationParam::Volume
+            && l.points.iter().any(|p| p.row == 8 && p.value == 42)
+    }));
+    app.live_record = false;
+    {
+        let mut eng = app.lock();
+        eng.playing = false;
+    }
+
+    // 3. Pattern MAC toggle opens 1-row Macro strip and AUTO toggle flips ghost overlay.
+    // Also add a sidechain link and Cxx sweep so hover arcs, ghost curves, and C>A render.
+    {
+        let mut eng = app.lock();
+        eng.module.channel_duck[1].source = 0;
+        eng.module.channel_duck[1].depth = 50;
+        let pat_idx = app.current_pattern_index(&eng.module);
+        let chs = eng.module.channels;
+        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+            for r in 0..8 {
+                if let Some(c) = p.get_mut(r, 0, chs) {
+                    c.effect = loomtrak_studio::model::FX_SET_VOLUME;
+                    c.param = (r * 8) as u8;
+                }
+            }
+        }
+    }
+    app.pattern_sel = Some(loomtrak_studio::ui::app::PatternSelection {
+        anchor_row: 0,
+        anchor_ch: 0,
+        row: 7,
+        ch: 0,
+    });
+    let render_eng = {
+        let eng = app.lock();
+        Engine::new(eng.module.clone(), 44100)
+    };
+    let out_p = run_frame(&ctx, &mut app, &render_eng, w, h);
+    let mut p_texts = Vec::new();
+    collect_text_positions(&out_p.shapes, &mut p_texts);
+
+    let mac_pos = p_texts
+        .iter()
+        .find(|(txt, _, _)| txt == "MAC")
+        .map(|(_, p, _)| *p)
+        .expect("expected MAC strip toggle button in Pattern toolbar");
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(mac_pos.x + 6.0, mac_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    assert!(
+        ctx.data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_macro_bar_open")))
+            .unwrap_or(false),
+        "expected MAC button to open 1-row Macro strip"
+    );
+
+    // Click C>A on the selection mini-bar to convert Cxx rows into a smooth Volume lane.
+    let conv_pos = p_texts
+        .iter()
+        .find(|(txt, _, _)| txt == "C>A")
+        .map(|(_, p, _)| *p)
+        .expect("expected C>A conversion button on selection mini-bar");
+    let before_auto_n = app.lock().module.automation.len();
+    send_single_click(
+        &ctx,
+        &mut app,
+        &render_eng,
+        pos2(conv_pos.x + 6.0, conv_pos.y + 4.0),
+        &mut t,
+        w,
+        h,
+    );
+    let after_auto_n = app.lock().module.automation.len();
+    assert!(
+        after_auto_n > before_auto_n,
+        "expected C>A to create a smooth Volume automation lane"
+    );
+    {
+        let eng = app.lock();
+        let pat_idx = app.current_pattern_index(&eng.module);
+        let chs = eng.module.channels;
+        let c0 = eng.module.patterns[pat_idx].get(0, 0, chs);
+        assert_eq!(c0.effect, 0, "expected converted Cxx cell FX to be cleared");
+    }
+
+    // Hover sidechain pill `<1` to verify connector arc rendering runs cleanly.
+    if let Some((_, sc_pos, _)) = p_texts.iter().find(|(txt, _, _)| txt == "<1") {
+        t += 0.05;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                time: Some(t),
+                events: vec![egui::Event::PointerMoved(pos2(
+                    sc_pos.x + 4.0,
+                    sc_pos.y + 4.0,
+                ))],
+                ..Default::default()
+            },
+            |ctx| {
+                let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            },
+        );
+    }
 }

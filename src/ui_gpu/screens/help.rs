@@ -13,11 +13,15 @@ pub fn draw_help_screen(ui: &mut Ui, rect: Rect, pal: &Palette, sc: f32) {
     let inner = panel_frame(
         ui,
         rect,
-        "HELP — KEYBOARD & MOUSE REFERENCE",
+        "MANUAL — KEYBOARD & MOUSE REFERENCE",
         pal.yellow,
         pal,
         header_h,
     );
+    draw_help_body(ui, inner, pal, sc);
+}
+
+pub fn draw_help_body(ui: &mut Ui, inner: Rect, pal: &Palette, sc: f32) {
     let fs = (11.5 * sc).clamp(10.0, 14.5);
     let head_fs = (12.0 * sc).clamp(10.5, 15.0);
 

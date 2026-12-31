@@ -2448,14 +2448,14 @@ pub(super) fn draw_fx_assist(
         ctx,
         "lt_dlg_fx",
         &title,
-        Vec2::new(860.0 * sc, 468.0 * sc),
+        Vec2::new(684.0 * sc, 356.0 * sc),
         pal,
         sc,
         true,
         true,
         |ui| {
-            let list_w = (348.0 * sc).round();
-            let panel_h = (362.0 * sc).round();
+            let list_w = (324.0 * sc).round();
+            let panel_h = (268.0 * sc).round();
             ui.horizontal_top(|ui| {
                 // Left 2-column effect catalog with category color stripe.
                 egui::Frame::none()
@@ -2469,19 +2469,19 @@ pub(super) fn draw_fx_assist(
                         ui.label(egui::RichText::new("EFFECTS").font(font_ui_bold(fs - 0.5)).color(pal.lblue));
                         egui::ScrollArea::vertical()
                             .id_salt("lt_fx_list")
-                            .max_height(panel_h - 20.0)
+                            .max_height(panel_h - 18.0)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                let gap = 4.0;
+                                let gap = 3.0;
                                 let col_w = ((ui.available_width() - gap - 4.0) * 0.5).floor();
                                 let rows = fx_assist::LIST_ROWS.max(defs.len().div_ceil(2));
-                                let row_h = (17.5 * sc).round();
+                                let row_h = (15.5 * sc).round();
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = gap;
                                     for col in 0..2 {
                                         ui.vertical(|ui| {
                                             ui.set_width(col_w);
-                                            ui.spacing_mut().item_spacing.y = 1.5;
+                                            ui.spacing_mut().item_spacing.y = 1.0;
                                             for row in 0..rows {
                                                 let idx = col * rows + row;
                                                 let Some(d) = defs.get(idx) else {
@@ -2537,7 +2537,7 @@ pub(super) fn draw_fx_assist(
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
                         ui.set_width((rw - 16.0).max(240.0));
-                        ui.set_min_height(panel_h - 14.0);
+                        ui.set_min_height(panel_h - 8.0);
                         let cat_col = mapped(app.theme, fx_assist::category_color(def.category));
 
                         // Header with code badge, name, category, and CELL readout.
@@ -2555,9 +2555,9 @@ pub(super) fn draw_fx_assist(
                                 ui.label(egui::RichText::new(format!("CELL {cell_code}")).font(font_mono(fs + 0.5)).color(pal.lcyan));
                             });
                         });
-                        ui.add_space(4.0);
+                        ui.add_space(3.0);
                         ui.label(egui::RichText::new(def.desc).font(font_ui(fs - 0.5)).color(pal.lgray));
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
 
                         // Parameter controls with draggable sliders respecting ctrl.step & fraction chips.
                         let nctl = state.step_count();
@@ -2634,7 +2634,7 @@ pub(super) fn draw_fx_assist(
                                     }
                                 }
                             });
-                            ui.add_space(5.0);
+                            ui.add_space(3.0);
                         }
 
                         // Curated quick presets.
@@ -2649,7 +2649,7 @@ pub(super) fn draw_fx_assist(
                                     }
                                 }
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                         }
 
                         // Live result summary box.
@@ -2684,9 +2684,9 @@ pub(super) fn draw_fx_assist(
                     });
             });
 
-            ui.add_space(6.0);
+            ui.add_space(5.0);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
                 if bevel_button(
                     ui,
                     "APPLY [Enter]",
@@ -2694,8 +2694,8 @@ pub(super) fn draw_fx_assist(
                     true,
                     Some(pal.white),
                     None,
-                    Vec2::new(108.0 * sc, bh),
-                    fs - 0.5,
+                    Vec2::new(98.0 * sc, bh),
+                    fs - 0.6,
                 )
                 .clicked()
                 {
@@ -2708,8 +2708,8 @@ pub(super) fn draw_fx_assist(
                     false,
                     Some(pal.white),
                     None,
-                    Vec2::new(168.0 * sc, bh),
-                    fs - 0.5,
+                    Vec2::new(156.0 * sc, bh),
+                    fs - 0.6,
                 )
                 .clicked()
                 {
@@ -2722,8 +2722,8 @@ pub(super) fn draw_fx_assist(
                     false,
                     Some(pal.lred),
                     None,
-                    Vec2::new(78.0 * sc, bh),
-                    fs - 0.5,
+                    Vec2::new(72.0 * sc, bh),
+                    fs - 0.6,
                 )
                 .clicked()
                 {
@@ -2736,8 +2736,8 @@ pub(super) fn draw_fx_assist(
                     false,
                     None,
                     None,
-                    Vec2::new(66.0 * sc, bh),
-                    fs - 0.5,
+                    Vec2::new(60.0 * sc, bh),
+                    fs - 0.6,
                 )
                 .clicked()
                 {
@@ -2754,8 +2754,8 @@ pub(super) fn draw_fx_assist(
                         pal.white
                     }),
                     None,
-                    Vec2::new(102.0 * sc, bh),
-                    fs - 0.5,
+                    Vec2::new(92.0 * sc, bh),
+                    fs - 0.6,
                 )
                 .clicked()
                 {
@@ -2772,8 +2772,8 @@ pub(super) fn draw_fx_assist(
                         pal.white
                     }),
                     None,
-                    Vec2::new(74.0 * sc, bh),
-                    fs - 0.5,
+                    Vec2::new(68.0 * sc, bh),
+                    fs - 0.6,
                 )
                 .clicked()
                 {

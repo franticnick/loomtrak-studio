@@ -927,13 +927,21 @@ impl App {
         self.pattern_sel_loop = !self.pattern_sel_loop;
         let (r0, r1, c0, c1) = sel.bounds();
         if self.pattern_sel_loop {
-            self.set_status(format!(
-                "Selection loop ON: F5 plays rows {:02X}-{:02X}, CH{:02}-CH{:02} in loop",
-                r0,
-                r1,
-                c0 + 1,
-                c1 + 1
-            ));
+            let actively_playing = {
+                let eng = self.lock();
+                eng.playing && !eng.paused
+            };
+            if actively_playing {
+                self.play_selection_preview();
+            } else {
+                self.set_status(format!(
+                    "Selection loop ON: F5/PTN plays rows {:02X}-{:02X}, CH{:02}-CH{:02} in loop",
+                    r0,
+                    r1,
+                    c0 + 1,
+                    c1 + 1
+                ));
+            }
         } else {
             let stopped = self.stop_selection_preview_loop_if_active();
             self.set_status(if stopped {

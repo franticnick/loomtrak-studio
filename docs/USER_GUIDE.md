@@ -157,7 +157,7 @@ Pattern/Arranger channel bars additionally have `<`/`>` arrow buttons.
 
 ### Contextual help (`F1`, `?` buttons and in-overlay `MANUAL`)
 
-LoomTrak Studio's help is modelled on Bitwig's contextual popups: it explains the
+LoomTrak Studio's help uses interactive contextual popups: it explains the
 screen or dialog you are looking at instead of dumping a generic key list.
 
 - **Open:** press **`F1`** on any screen, click the top-bar **`? F1`**
@@ -318,7 +318,7 @@ Missing instrument numbers inherit the channel's last instrument above the row
 note in the channel. Clicking a cell while the song/pattern is actively playing
 only moves the cursor/selection — it never interrupts playback.
 
-### Edit step (Renoise-style note spacing)
+### Edit step (note spacing)
 
 - **`Ctrl+1`–`Ctrl+9`** set the edit step directly to 1–9 rows; **`Ctrl+0`**
   sets it to 0 (the cursor stays on the same row, handy for overdubbing).

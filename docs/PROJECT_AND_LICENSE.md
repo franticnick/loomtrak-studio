@@ -107,10 +107,6 @@ Actions Pages.
   classic tracker workflows LoomTrak Studio aims to stay compatible with. LoomTrak Studio is
   an independent project, not affiliated with or endorsed by their authors or
   rights holders.
-- **Renoise** inspired workflow ergonomics such as edit step, pattern tools,
-  copy scopes and the matrix itself, without copying its DSP/phrase engine.
-- **Bitwig Studio** inspired the contextual visual help overlay (`F1` / `?`)
-  that explains the current screen or dialog with an annotated map.
 - **Visualizer (VIS tab), S3M/IT import, GRID default kits** — the channel
   scopes, 40-band FFT spectrum, stereo vectorscope and deck SCOPE toggle, the
   Scream Tracker 3 / Impulse Tracker loaders, and the five GRID default drum

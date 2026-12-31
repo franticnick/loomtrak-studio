@@ -686,13 +686,44 @@ impl App {
     }
 
     pub fn toggle_pause(&mut self) {
-        let (previewing_note, resumable) = {
+        let (previewing_note, resumable, start_sel_loop) = {
             let eng = self.lock();
+            let start_sel_loop =
+                if eng.paused && self.screen == Screen::Pattern && self.pattern_sel_loop {
+                    self.pattern_sel
+                        .filter(|sel| !sel.is_single_cell())
+                        .is_some_and(|sel| {
+                            let pat_idx = self.current_pattern_index(&eng.module);
+                            let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(0);
+                            let channels = eng.module.channels.max(1);
+                            let (r0, r1, c0, c1) = sel.bounds();
+                            if rows == 0 {
+                                return false;
+                            }
+                            let r1 = r1.min(rows - 1);
+                            let c1 = c1.min(channels - 1);
+                            if r0 > r1 || c0 > c1 {
+                                return false;
+                            }
+                            eng.mode != crate::engine::PlayMode::Pattern
+                                || eng.pattern_index != pat_idx
+                                || eng.loop_rows != Some((r0, r1 + 1))
+                                || eng.preview_channels != Some((c0, c1 + 1))
+                                || eng.preview_grid_only
+                        })
+                } else {
+                    false
+                };
             (
                 eng.row_preview_active() && !eng.paused_preview_resumable(),
                 eng.paused_preview_resumable(),
+                start_sel_loop,
             )
         };
+        if start_sel_loop {
+            self.play_selection_preview();
+            return;
+        }
         if previewing_note {
             self.set_status("Previewing note - F8 stops");
             return;

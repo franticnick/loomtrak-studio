@@ -382,3 +382,87 @@ fn order_double_click_jumps_playback_while_playing() {
     assert_eq!(app.lock().song_pos, 0);
     assert_eq!(app.selected_order, 1);
 }
+
+#[test]
+fn selection_loop_toggle_activates_immediately_and_play_pattern_honors_it() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Pattern;
+    app.pattern_sel = Some(PatternSelection {
+        anchor_row: 4,
+        anchor_ch: 0,
+        row: 11,
+        ch: 1,
+    });
+
+    // Toggling Loop? while stopped arms it; PlayPattern then loops the selection.
+    app.execute_action(Action::ToggleSelectionLoop);
+    assert!(app.pattern_sel_loop);
+    assert!(!app.lock().playing);
+    app.execute_action(Action::PlayPattern);
+    {
+        let eng = app.lock();
+        assert!(eng.playing);
+        assert_eq!(eng.mode, loomtrak_studio::engine::PlayMode::Pattern);
+        assert_eq!(eng.loop_rows, Some((4, 12)));
+        assert_eq!(eng.preview_channels, Some((0, 2)));
+        assert_eq!(eng.row, 4);
+    }
+
+    // Disarming Loop? while looping stops the selection preview.
+    app.execute_action(Action::ToggleSelectionLoop);
+    assert!(!app.pattern_sel_loop);
+    assert!(!app.lock().playing);
+
+    // Toggling Loop? while full song playback is already running switches
+    // immediately into the selection loop so the playhead cannot pass through.
+    app.execute_action(Action::PlaySong);
+    assert_eq!(app.lock().loop_rows, None);
+    app.execute_action(Action::ToggleSelectionLoop);
+    {
+        let eng = app.lock();
+        assert!(eng.playing);
+        assert_eq!(eng.mode, loomtrak_studio::engine::PlayMode::Pattern);
+        assert_eq!(eng.loop_rows, Some((4, 12)));
+        assert_eq!(eng.preview_channels, Some((0, 2)));
+        assert_eq!(eng.row, 4);
+    }
+    app.execute_action(Action::Stop);
+
+    // Pausing full song, selecting + arming Loop?, then resuming with Space/PauseResume
+    // must enter the selection loop instead of resuming past the selected rows.
+    app.pattern_sel = None;
+    app.pattern_sel_loop = false;
+    app.execute_action(Action::PlaySong);
+    app.execute_action(Action::PauseResume);
+    assert!(app.lock().paused);
+    app.pattern_sel = Some(PatternSelection {
+        anchor_row: 4,
+        anchor_ch: 0,
+        row: 11,
+        ch: 1,
+    });
+    app.execute_action(Action::ToggleSelectionLoop);
+    assert!(app.pattern_sel_loop);
+    assert!(app.lock().paused);
+    app.execute_action(Action::PauseResume);
+    {
+        let eng = app.lock();
+        assert!(eng.playing && !eng.paused);
+        assert_eq!(eng.mode, loomtrak_studio::engine::PlayMode::Pattern);
+        assert_eq!(eng.loop_rows, Some((4, 12)));
+        assert_eq!(eng.preview_channels, Some((0, 2)));
+        assert_eq!(eng.row, 4);
+    }
+
+    // Pause/resume while already inside that exact selection loop keeps looping.
+    app.execute_action(Action::PauseResume);
+    assert!(app.lock().paused);
+    app.execute_action(Action::PauseResume);
+    {
+        let eng = app.lock();
+        assert!(eng.playing && !eng.paused);
+        assert_eq!(eng.loop_rows, Some((4, 12)));
+        assert_eq!(eng.preview_channels, Some((0, 2)));
+    }
+    app.execute_action(Action::Stop);
+}

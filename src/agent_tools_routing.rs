@@ -496,6 +496,7 @@ impl AgentSession {
                     points.push(AutomationPoint {
                         row: row as u32,
                         value: raw as u8,
+                        curve: 0,
                     });
                 }
                 let lane = AutomationLane {

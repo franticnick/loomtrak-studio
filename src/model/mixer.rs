@@ -230,11 +230,25 @@ pub struct AutomationPoint {
     pub row: u32,
     /// Normalized 0..=100 percent (see [`AutomationParam`] for meaning).
     pub value: u8,
+    /// Segment curve tension leaving this point (`-100..=100`, `0` = linear).
+    /// Positive eases out (t^exp with exp < 1); negative eases in (exp > 1).
+    pub curve: i8,
+}
+
+/// Apply normalized segment curve tension (`-100..=100`, `0` = linear) to `t` in `0.0..=1.0`.
+pub fn apply_automation_curve(t: f32, curve: i8) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if curve == 0 {
+        return t;
+    }
+    let c = (curve.clamp(-100, 100) as f32) / 100.0;
+    let exp = 2.0_f32.powf(-c * 2.0);
+    t.powf(exp)
 }
 
 /// A song-timeline automation envelope for one channel parameter. Values
-/// linearly interpolate between points and hold the first/last value outside
-/// the point range.
+/// interpolate between points (linear or curved via `curve`) and hold the
+/// first/last value outside the point range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutomationLane {
     pub channel: u8,
@@ -248,6 +262,7 @@ impl AutomationLane {
         self.points.truncate(MAX_AUTOMATION_POINTS);
         for p in &mut self.points {
             p.value = p.value.min(100);
+            p.curve = p.curve.clamp(-100, 100);
         }
         self.points.sort_by_key(|p| p.row);
         // Keep the last point written at a duplicate row.
@@ -282,7 +297,8 @@ impl AutomationLane {
                     return Some(b.value as f32);
                 }
                 let t = (row - a.row as f32) / (b.row - a.row) as f32;
-                return Some(a.value as f32 + (b.value as f32 - a.value as f32) * t);
+                let shaped = apply_automation_curve(t, a.curve);
+                return Some(a.value as f32 + (b.value as f32 - a.value as f32) * shaped);
             }
         }
         Some(last.value as f32)

@@ -1,4 +1,4 @@
-//! Bitwig-style contextual help overlay.
+//! Interactive contextual help overlay.
 //!
 //! F1 (or the `?` button on any dialog) opens a visual guide for the screen
 //! or dialog currently in front of the user: an annotated schematic with

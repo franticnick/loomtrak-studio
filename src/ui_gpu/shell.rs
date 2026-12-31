@@ -662,6 +662,7 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
         dirty |= super::dialogs::draw_active_dialog(ctx, app, eng, &pal, ui_scale);
     }
     dirty |= super::dialogs::draw_fit_scale_dialog(ctx, app, eng, &pal, ui_scale);
+    dirty |= super::dialogs::draw_vis_and_manual_dialogs(ctx, app, eng, &pal, ui_scale);
     if app.context_help.is_some() {
         dirty |= super::dialogs::draw_context_help(ctx, app, &pal, ui_scale);
     }
@@ -767,9 +768,26 @@ fn draw_top_bar(
         .data(|d| d.get_temp::<bool>(sidebar_collapsed_key()))
         .unwrap_or(false);
 
+    let vis_dialog_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
+        .unwrap_or(false);
+    let manual_dialog_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID)))
+        .unwrap_or(false);
+
     // Right-side utility buttons are measured first so the left side never pushes them off-screen.
     enum RightItem {
         Text(&'static str, f32, Action, Option<Color32>, bool),
+        OverlayToggle {
+            label: &'static str,
+            min_w: f32,
+            fg: Option<Color32>,
+            active: bool,
+            hint: &'static str,
+            is_vis: bool,
+        },
         PanelToggle {
             icon: VectorIcon,
             active: bool,
@@ -806,6 +824,30 @@ fn draw_top_bar(
         },
         RightItem::Text("PAT WAV", 62.0 * sc, Action::ExportPatternWav, None, false),
         RightItem::Text("RESCAN", 56.0 * sc, Action::RescanMidi, None, false),
+        RightItem::OverlayToggle {
+            label: "MANUAL",
+            min_w: 58.0 * sc,
+            fg: if manual_dialog_open {
+                Some(pal.yellow)
+            } else {
+                None
+            },
+            active: manual_dialog_open,
+            hint: "Open manual & shortcut reference dialog",
+            is_vis: false,
+        },
+        RightItem::OverlayToggle {
+            label: "VIS",
+            min_w: 38.0 * sc,
+            fg: if vis_dialog_open {
+                Some(pal.yellow)
+            } else {
+                Some(pal.lcyan)
+            },
+            active: vis_dialog_open,
+            hint: "Open Visualizer Lab dialog (Ctrl+K)",
+            is_vis: true,
+        },
     ];
     let mut right_rects: Vec<(Rect, RightItem)> = Vec::new();
     let mut rx = right_limit;
@@ -818,6 +860,14 @@ fn draw_top_bar(
                     pal.white,
                 );
                 (g.size().x + 12.0).max(*bw)
+            }
+            RightItem::OverlayToggle { label, min_w, .. } => {
+                let g = ui.painter().layout_no_wrap(
+                    (*label).to_string(),
+                    font_ui_bold(fs - 1.0),
+                    pal.white,
+                );
+                (g.size().x + 12.0).max(*min_w)
             }
             RightItem::PanelToggle { .. } => (btn_h + 4.0).round(),
         };
@@ -1234,6 +1284,46 @@ fn draw_top_bar(
                 set_hover_hint(app, &resp, &action);
                 if resp.clicked() {
                     act = Some(action);
+                }
+            }
+            RightItem::OverlayToggle {
+                label,
+                fg,
+                active,
+                hint,
+                is_vis,
+                ..
+            } => {
+                let resp =
+                    bevel_button(&mut bui, label, pal, active, fg, None, br.size(), fs - 1.0);
+                if resp.hovered() {
+                    app.hover_hint = Some(hint.to_string());
+                    app.hover_action = None;
+                }
+                if resp.clicked() {
+                    let (target_id, other_id) = if is_vis {
+                        (
+                            egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID),
+                            egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID),
+                        )
+                    } else {
+                        (
+                            egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID),
+                            egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID),
+                        )
+                    };
+                    let cur = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<bool>(target_id))
+                        .unwrap_or(false);
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(target_id, !cur);
+                        if !cur {
+                            d.remove::<bool>(other_id);
+                        }
+                    });
+                    ui.ctx().request_repaint();
+                    dirty = true;
                 }
             }
             RightItem::PanelToggle {
@@ -2668,7 +2758,7 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     } else {
         "EXPORT"
     };
-    let tabs: [(&str, Screen); 9] = [
+    let tabs: [(&str, Screen); 7] = [
         ("F2 PATTERN", Screen::Pattern),
         ("F3 INST", Screen::Instrument),
         ("F4 GRID", Screen::Grid),
@@ -2676,8 +2766,6 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         ("ARRANGER", Screen::Arranger),
         ("JAM", Screen::Jam),
         (export_label, Screen::Export),
-        ("VIS", Screen::Visualizer),
-        ("HELP", Screen::Help),
     ];
     for (i, (label, scr)) in tabs.iter().enumerate() {
         let active =

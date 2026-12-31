@@ -2592,8 +2592,16 @@ fn volume_pan_and_filter_automation_follow_song_row_time() {
         channel: 0,
         param: AutomationParam::Volume,
         points: vec![
-            AutomationPoint { row: 0, value: 0 },
-            AutomationPoint { row: 2, value: 100 },
+            AutomationPoint {
+                row: 0,
+                value: 0,
+                curve: 0,
+            },
+            AutomationPoint {
+                row: 2,
+                value: 100,
+                curve: 0,
+            },
         ],
     });
     let mut e = Engine::new(m, sr);
@@ -2617,8 +2625,16 @@ fn volume_pan_and_filter_automation_follow_song_row_time() {
         channel: 0,
         param: AutomationParam::Pan,
         points: vec![
-            AutomationPoint { row: 0, value: 0 },
-            AutomationPoint { row: 2, value: 100 },
+            AutomationPoint {
+                row: 0,
+                value: 0,
+                curve: 0,
+            },
+            AutomationPoint {
+                row: 2,
+                value: 100,
+                curve: 0,
+            },
         ],
     });
     let mut e = Engine::new(m, sr);
@@ -2655,8 +2671,16 @@ fn volume_pan_and_filter_automation_follow_song_row_time() {
         channel: 0,
         param: AutomationParam::Filter,
         points: vec![
-            AutomationPoint { row: 0, value: 0 },
-            AutomationPoint { row: 2, value: 100 },
+            AutomationPoint {
+                row: 0,
+                value: 0,
+                curve: 0,
+            },
+            AutomationPoint {
+                row: 2,
+                value: 100,
+                curve: 0,
+            },
         ],
     });
     let mut e = Engine::new(m, sr);
@@ -2729,7 +2753,11 @@ fn channel_base_filter_and_pwm_automation_change_the_sound() {
         m.automation.push(AutomationLane {
             channel: 0,
             param: AutomationParam::Pwm,
-            points: vec![AutomationPoint { row: 0, value: pct }],
+            points: vec![AutomationPoint {
+                row: 0,
+                value: pct,
+                curve: 0,
+            }],
         });
         let mut e = Engine::new(m, sr);
         e.set_limiter_enabled(false);
@@ -2785,8 +2813,16 @@ fn automation_uses_absolute_song_rows_across_orders() {
         channel: 0,
         param: AutomationParam::Volume,
         points: vec![
-            AutomationPoint { row: 0, value: 100 },
-            AutomationPoint { row: 16, value: 0 },
+            AutomationPoint {
+                row: 0,
+                value: 100,
+                curve: 0,
+            },
+            AutomationPoint {
+                row: 16,
+                value: 0,
+                curve: 0,
+            },
         ],
     });
     let render = |order: usize, row: usize| -> f32 {
@@ -3483,4 +3519,42 @@ fn delay_and_key_off_profiles_are_selectable() {
     e.advance_tick();
     assert!(e.playing, "native F00 should be ignored");
     assert_eq!(e.row, 2);
+}
+
+#[test]
+fn channel_fx_order_changes_rendered_audio() {
+    let render_with = |order: [u8; FX_STAGE_COUNT]| -> Vec<f32> {
+        let mut m = dc_module();
+        m.channel_drive[0] = 85;
+        m.channel_filter[0] = 28;
+        m.channel_fx_order[0] = order;
+        let mut e = Engine::new(m, 44100);
+        e.play_song(0, 0);
+        let mut buf = vec![0.0f32; 512];
+        e.render(&mut buf);
+        buf
+    };
+    let lpf_then_drv = render_with([
+        FX_STAGE_DUCK,
+        FX_STAGE_LPF,
+        FX_STAGE_HPF,
+        FX_STAGE_EQ,
+        FX_STAGE_DRIVE,
+    ]);
+    let drv_then_lpf = render_with([
+        FX_STAGE_DUCK,
+        FX_STAGE_DRIVE,
+        FX_STAGE_LPF,
+        FX_STAGE_HPF,
+        FX_STAGE_EQ,
+    ]);
+    let max_diff = lpf_then_drv
+        .iter()
+        .zip(drv_then_lpf.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        max_diff > 1e-3,
+        "reordering DRV and LPF should audibly change output (max_diff={max_diff})"
+    );
 }

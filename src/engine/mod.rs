@@ -926,6 +926,7 @@ impl Engine {
         }
         self.vu_l = s.vu_l;
         self.vu_r = s.vu_r;
+        self.duck_env = s.duck_env;
         self.scope = s.scope;
         self.scope_pos = s.scope_pos;
         self.dsp_load = s.dsp_load;
@@ -2191,6 +2192,15 @@ impl Engine {
 
     pub fn channel_final_volume(&self, ch: usize) -> f32 {
         self.channels.get(ch).map(|c| c.final_vol).unwrap_or(0.0) * self.channel_gain(ch)
+    }
+
+    /// Live sidechain ducking gain multiplier for a channel (1.0 = unducked).
+    pub fn channel_duck_gain(&self, ch: usize) -> f32 {
+        self.duck_env
+            .get(ch)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0)
     }
 
     /// Master output gain as a linear multiplier (100% = 1.0).

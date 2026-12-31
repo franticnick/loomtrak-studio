@@ -252,7 +252,7 @@ design and game-ready export fast and discoverable.
 
     ---
 
-    Press **`F1`** (or **`?`** in any dialog) for a Bitwig-inspired visual
+    Press **`F1`** (or **`?`** in any dialog) for an interactive visual
     guide that follows your active tab: annotated screen map, numbered legend
     and shortcuts. Click any map pin or guide row (or press `1`–`9`) for a
     deeper detail page with how-to steps, related areas and Arranger/To Pat

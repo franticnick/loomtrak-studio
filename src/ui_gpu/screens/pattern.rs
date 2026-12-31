@@ -7,20 +7,24 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-use crate::engine::{Engine, VisTap};
+use crate::engine::{Engine, VisTap, MAX_CHANNEL_VOLUME};
 use crate::model::{
-    note_label, LaneRef, Module, Pattern, PatternLane, JAM_ROOT_NAMES, MAX_CHANNELS, NOTE_OFF,
+    note_label, AutomationLane, AutomationParam, Cell, LaneRef, Module, Pattern, PatternLane,
+    DUCK_OFF, FX_SET_VOLUME, FX_SID_CUTOFF, JAM_ROOT_NAMES, MAX_AUTOMATION_LANES,
+    MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS, NOTE_OFF,
 };
 use crate::synth::{param_def, SoundModel, SoundParam};
 use crate::ui::app::{Action, App, CopyScope, PatternSelection, FOLLOW_PAUSED_HINT};
 use crate::ui::fx_assist;
 use crate::ui::layout::ScaleMenuAnchor;
 use crate::ui::shared::{
-    pattern_channel_grid_badge, GROUP_MEMBER_TINT, LANE_EVEN_AMOUNT, PLAY_ROW_NUMBER_GLOW,
+    pattern_channel_grid_badge, set_routing_knob_value, GROUP_MEMBER_TINT, LANE_EVEN_AMOUNT,
+    PLAY_ROW_NUMBER_GLOW,
 };
 
 use crate::ui_gpu::theme::{
-    classic_group_accent, font_mono, font_ui_bold, mapped, mix, snap_px, snap_rect, Palette,
+    classic_group_accent, font_mono, font_ui, font_ui_bold, mapped, mix, snap_px, snap_rect,
+    Palette,
 };
 use crate::ui_gpu::widgets::{
     bevel_button, draw_bevel, draw_checkmark, draw_led_slit, draw_mini_scope, draw_sid_wave_icon,
@@ -135,6 +139,334 @@ fn set_live_synth_param(
 
 fn pinned_synth_key() -> egui::Id {
     egui::Id::new("lt_pinned_synth_voice")
+}
+
+const PAT_AUTO_OVERLAY_ID: &str = "lt_pat_auto_overlay";
+const PAT_MACRO_BAR_OPEN_ID: &str = "lt_pat_macro_bar_open";
+const PAT_GHOST_DRAG_ID: &str = "lt_pat_ghost_auto_drag";
+
+#[derive(Clone)]
+struct GhostAutoDrag {
+    before: Module,
+    changed: bool,
+}
+
+impl Default for GhostAutoDrag {
+    fn default() -> Self {
+        Self {
+            before: Module::new(1),
+            changed: false,
+        }
+    }
+}
+
+/// Convert discrete `Cxx` (volume) or `Zxx` (cutoff) FX inside the active pattern
+/// selection into smooth curved automation lanes (clearing those cells' FX in one undo step).
+fn convert_selection_fx_to_automation(app: &mut App, effect: u8, param: AutomationParam) -> bool {
+    let Some(sel) = app.pattern_sel else {
+        return false;
+    };
+    let (r0, r1, c0, c1) = sel.bounds();
+    let before = {
+        let eng = app.lock();
+        eng.module.clone()
+    };
+    let mut converted_lanes = 0usize;
+    let mut converted_cells = 0usize;
+    {
+        let mut eng = app.lock();
+        let pat_idx = app.current_pattern_index(&eng.module);
+        let order = app
+            .selected_order
+            .min(eng.module.orders.len().saturating_sub(1));
+        let song_offset = eng.module.rows_before_order(order).min(u32::MAX as u64) as u32;
+        let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+        let mut per_ch: Vec<(usize, Vec<(u32, u8)>)> = Vec::new();
+        if let Some(pat) = eng.module.patterns.get(pat_idx) {
+            let max_r = r1.min(pat.rows.saturating_sub(1));
+            let max_c = c1.min(channels.saturating_sub(1));
+            for ch in c0..=max_c {
+                let mut samples = Vec::new();
+                for r in r0..=max_r {
+                    let cell = pat.get(r, ch, channels);
+                    if cell.effect == effect && !(effect == FX_SID_CUTOFF && cell.param == 0xFF) {
+                        let norm = match effect {
+                            FX_SET_VOLUME => ((cell.param.min(64) as f32 / 64.0) * 100.0)
+                                .round()
+                                .clamp(0.0, 100.0)
+                                as u8,
+                            _ => cell.param.min(100),
+                        };
+                        samples.push((song_offset.saturating_add(r as u32), norm));
+                    }
+                }
+                if !samples.is_empty() {
+                    per_ch.push((ch, samples));
+                }
+            }
+        }
+        if per_ch.is_empty() {
+            return false;
+        }
+        for (ch, samples) in per_ch {
+            let fitted =
+                crate::ui_gpu::dialogs::routing::simplify_gesture_to_curve_points(&samples);
+            if fitted.is_empty() {
+                continue;
+            }
+            let lane_pos = if let Some(pos) = eng
+                .module
+                .automation
+                .iter()
+                .position(|l| l.channel == ch as u8 && l.param == param)
+            {
+                pos
+            } else if eng.module.automation.len() < MAX_AUTOMATION_LANES {
+                eng.module.automation.push(AutomationLane {
+                    channel: ch as u8,
+                    param,
+                    points: Vec::new(),
+                });
+                eng.module.automation.len() - 1
+            } else {
+                continue;
+            };
+            let r_min = fitted.first().unwrap().row;
+            let r_max = fitted.last().unwrap().row;
+            let lane = &mut eng.module.automation[lane_pos];
+            lane.points.retain(|pt| pt.row < r_min || pt.row > r_max);
+            for pt in fitted {
+                if lane.points.len() < MAX_AUTOMATION_POINTS {
+                    lane.points.push(pt);
+                }
+            }
+            lane.points.sort_by_key(|pt| pt.row);
+            converted_lanes += 1;
+            converted_cells += samples.len();
+            if let Some(pat) = eng.module.patterns.get_mut(pat_idx) {
+                for &(sr, _) in &samples {
+                    let lr = sr.saturating_sub(song_offset) as usize;
+                    if let Some(cell) = pat.get_mut(lr, ch, channels) {
+                        if cell.effect == effect {
+                            cell.effect = 0;
+                            cell.param = 0;
+                        }
+                    }
+                }
+            }
+        }
+        if converted_lanes > 0 {
+            eng.module.modified = true;
+        }
+    }
+    if converted_lanes > 0 {
+        app.record_module_undo_labeled(before, "convert FX to automation");
+        app.set_status(format!(
+            "Converted {converted_cells} {} FX cell(s) into {converted_lanes} smooth {} lane(s) (Ctrl+Z undo)",
+            if effect == FX_SET_VOLUME { "Cxx" } else { "Zxx" },
+            param.label()
+        ));
+        true
+    } else {
+        false
+    }
+}
+
+fn selection_automatable_fx(
+    module: &Module,
+    pat_opt: Option<&Pattern>,
+    sel: PatternSelection,
+) -> Option<(u8, AutomationParam, &'static str)> {
+    let pat = pat_opt?;
+    let (r0, r1, c0, c1) = sel.bounds();
+    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let max_r = r1.min(pat.rows.saturating_sub(1));
+    let max_c = c1.min(channels.saturating_sub(1));
+    let mut has_cxx = false;
+    let mut has_zxx = false;
+    for r in r0..=max_r {
+        for ch in c0..=max_c {
+            let cell = pat.get(r, ch, channels);
+            if cell.effect == FX_SET_VOLUME {
+                has_cxx = true;
+            } else if cell.effect == FX_SID_CUTOFF && cell.param != 0xFF {
+                has_zxx = true;
+            }
+        }
+    }
+    if has_zxx {
+        Some((FX_SID_CUTOFF, AutomationParam::Filter, "Z>A"))
+    } else if has_cxx {
+        Some((FX_SET_VOLUME, AutomationParam::Volume, "C>A"))
+    } else {
+        None
+    }
+}
+
+/// Compact 1-row performance Macro strip (all 8 Macros inline) shown in Pattern view when toggled ON.
+fn draw_macro_strip(
+    ui: &mut Ui,
+    rect: Rect,
+    app: &mut App,
+    eng: &Engine,
+    pal: &Palette,
+    sc: f32,
+) -> bool {
+    let mut dirty = false;
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, mix(pal.panel_bg2, pal.scope_bg, 0.35));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, mix(pal.panel_line, pal.lcyan, 0.35)),
+    );
+    let fs = (9.0 * sc).clamp(7.8, 10.5);
+    let badge_w = (36.0 * sc).round();
+    let badge_r = Rect::from_min_size(
+        Pos2::new(rect.min.x + 4.0, rect.min.y + 3.0),
+        Vec2::new(badge_w, (rect.height() - 6.0).max(10.0)),
+    );
+    p.rect_filled(badge_r, 0.0, mix(pal.scope_bg, pal.lcyan, 0.25));
+    p.rect_stroke(badge_r, 0.0, Stroke::new(1.0_f32, pal.lcyan));
+    p.text(
+        badge_r.center(),
+        Align2::CENTER_CENTER,
+        "MAC",
+        font_ui_bold(fs),
+        pal.lcyan,
+    );
+    let badge_resp = ui.interact(badge_r, ui.id().with("pat_mac_strip_hdr"), Sense::click());
+    if badge_resp.hovered() {
+        app.hover_hint = Some(
+            "Macros strip · Drag bars live · R-click any bar or click MAC to open Routing Macros"
+                .into(),
+        );
+    }
+    if badge_resp.clicked() {
+        app.open_routing_macros(0);
+        dirty = true;
+    }
+
+    let colors = [
+        pal.lcyan,
+        pal.lgreen,
+        pal.yellow,
+        pal.lmagenta,
+        pal.lblue,
+        mapped(app.theme, 0xFF8833),
+        pal.lcyan,
+        pal.lgreen,
+    ];
+    let start_x = badge_r.max.x + 6.0;
+    let avail = (rect.max.x - start_x - 6.0).max(160.0);
+    let slot_w = (avail / MAX_MACROS as f32).floor();
+    let mut pending: Option<(usize, u8)> = None;
+    let mut open_idx: Option<usize> = None;
+
+    for i in 0..MAX_MACROS {
+        let mac = eng.module.macros[i];
+        let accent = colors[i % colors.len()];
+        let mapped_on = mac.target.kind != crate::model::MacroTargetKind::None;
+        let sx = start_x + i as f32 * slot_w;
+        let bar_r = Rect::from_min_size(
+            Pos2::new(sx, rect.min.y + 3.0),
+            Vec2::new((slot_w - 4.0).max(20.0), (rect.height() - 6.0).max(10.0)),
+        );
+        let resp = ui.interact(
+            bar_r,
+            ui.id().with(("pat_mac_bar", i)),
+            Sense::click_and_drag(),
+        );
+        p.rect_filled(bar_r, 0.0, pal.scope_bg);
+        let frac = (mac.value.min(100) as f32) / 100.0;
+        if frac > 0.0 {
+            p.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(bar_r.min.x + 1.0, bar_r.min.y + 1.0),
+                    Vec2::new(
+                        ((bar_r.width() - 2.0) * frac).max(1.0),
+                        (bar_r.height() - 2.0).max(1.0),
+                    ),
+                ),
+                0.0,
+                mix(pal.scope_bg, accent, if mapped_on { 0.55 } else { 0.25 }),
+            );
+        }
+        p.rect_stroke(
+            bar_r,
+            0.0,
+            Stroke::new(
+                1.0_f32,
+                if resp.hovered() || resp.dragged() {
+                    pal.yellow
+                } else if mapped_on {
+                    accent
+                } else {
+                    pal.panel_line_dim
+                },
+            ),
+        );
+        p.text(
+            Pos2::new(bar_r.min.x + 4.0, bar_r.center().y),
+            Align2::LEFT_CENTER,
+            format!("M{}", i + 1),
+            font_ui_bold((fs - 0.5).max(7.2)),
+            if mapped_on { pal.white } else { pal.dgray },
+        );
+        p.text(
+            Pos2::new(bar_r.max.x - 4.0, bar_r.center().y),
+            Align2::RIGHT_CENTER,
+            format!("{}", mac.value),
+            font_mono((fs - 0.5).max(7.2)),
+            if mapped_on { pal.yellow } else { pal.dgray },
+        );
+        if resp.hovered() {
+            let t_lbl = if mapped_on {
+                format!("{:?} #{}", mac.target.kind, mac.target.index + 1)
+            } else {
+                "Unassigned".to_string()
+            };
+            app.hover_hint = Some(format!(
+                "Macro {} ({t_lbl}): {}% · Drag/Wheel live · R-click: Routing",
+                i + 1,
+                mac.value
+            ));
+            let sy = ui.input(|inp| inp.smooth_scroll_delta.y);
+            let wheel = scroll_wheel_steps(ui, &format!("pat_mac_w_{i}"), sy);
+            if wheel != 0 {
+                pending = Some((i, (mac.value as i32 + wheel * 4).clamp(0, 100) as u8));
+            }
+        }
+        if resp.secondary_clicked() {
+            open_idx = Some(i);
+        } else if resp.dragged() || resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let f = ((pos.x - bar_r.min.x) / bar_r.width().max(1.0)).clamp(0.0, 1.0);
+                let nv = (f * 100.0).round() as u8;
+                if nv != mac.value {
+                    pending = Some((i, nv));
+                }
+            }
+        }
+    }
+
+    if let Some((i, nv)) = pending {
+        let tgt = {
+            let mut e = app.lock();
+            e.module.set_macro_value(i, nv);
+            e.module.modified = true;
+            e.module.macros[i].target
+        };
+        if tgt.kind == crate::model::MacroTargetKind::ChannelFilter {
+            app.record_live_automation(tgt.index as usize, AutomationParam::Filter, nv);
+        }
+        dirty = true;
+    }
+    if let Some(i) = open_idx {
+        app.open_routing_macros(i);
+        dirty = true;
+    }
+    dirty
 }
 
 fn diff_flash_key() -> egui::Id {
@@ -619,6 +951,514 @@ fn draw_synth_tweak_strip(
 
 const CHAR_OFFS: [f32; 10] = [0.0, 1.0, 2.0, 3.25, 4.25, 5.5, 6.5, 7.75, 8.75, 9.75];
 
+fn draw_quick_mix_popover(
+    ctx: &egui::Context,
+    app: &mut App,
+    eng: &Engine,
+    mut pop: QuickMixPopover,
+    pal: &Palette,
+    sc: f32,
+    fs: f32,
+) -> bool {
+    let mut dirty = false;
+    let mut close = false;
+    let mut open_routing = false;
+
+    let dismissed = if pop.just_opened {
+        pop.just_opened = false;
+        let _ = popup_backdrop(ctx, "lt_pat_qmix_backdrop");
+        false
+    } else {
+        popup_backdrop(ctx, "lt_pat_qmix_backdrop")
+    };
+    let (esc, enter) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::Escape),
+            i.key_pressed(egui::Key::Enter),
+        )
+    });
+    if esc || enter || dismissed {
+        close = true;
+    } else {
+        let ch = pop.ch.min(MAX_CHANNELS - 1);
+        let module = &eng.module;
+        let ch_count = module.channels.clamp(1, MAX_CHANNELS);
+        let cur_vol = eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME);
+        let cur_pan = eng.channel_pan[ch];
+        let pan_lbl = if cur_pan == 128 {
+            "C".to_string()
+        } else if cur_pan < 128 {
+            format!("L{}", 128 - cur_pan)
+        } else {
+            format!("R{}", cur_pan - 128)
+        };
+        let cur_send_a = module.channel_send_a[ch].min(100);
+        let cur_send_b = module.channel_send_b[ch].min(100);
+        let cur_lpf = module.channel_filter[ch].min(100);
+        let cur_hpf = module.channel_hpf[ch].min(100);
+        let cur_drv = module.channel_drive[ch].min(100);
+        let eq = (
+            module.channel_eq_low[ch],
+            module.channel_eq_mid[ch],
+            module.channel_eq_high[ch],
+        );
+        let duck_src = module
+            .channel_duck
+            .get(ch)
+            .map(|d| d.source)
+            .unwrap_or(DUCK_OFF);
+        let duck_lbl = if duck_src == DUCK_OFF || duck_src as usize >= ch_count {
+            "OFF".to_string()
+        } else {
+            format!("CH{:02}", duck_src + 1)
+        };
+
+        let title = format!("CH{:02} MIX & ROUTING", ch + 1);
+        let w = (242.0 * sc).round();
+        let est_h = (324.0 * sc).round();
+        let pos = popover_pos(pop.anchor, w, est_h, ctx.screen_rect());
+        let bh = (17.0 * sc).round();
+
+        let mut next_vol: Option<u8> = None;
+        let mut next_pan: Option<u8> = None;
+        let mut next_send_a: Option<u8> = None;
+        let mut next_send_b: Option<u8> = None;
+        let mut next_lpf: Option<u8> = None;
+        let mut next_hpf: Option<u8> = None;
+        let mut next_drv: Option<u8> = None;
+        let mut open_auto: Option<AutomationParam> = None;
+
+        let auto_btn = |ui: &mut egui::Ui,
+                        param: AutomationParam,
+                        has_lane: bool,
+                        pal: &Palette,
+                        sc: f32,
+                        fs: f32|
+         -> bool {
+            let pcol = crate::ui_gpu::dialogs::routing::param_color(param, pal);
+            let r = bevel_button(
+                ui,
+                "A",
+                pal,
+                has_lane,
+                Some(if has_lane { pal.black } else { pcol }),
+                has_lane.then_some(pcol),
+                Vec2::new(16.0 * sc, (14.0 * sc).round()),
+                (fs - 1.8).max(7.0),
+            );
+            r.clicked()
+        };
+
+        popup_menu(
+            ctx,
+            "lt_pat_qmix_menu",
+            pos,
+            w,
+            &title,
+            Some(&pan_lbl),
+            pal,
+            sc,
+            |ui| {
+                let has_lane = |param: AutomationParam| {
+                    module
+                        .automation
+                        .iter()
+                        .any(|l| l.channel == ch as u8 && l.param == param)
+                };
+                ui.add_space(3.0);
+                if let Some(nv) = draw_popover_slider(
+                    ui,
+                    pal,
+                    sc,
+                    fs,
+                    bh,
+                    pal.lgreen,
+                    "Volume",
+                    &format!("{cur_vol}%"),
+                    cur_vol,
+                    MAX_CHANNEL_VOLUME,
+                    5,
+                    "lt_pat_qmix_vol",
+                ) {
+                    next_vol = Some(nv);
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (pv, lbl) in [(0u8, "0"), (50, "50%"), (100, "100%"), (150, "150%")] {
+                        if bevel_button(
+                            ui,
+                            lbl,
+                            pal,
+                            cur_vol == pv,
+                            Some(pal.lgray),
+                            None,
+                            Vec2::new(40.0 * sc, (14.0 * sc).round()),
+                            fs - 1.6,
+                        )
+                        .clicked()
+                        {
+                            next_vol = Some(pv);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if auto_btn(
+                            ui,
+                            AutomationParam::Volume,
+                            has_lane(AutomationParam::Volume),
+                            pal,
+                            sc,
+                            fs,
+                        ) {
+                            open_auto = Some(AutomationParam::Volume);
+                        }
+                    });
+                });
+                ui.add_space(3.0);
+                if let Some(np) = draw_popover_slider(
+                    ui,
+                    pal,
+                    sc,
+                    fs,
+                    bh,
+                    pal.lcyan,
+                    "Pan",
+                    &pan_lbl,
+                    cur_pan,
+                    255,
+                    8,
+                    "lt_pat_qmix_pan",
+                ) {
+                    next_pan = Some(np);
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (pp, lbl) in [
+                        (0u8, "L"),
+                        (64, "L50"),
+                        (128, "C"),
+                        (192, "R50"),
+                        (255, "R"),
+                    ] {
+                        if bevel_button(
+                            ui,
+                            lbl,
+                            pal,
+                            cur_pan == pp,
+                            Some(pal.lgray),
+                            None,
+                            Vec2::new(34.0 * sc, (14.0 * sc).round()),
+                            fs - 1.6,
+                        )
+                        .clicked()
+                        {
+                            next_pan = Some(pp);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if auto_btn(
+                            ui,
+                            AutomationParam::Pan,
+                            has_lane(AutomationParam::Pan),
+                            pal,
+                            sc,
+                            fs,
+                        ) {
+                            open_auto = Some(AutomationParam::Pan);
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                if let Some(v) = draw_popover_slider(
+                    ui,
+                    pal,
+                    sc,
+                    fs,
+                    bh,
+                    pal.lcyan,
+                    "Delay Send",
+                    &format!("{cur_send_a}%"),
+                    cur_send_a,
+                    100,
+                    5,
+                    "lt_pat_qmix_sa",
+                ) {
+                    next_send_a = Some(v);
+                }
+                if let Some(v) = draw_popover_slider(
+                    ui,
+                    pal,
+                    sc,
+                    fs,
+                    bh,
+                    pal.lblue,
+                    "Reverb Send",
+                    &format!("{cur_send_b}%"),
+                    cur_send_b,
+                    100,
+                    5,
+                    "lt_pat_qmix_sb",
+                ) {
+                    next_send_b = Some(v);
+                }
+                let lpf_txt = if cur_lpf >= 100 {
+                    "OPEN".to_string()
+                } else {
+                    format!("{cur_lpf}%")
+                };
+                ui.horizontal(|ui| {
+                    let has_lpf = has_lane(AutomationParam::Filter);
+                    ui.vertical(|ui| {
+                        ui.set_width((w - 34.0 * sc).max(120.0));
+                        if let Some(v) = draw_popover_slider(
+                            ui,
+                            pal,
+                            sc,
+                            fs,
+                            bh,
+                            pal.lgreen,
+                            "LPF Cutoff",
+                            &lpf_txt,
+                            cur_lpf,
+                            100,
+                            5,
+                            "lt_pat_qmix_lpf",
+                        ) {
+                            next_lpf = Some(v);
+                        }
+                    });
+                    if auto_btn(ui, AutomationParam::Filter, has_lpf, pal, sc, fs) {
+                        open_auto = Some(AutomationParam::Filter);
+                    }
+                });
+                let hpf_txt = if cur_hpf == 0 {
+                    "OFF".to_string()
+                } else {
+                    format!("{cur_hpf}%")
+                };
+                ui.horizontal(|ui| {
+                    let has_hpf = has_lane(AutomationParam::Hpf);
+                    ui.vertical(|ui| {
+                        ui.set_width((w - 34.0 * sc).max(120.0));
+                        if let Some(v) = draw_popover_slider(
+                            ui,
+                            pal,
+                            sc,
+                            fs,
+                            bh,
+                            pal.lgreen,
+                            "HPF Cutoff",
+                            &hpf_txt,
+                            cur_hpf,
+                            100,
+                            5,
+                            "lt_pat_qmix_hpf",
+                        ) {
+                            next_hpf = Some(v);
+                        }
+                    });
+                    if auto_btn(ui, AutomationParam::Hpf, has_hpf, pal, sc, fs) {
+                        open_auto = Some(AutomationParam::Hpf);
+                    }
+                });
+                let drv_txt = if cur_drv == 0 {
+                    "OFF".to_string()
+                } else {
+                    format!("{cur_drv}%")
+                };
+                if let Some(v) = draw_popover_slider(
+                    ui,
+                    pal,
+                    sc,
+                    fs,
+                    bh,
+                    mapped(app.theme, 0xFF8833),
+                    "Drive",
+                    &drv_txt,
+                    cur_drv,
+                    100,
+                    5,
+                    "lt_pat_qmix_drv",
+                ) {
+                    next_drv = Some(v);
+                }
+                ui.add_space(3.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "EQ  {:+} / {:+} / {:+} dB   DUCK  {}",
+                        eq.0, eq.1, eq.2, duck_lbl
+                    ))
+                    .font(font_mono((fs - 1.5).max(8.0)))
+                    .color(pal.lgray),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if bevel_button(
+                        ui,
+                        "ROUTING...",
+                        pal,
+                        false,
+                        Some(pal.yellow),
+                        None,
+                        Vec2::new(78.0 * sc, bh),
+                        fs - 1.0,
+                    )
+                    .clicked()
+                    {
+                        open_routing = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if bevel_button(
+                            ui,
+                            "OK",
+                            pal,
+                            true,
+                            Some(pal.yellow),
+                            Some(mix(pal.scope_bg, pal.lcyan, 0.16)),
+                            Vec2::new(38.0 * sc, bh),
+                            fs - 1.0,
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            },
+        );
+
+        if let Some(nv) = next_vol {
+            app.set_channel_mix_volume(ch, nv);
+            let norm = ((nv.min(MAX_CHANNEL_VOLUME) as f32 / MAX_CHANNEL_VOLUME as f32) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8;
+            app.record_live_automation(ch, AutomationParam::Volume, norm);
+            dirty = true;
+        }
+        if let Some(np) = next_pan {
+            app.set_channel_mix_pan(ch, np);
+            let norm = ((np as f32 / 255.0) * 100.0).round().clamp(0.0, 100.0) as u8;
+            app.record_live_automation(ch, AutomationParam::Pan, norm);
+            dirty = true;
+        }
+        if next_send_a.is_some()
+            || next_send_b.is_some()
+            || next_lpf.is_some()
+            || next_hpf.is_some()
+            || next_drv.is_some()
+        {
+            {
+                let mut e = app.lock();
+                let mut changed = false;
+                if let Some(v) = next_send_a {
+                    changed |= set_routing_knob_value(&mut e.module, ch_count, ch, 0, v as i32);
+                }
+                if let Some(v) = next_send_b {
+                    changed |= set_routing_knob_value(&mut e.module, ch_count, ch, 1, v as i32);
+                }
+                if let Some(v) = next_lpf {
+                    changed |= set_routing_knob_value(&mut e.module, ch_count, ch, 2, v as i32);
+                }
+                if let Some(v) = next_hpf {
+                    let v = v.min(100);
+                    if e.module.channel_hpf[ch] != v {
+                        e.module.channel_hpf[ch] = v;
+                        changed = true;
+                    }
+                }
+                if let Some(v) = next_drv {
+                    let v = v.min(100);
+                    if e.module.channel_drive[ch] != v {
+                        e.module.channel_drive[ch] = v;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    e.module.modified = true;
+                    dirty = true;
+                }
+            }
+            if let Some(v) = next_lpf {
+                app.record_live_automation(ch, AutomationParam::Filter, v.min(100));
+            }
+            if let Some(v) = next_hpf {
+                app.record_live_automation(ch, AutomationParam::Hpf, v.min(100));
+            }
+        }
+        if let Some(param) = open_auto {
+            clear_cell_popover(ctx);
+            app.open_automation_lane(ch, param);
+            return true;
+        }
+    }
+
+    if open_routing {
+        clear_cell_popover(ctx);
+        app.open_routing_for_channel(pop.ch);
+        dirty = true;
+    } else if close {
+        clear_cell_popover(ctx);
+        dirty = true;
+    } else {
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(FX_VALUE_POPOVER_ID),
+                CellPopover::QuickMix(pop),
+            );
+            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+        });
+    }
+    dirty
+}
+
+fn format_channel_pan(pan: u8) -> String {
+    if pan == 128 {
+        "C".to_string()
+    } else if pan < 128 {
+        format!("L{}", 128 - pan)
+    } else {
+        format!("R{}", pan - 128)
+    }
+}
+
+fn format_channel_mix_summary(eng: &Engine, module: &Module, ch: usize) -> String {
+    let ch_count = module.channels.clamp(1, MAX_CHANNELS);
+    let mut parts = vec![
+        format!("CH{:02}", ch + 1),
+        format!("Vol {}%", eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME)),
+        format!("Pan {}", format_channel_pan(eng.channel_pan[ch])),
+    ];
+    if module.channel_send_a[ch] > 0 {
+        parts.push(format!("Dly {}%", module.channel_send_a[ch]));
+    }
+    if module.channel_send_b[ch] > 0 {
+        parts.push(format!("Rev {}%", module.channel_send_b[ch]));
+    }
+    if module.channel_filter[ch] < 100 {
+        parts.push(format!("LPF {}%", module.channel_filter[ch]));
+    }
+    if module.channel_hpf[ch] > 0 {
+        parts.push(format!("HPF {}%", module.channel_hpf[ch]));
+    }
+    if module.channel_eq_low[ch] != 0
+        || module.channel_eq_mid[ch] != 0
+        || module.channel_eq_high[ch] != 0
+    {
+        parts.push(format!(
+            "EQ {:+}/{:+}/{:+}",
+            module.channel_eq_low[ch], module.channel_eq_mid[ch], module.channel_eq_high[ch]
+        ));
+    }
+    if module.channel_drive[ch] > 0 {
+        parts.push(format!("Drv {}%", module.channel_drive[ch]));
+    }
+    if let Some(d) = module.channel_duck.get(ch) {
+        if d.source != DUCK_OFF && (d.source as usize) < ch_count {
+            parts.push(format!("Duck<-CH{:02}", d.source + 1));
+        }
+    }
+    parts.join(" · ")
+}
+
 /// Map an effect number/parameter to its theme-mapped FX Assist category color.
 fn effect_category_color(
     effect: u8,
@@ -630,6 +1470,837 @@ fn effect_category_color(
         .and_then(|idx| fx_assist::defs().get(idx))
         .map(|def| mapped(theme, fx_assist::category_color(def.category)))
         .unwrap_or(pal.lmagenta)
+}
+
+const FX_VALUE_POPOVER_ID: &str = "lt_pat_fx_value_popover";
+pub(crate) const FX_VALUE_POPOVER_OPEN_ID: &str = "lt_pat_fx_value_popover_open";
+const MIX_ROW_COLLAPSED_ID: &str = "lt_pat_mix_row_collapsed";
+
+#[derive(Clone, Debug)]
+enum CellPopover {
+    FxValue(FxValuePopover),
+    Volume(VolumePopover),
+    QuickMix(QuickMixPopover),
+}
+
+#[derive(Clone, Debug)]
+struct QuickMixPopover {
+    ch: usize,
+    just_opened: bool,
+    anchor: Rect,
+}
+
+#[derive(Clone, Debug)]
+struct FxValuePopover {
+    pat_idx: usize,
+    row: usize,
+    ch: usize,
+    effect: u8,
+    def_index: Option<usize>,
+    orig_param: u8,
+    orig_modified: bool,
+    param: u8,
+    undo_pushed: bool,
+    just_opened: bool,
+    anchor: Rect,
+}
+
+#[derive(Clone, Debug)]
+struct VolumePopover {
+    pat_idx: usize,
+    row: usize,
+    ch: usize,
+    orig_volume: u8,
+    orig_modified: bool,
+    volume: u8,
+    undo_pushed: bool,
+    just_opened: bool,
+    anchor: Rect,
+}
+
+fn write_fx_param(app: &mut App, pop: &mut FxValuePopover, new_param: u8) -> bool {
+    if new_param == pop.param {
+        return false;
+    }
+    let before = if !pop.undo_pushed {
+        let eng = app.lock();
+        let Some(pat) = eng.module.patterns.get(pop.pat_idx) else {
+            return false;
+        };
+        if pat.rows <= pop.row || eng.module.channels <= pop.ch {
+            return false;
+        }
+        let cell = pat.get(pop.row, pop.ch, eng.module.channels);
+        if cell.effect != pop.effect {
+            return false;
+        }
+        Some(pat.clone())
+    } else {
+        None
+    };
+    if let Some(pat) = before {
+        app.push_undo_labeled(pop.pat_idx, &pat, "FX Value");
+        pop.undo_pushed = true;
+    }
+    let mut eng = app.lock();
+    let channels = eng.module.channels;
+    let Some(pat) = eng.module.patterns.get_mut(pop.pat_idx) else {
+        return false;
+    };
+    let Some(cell) = pat.get_mut(pop.row, pop.ch, channels) else {
+        return false;
+    };
+    if cell.effect != pop.effect {
+        return false;
+    }
+    cell.param = new_param;
+    eng.module.modified = true;
+    pop.param = new_param;
+    true
+}
+
+fn restore_fx_param(app: &mut App, pop: &FxValuePopover) {
+    if pop.param == pop.orig_param {
+        return;
+    }
+    let mut eng = app.lock();
+    let channels = eng.module.channels;
+    if let Some(pat) = eng.module.patterns.get_mut(pop.pat_idx) {
+        if let Some(cell) = pat.get_mut(pop.row, pop.ch, channels) {
+            if cell.effect == pop.effect {
+                cell.param = pop.orig_param;
+                eng.module.modified = pop.orig_modified;
+            }
+        }
+    }
+}
+
+fn write_cell_volume(app: &mut App, pop: &mut VolumePopover, new_vol: u8) -> bool {
+    if new_vol == pop.volume {
+        return false;
+    }
+    let before = if !pop.undo_pushed {
+        let eng = app.lock();
+        let Some(pat) = eng.module.patterns.get(pop.pat_idx) else {
+            return false;
+        };
+        if pat.rows <= pop.row || eng.module.channels <= pop.ch {
+            return false;
+        }
+        Some(pat.clone())
+    } else {
+        None
+    };
+    if let Some(pat) = before {
+        app.push_undo_labeled(pop.pat_idx, &pat, "Volume");
+        pop.undo_pushed = true;
+    }
+    let mut eng = app.lock();
+    let channels = eng.module.channels;
+    let Some(pat) = eng.module.patterns.get_mut(pop.pat_idx) else {
+        return false;
+    };
+    let Some(cell) = pat.get_mut(pop.row, pop.ch, channels) else {
+        return false;
+    };
+    cell.volume = new_vol;
+    eng.module.modified = true;
+    pop.volume = new_vol;
+    true
+}
+
+fn restore_cell_volume(app: &mut App, pop: &VolumePopover) {
+    if pop.volume == pop.orig_volume {
+        return;
+    }
+    let mut eng = app.lock();
+    let channels = eng.module.channels;
+    if let Some(pat) = eng.module.patterns.get_mut(pop.pat_idx) {
+        if let Some(cell) = pat.get_mut(pop.row, pop.ch, channels) {
+            cell.volume = pop.orig_volume;
+            eng.module.modified = pop.orig_modified;
+        }
+    }
+}
+
+fn volume_cell_code(volume: u8) -> String {
+    let tmp = Cell {
+        volume,
+        ..Cell::default()
+    };
+    tmp.volume_label().iter().collect()
+}
+
+fn volume_fx_title(volume: u8) -> &'static str {
+    match volume {
+        0x60..=0x6F => "VOL SLIDE DOWN",
+        0x70..=0x7F => "VOL SLIDE UP",
+        0x80..=0x8F => "FINE VOL DOWN",
+        0x90..=0x9F => "FINE VOL UP",
+        0xA0..=0xAF => "VIBRATO SPEED",
+        0xB0..=0xBF => "VIBRATO DEPTH",
+        0xC0..=0xCF => "SET PAN",
+        0xD0..=0xDF => "PAN SLIDE LEFT",
+        0xE0..=0xEF => "PAN SLIDE RIGHT",
+        0xF0..=0xFF => "TONE PORTA",
+        _ => "VOLUME",
+    }
+}
+
+fn clear_cell_popover(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove::<CellPopover>(egui::Id::new(FX_VALUE_POPOVER_ID));
+        d.remove::<bool>(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID));
+    });
+}
+
+fn popover_pos(anchor: Rect, w: f32, est_h: f32, win: Rect) -> Pos2 {
+    let x = (anchor.center().x - w * 0.5)
+        .clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0));
+    let y = if anchor.max.y + 4.0 + est_h <= win.max.y - 6.0 {
+        anchor.max.y + 4.0
+    } else {
+        (anchor.min.y - est_h - 4.0).max(win.min.y + 8.0)
+    };
+    Pos2::new(x, y)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_popover_slider(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    sc: f32,
+    fs: f32,
+    bh: f32,
+    border_col: Color32,
+    label: &str,
+    vtxt: &str,
+    val: u8,
+    max_v: u8,
+    step: i32,
+    wheel_id: &str,
+) -> Option<u8> {
+    let max_v = max_v.max(1);
+    let step = step.max(1);
+    let mut next_val: Option<u8> = None;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(label)
+                .font(font_ui_bold(fs - 0.8))
+                .color(pal.lblue),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(vtxt)
+                    .font(font_mono(fs - 0.6))
+                    .color(pal.white),
+            );
+        });
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        if bevel_button(
+            ui,
+            "-",
+            pal,
+            false,
+            None,
+            None,
+            Vec2::new(22.0 * sc, bh - 2.0),
+            fs - 0.6,
+        )
+        .clicked()
+        {
+            next_val = Some((val as i32 - step).clamp(0, max_v as i32) as u8);
+        }
+        let sl_w = (ui.available_width() - 25.0 * sc).max(60.0);
+        let (sr, s_resp) = ui.allocate_exact_size(
+            Vec2::new(sl_w, (14.0 * sc).round()),
+            Sense::click_and_drag(),
+        );
+        let sp = ui.painter();
+        sp.rect_filled(sr, 0.0, pal.scope_bg);
+        sp.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border_col));
+        for k in 1..4 {
+            let gx = sr.min.x + sr.width() * (k as f32 / 4.0);
+            sp.line_segment(
+                [Pos2::new(gx, sr.max.y - 3.0), Pos2::new(gx, sr.max.y - 1.0)],
+                Stroke::new(1.0_f32, pal.panel_line_dim),
+            );
+        }
+        let frac = (val as f32 / max_v as f32).clamp(0.0, 1.0);
+        let fill_w = (frac * (sr.width() - 2.0)).round();
+        if fill_w > 0.0 {
+            sp.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(sr.min.x + 1.0, sr.min.y + 1.0),
+                    Vec2::new(fill_w, sr.height() - 2.0),
+                ),
+                0.0,
+                pal.lcyan,
+            );
+        }
+        let tx = (sr.min.x + fill_w - 2.5).clamp(sr.min.x, sr.max.x - 5.0);
+        sp.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(tx, sr.min.y - 1.0),
+                Vec2::new(5.0, sr.height() + 2.0),
+            ),
+            0.0,
+            pal.yellow,
+        );
+        if s_resp.clicked() || s_resp.dragged() {
+            if let Some(ptr) = s_resp.interact_pointer_pos() {
+                let f = ((ptr.x - sr.min.x) / sr.width().max(1.0)).clamp(0.0, 1.0);
+                let raw = (f * max_v as f32).round() as i32;
+                let snapped = ((raw + step / 2) / step) * step;
+                next_val = Some(snapped.clamp(0, max_v as i32) as u8);
+            }
+        } else if s_resp.hovered() {
+            let sy = ui.input(|i| i.smooth_scroll_delta.y);
+            let wheel = scroll_wheel_steps(ui, wheel_id, sy);
+            if wheel != 0 {
+                next_val = Some((val as i32 + wheel * step).clamp(0, max_v as i32) as u8);
+            }
+        }
+        if bevel_button(
+            ui,
+            "+",
+            pal,
+            false,
+            None,
+            None,
+            Vec2::new(22.0 * sc, bh - 2.0),
+            fs - 0.6,
+        )
+        .clicked()
+        {
+            next_val = Some((val as i32 + step).clamp(0, max_v as i32) as u8);
+        }
+    });
+    next_val
+}
+
+fn fx_cell_code(effect: u8, param: u8) -> String {
+    let tmp = Cell {
+        effect,
+        param,
+        ..Cell::default()
+    };
+    tmp.effect_label().iter().collect()
+}
+
+fn draw_fx_value_popover(
+    ctx: &egui::Context,
+    app: &mut App,
+    mut pop: FxValuePopover,
+    pal: &Palette,
+    sc: f32,
+    fs: f32,
+) -> bool {
+    let mut dirty = false;
+    let mut close_keep = false;
+    let mut close_cancel = false;
+    let mut open_full = false;
+    let mut pending_param: Option<u8> = None;
+
+    let dismissed = if pop.just_opened {
+        pop.just_opened = false;
+        let _ = popup_backdrop(ctx, "lt_pat_fx_value_backdrop");
+        false
+    } else {
+        popup_backdrop(ctx, "lt_pat_fx_value_backdrop")
+    };
+    let (esc, enter) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::Escape),
+            i.key_pressed(egui::Key::Enter),
+        )
+    });
+    if esc {
+        close_cancel = true;
+    } else if enter || dismissed {
+        close_keep = true;
+    } else {
+        let defs = fx_assist::defs();
+        let def = pop.def_index.and_then(|i| defs.get(i));
+        let cell_code = fx_cell_code(pop.effect, pop.param);
+        let cat_col = def
+            .map(|d| mapped(app.theme, fx_assist::category_color(d.category)))
+            .unwrap_or(pal.lmagenta);
+        let title_left = match def {
+            Some(d) => format!("{}  {}", d.code, d.name.to_uppercase()),
+            None => format!("FX {:X}", pop.effect),
+        };
+        let n_ctls = def.map(|d| d.controls.len()).unwrap_or(1);
+        let w = (228.0 * sc).round();
+        let est_h = (22.0 + n_ctls as f32 * 48.0 + 46.0) * sc;
+        let pos = popover_pos(pop.anchor, w, est_h, ctx.screen_rect());
+        let bh = (18.0 * sc).round();
+
+        popup_menu(
+            ctx,
+            "lt_pat_fx_value_menu",
+            pos,
+            w,
+            &title_left,
+            Some(&cell_code),
+            pal,
+            sc,
+            |ui| {
+                ui.add_space(3.0);
+                if let Some(d) = def {
+                    for (ci, cdef) in d.controls.iter().enumerate() {
+                        let val = cdef.field.get(pop.param);
+                        let vtxt = fx_assist::format_control_value(d, cdef, val);
+                        let max_v = cdef.field.max().max(1);
+                        let wid = if ci == 0 {
+                            "lt_pat_fx_val_w0"
+                        } else {
+                            "lt_pat_fx_val_w1"
+                        };
+                        if let Some(nv) = draw_popover_slider(
+                            ui,
+                            pal,
+                            sc,
+                            fs,
+                            bh,
+                            cat_col,
+                            cdef.label,
+                            &vtxt,
+                            val,
+                            max_v,
+                            cdef.step as i32,
+                            wid,
+                        ) {
+                            pending_param = Some(cdef.field.set(pop.param, nv));
+                        }
+                        let fracs = fx_assist::fraction_presets(max_v);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+                            for fv in fracs {
+                                let chip_lbl =
+                                    fx_assist::fraction_chip_label(cdef.field, fv, max_v);
+                                if bevel_button(
+                                    ui,
+                                    &chip_lbl,
+                                    pal,
+                                    fv == val,
+                                    Some(pal.lgray),
+                                    None,
+                                    Vec2::new(38.0 * sc, (15.0 * sc).round()),
+                                    fs - 1.5,
+                                )
+                                .clicked()
+                                {
+                                    pending_param = Some(cdef.field.set(pop.param, fv));
+                                }
+                            }
+                        });
+                        if ci + 1 < d.controls.len() {
+                            ui.add_space(4.0);
+                        }
+                    }
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new(fx_assist::effect_summary(d, pop.param))
+                            .font(font_ui(fs - 1.2))
+                            .color(pal.lcyan),
+                    );
+                } else {
+                    let vtxt = format!("{:02X} ({})", pop.param, pop.param);
+                    if let Some(nv) = draw_popover_slider(
+                        ui,
+                        pal,
+                        sc,
+                        fs,
+                        bh,
+                        cat_col,
+                        "Value",
+                        &vtxt,
+                        pop.param,
+                        255,
+                        1,
+                        "lt_pat_fx_val_raw",
+                    ) {
+                        pending_param = Some(nv);
+                    }
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if bevel_button(
+                        ui,
+                        "FX...",
+                        pal,
+                        false,
+                        Some(pal.yellow),
+                        None,
+                        Vec2::new(40.0 * sc, bh),
+                        fs - 1.0,
+                    )
+                    .clicked()
+                    {
+                        open_full = true;
+                    }
+                    let changed = pop.param != pop.orig_param;
+                    if bevel_button(
+                        ui,
+                        "RESET",
+                        pal,
+                        false,
+                        Some(if changed { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(48.0 * sc, bh),
+                        fs - 1.0,
+                    )
+                    .clicked()
+                        && changed
+                    {
+                        pending_param = Some(pop.orig_param);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if bevel_button(
+                            ui,
+                            "OK",
+                            pal,
+                            true,
+                            Some(pal.yellow),
+                            Some(mix(pal.scope_bg, pal.lcyan, 0.16)),
+                            Vec2::new(38.0 * sc, bh),
+                            fs - 1.0,
+                        )
+                        .clicked()
+                        {
+                            close_keep = true;
+                        }
+                    });
+                });
+            },
+        );
+    }
+
+    if let Some(np) = pending_param {
+        if write_fx_param(app, &mut pop, np) {
+            dirty = true;
+        }
+    }
+
+    if close_cancel {
+        restore_fx_param(app, &pop);
+        clear_cell_popover(ctx);
+        app.set_status("FX value edit cancelled");
+        dirty = true;
+    } else if open_full {
+        clear_cell_popover(ctx);
+        app.cursor_row = pop.row;
+        app.cursor_channel = pop.ch;
+        app.cursor_pos = 5;
+        app.open_fx_assist();
+        dirty = true;
+    } else if close_keep {
+        clear_cell_popover(ctx);
+        if pop.param != pop.orig_param {
+            let code = fx_cell_code(pop.effect, pop.param);
+            app.set_status(format!(
+                "Set FX {} at row {:02X} ch {:02X}",
+                code,
+                pop.row,
+                pop.ch + 1
+            ));
+        }
+        dirty = true;
+    } else {
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(FX_VALUE_POPOVER_ID),
+                CellPopover::FxValue(pop),
+            );
+            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+        });
+    }
+    dirty
+}
+
+fn draw_volume_popover(
+    ctx: &egui::Context,
+    app: &mut App,
+    mut pop: VolumePopover,
+    pal: &Palette,
+    sc: f32,
+    fs: f32,
+) -> bool {
+    let mut dirty = false;
+    let mut close_keep = false;
+    let mut close_cancel = false;
+    let mut pending_vol: Option<u8> = None;
+
+    let dismissed = if pop.just_opened {
+        pop.just_opened = false;
+        let _ = popup_backdrop(ctx, "lt_pat_vol_backdrop");
+        false
+    } else {
+        popup_backdrop(ctx, "lt_pat_vol_backdrop")
+    };
+    let (esc, enter) = ctx.input(|i| {
+        (
+            i.key_pressed(egui::Key::Escape),
+            i.key_pressed(egui::Key::Enter),
+        )
+    });
+    if esc {
+        close_cancel = true;
+    } else if enter || dismissed {
+        close_keep = true;
+    } else {
+        let is_vol_fx = pop.volume >= 0x60;
+        let title_left = volume_fx_title(pop.volume);
+        let code = volume_cell_code(pop.volume);
+        let w = (224.0 * sc).round();
+        let est_h = (96.0 * sc).round();
+        let pos = popover_pos(pop.anchor, w, est_h, ctx.screen_rect());
+        let bh = (18.0 * sc).round();
+
+        popup_menu(
+            ctx,
+            "lt_pat_vol_menu",
+            pos,
+            w,
+            title_left,
+            Some(&code),
+            pal,
+            sc,
+            |ui| {
+                ui.add_space(3.0);
+                if is_vol_fx {
+                    let val = pop.volume & 0x0F;
+                    let vtxt = format!("{val:X} ({val}/15)");
+                    if let Some(nv) = draw_popover_slider(
+                        ui,
+                        pal,
+                        sc,
+                        fs,
+                        bh,
+                        pal.lcyan,
+                        "Strength",
+                        &vtxt,
+                        val,
+                        15,
+                        1,
+                        "lt_pat_vol_wheel",
+                    ) {
+                        pending_vol = Some((pop.volume & 0xF0) | nv);
+                    }
+                } else {
+                    let vol = if (0x10..=0x50).contains(&pop.volume) {
+                        pop.volume - 0x10
+                    } else {
+                        0
+                    };
+                    let vtxt = if pop.volume == 0 {
+                        "-- (default)".to_string()
+                    } else {
+                        let pct = (vol as u16 * 100 + 32) / 64;
+                        format!("{vol:02X} ({vol}/64, {pct}%)")
+                    };
+                    if let Some(nv) = draw_popover_slider(
+                        ui,
+                        pal,
+                        sc,
+                        fs,
+                        bh,
+                        pal.lcyan,
+                        "Volume",
+                        &vtxt,
+                        vol,
+                        64,
+                        1,
+                        "lt_pat_vol_wheel",
+                    ) {
+                        pending_vol = Some(0x10 + nv);
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+                        for (pv, lbl) in [
+                            (0u8, "0"),
+                            (16, "25%"),
+                            (32, "50%"),
+                            (48, "75%"),
+                            (64, "100%"),
+                        ] {
+                            let active = pop.volume == 0x10 + pv;
+                            if bevel_button(
+                                ui,
+                                lbl,
+                                pal,
+                                active,
+                                Some(pal.lgray),
+                                None,
+                                Vec2::new(38.0 * sc, (15.0 * sc).round()),
+                                fs - 1.5,
+                            )
+                            .clicked()
+                            {
+                                pending_vol = Some(0x10 + pv);
+                            }
+                        }
+                    });
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let has_vol = pop.volume != 0;
+                    if bevel_button(
+                        ui,
+                        "CLEAR",
+                        pal,
+                        false,
+                        Some(if has_vol { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(46.0 * sc, bh),
+                        fs - 1.0,
+                    )
+                    .clicked()
+                        && has_vol
+                    {
+                        pending_vol = Some(0);
+                    }
+                    let changed = pop.volume != pop.orig_volume;
+                    if bevel_button(
+                        ui,
+                        "RESET",
+                        pal,
+                        false,
+                        Some(if changed { pal.white } else { pal.dgray }),
+                        None,
+                        Vec2::new(46.0 * sc, bh),
+                        fs - 1.0,
+                    )
+                    .clicked()
+                        && changed
+                    {
+                        pending_vol = Some(pop.orig_volume);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if bevel_button(
+                            ui,
+                            "OK",
+                            pal,
+                            true,
+                            Some(pal.yellow),
+                            Some(mix(pal.scope_bg, pal.lcyan, 0.16)),
+                            Vec2::new(38.0 * sc, bh),
+                            fs - 1.0,
+                        )
+                        .clicked()
+                        {
+                            close_keep = true;
+                        }
+                    });
+                });
+            },
+        );
+    }
+
+    if let Some(nv) = pending_vol {
+        if write_cell_volume(app, &mut pop, nv) {
+            dirty = true;
+        }
+    }
+
+    if close_cancel {
+        restore_cell_volume(app, &pop);
+        clear_cell_popover(ctx);
+        app.set_status("Volume edit cancelled");
+        dirty = true;
+    } else if close_keep {
+        clear_cell_popover(ctx);
+        if pop.volume != pop.orig_volume {
+            if pop.volume == 0 {
+                app.set_status(format!(
+                    "Cleared volume at row {:02X} ch {:02X}",
+                    pop.row,
+                    pop.ch + 1
+                ));
+            } else {
+                let code = volume_cell_code(pop.volume);
+                app.set_status(format!(
+                    "Set volume {} at row {:02X} ch {:02X}",
+                    code,
+                    pop.row,
+                    pop.ch + 1
+                ));
+            }
+        }
+        dirty = true;
+    } else {
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), CellPopover::Volume(pop));
+            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+        });
+    }
+    dirty
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupMixState {
+    Normal,
+    AllSolo,
+    SomeSolo,
+    AllMute,
+    SomeMute,
+}
+
+fn group_mix_state(
+    eng: &Engine,
+    module: &Module,
+    group: &crate::model::ChannelGroup,
+) -> GroupMixState {
+    let end = group
+        .start
+        .saturating_add(group.count)
+        .min(module.channels.min(MAX_CHANNELS));
+    let start = group.start.min(end);
+    let total = end.saturating_sub(start);
+    if total == 0 {
+        return GroupMixState::Normal;
+    }
+    let mut solo_n = 0usize;
+    let mut mute_n = 0usize;
+    for ch in start..end {
+        if eng.solo.get(ch).copied().unwrap_or(false) {
+            solo_n += 1;
+        }
+        if eng.mute.get(ch).copied().unwrap_or(false) {
+            mute_n += 1;
+        }
+    }
+    if solo_n == total {
+        GroupMixState::AllSolo
+    } else if solo_n > 0 {
+        GroupMixState::SomeSolo
+    } else if mute_n == total {
+        GroupMixState::AllMute
+    } else if mute_n > 0 {
+        GroupMixState::SomeMute
+    } else {
+        GroupMixState::Normal
+    }
+}
+
+fn group_mix_badge(
+    state: GroupMixState,
+    pal: &Palette,
+) -> Option<(&'static str, Color32, Color32)> {
+    match state {
+        GroupMixState::AllSolo => Some(("SOLO", pal.yellow, pal.black)),
+        GroupMixState::SomeSolo => Some(("SL", mix(pal.scope_bg, pal.yellow, 0.35), pal.yellow)),
+        GroupMixState::AllMute => Some(("MUTE", pal.red, pal.white)),
+        GroupMixState::SomeMute => Some(("MT", mix(pal.scope_bg, pal.red, 0.35), pal.lred)),
+        GroupMixState::Normal => None,
+    }
 }
 
 /// Compute aggregate live activity level (`0.0..=1.0`) for each channel group,
@@ -723,6 +2394,11 @@ pub fn draw_pattern_screen(
     let active_voice = pinned_voice.unwrap_or_else(|| {
         channel_voice_kind(module, module.pattern_at(pat_idx), app.cursor_channel)
     });
+    let macro_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(PAT_MACRO_BAR_OPEN_ID)))
+        .unwrap_or(false);
+    let macro_h = if macro_open { (22.0 * sc).round() } else { 0.0 };
     let strip_h = if matches!(active_voice, VoiceKind::Acid(_) | VoiceKind::Sid(_)) {
         (22.0 * sc).round()
     } else {
@@ -740,19 +2416,26 @@ pub fn draw_pattern_screen(
         Pos2::new(rect.min.x, rect.max.y - tools_h),
         Vec2::new(rect.width(), tools_h),
     );
+    let mut cur_y = tools_rect.min.y;
     let strip_rect = if strip_h > 0.0 {
+        cur_y -= gap + strip_h;
         Rect::from_min_size(
-            Pos2::new(rect.min.x, tools_rect.min.y - gap - strip_h),
+            Pos2::new(rect.min.x, cur_y),
             Vec2::new(rect.width(), strip_h),
         )
     } else {
         Rect::NOTHING
     };
-    let hscroll_y = if strip_h > 0.0 {
-        strip_rect.min.y - gap - hscroll_h
+    let macro_rect = if macro_h > 0.0 {
+        cur_y -= gap + macro_h;
+        Rect::from_min_size(
+            Pos2::new(rect.min.x, cur_y),
+            Vec2::new(rect.width(), macro_h),
+        )
     } else {
-        tools_rect.min.y - gap - hscroll_h
+        Rect::NOTHING
     };
+    let hscroll_y = cur_y - gap - hscroll_h;
     let hscroll_rect = Rect::from_min_size(
         Pos2::new(rect.min.x, hscroll_y),
         Vec2::new(rect.width(), hscroll_h),
@@ -781,6 +2464,9 @@ pub fn draw_pattern_screen(
         pal,
         sc,
     );
+    if macro_h > 0.0 {
+        dirty |= draw_macro_strip(ui, macro_rect, app, eng, pal, sc);
+    }
     if strip_h > 0.0 {
         dirty |= draw_synth_tweak_strip(ui, strip_rect, app, eng, active_voice, pal, sc);
     }
@@ -817,6 +2503,15 @@ fn draw_pattern_grid(
     let row_h = (18.5 * sc).clamp(15.0, 24.0).round();
     let grp_h = (18.0 * sc).round();
     let ch_hdr_h = (19.0 * sc).round();
+    let mix_row_collapsed = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(MIX_ROW_COLLAPSED_ID)))
+        .unwrap_or(false);
+    let mix_h = if mix_row_collapsed {
+        0.0
+    } else {
+        (17.0 * sc).round()
+    };
     let mono_fs = (11.5 * sc).clamp(10.0, 15.0);
     let ui_fs = (10.5 * sc).clamp(9.5, 13.0);
 
@@ -829,7 +2524,8 @@ fn draw_pattern_grid(
 
     let hdr_top = rect.min.y + 1.0;
     let ch_top = hdr_top + grp_h;
-    let rows_top = ch_top + ch_hdr_h;
+    let mix_top = ch_top + ch_hdr_h;
+    let rows_top = mix_top + mix_h;
     let rows_bottom = rect.max.y - 1.0;
     let rows_h = (rows_bottom - rows_top).max(row_h);
     let vis_rows = (rows_h / row_h).floor().max(1.0) as usize;
@@ -993,6 +2689,28 @@ fn draw_pattern_grid(
             right = meter_x - 4.0;
         }
 
+        // Optional SOLO / MUTE state badge on expanded group banner.
+        let g_state = group_mix_state(eng, module, group);
+        if let Some((lbl, bg_col, fg_col)) = group_mix_badge(g_state, pal) {
+            let bw = ((lbl.len() as f32 * 5.8 + 7.0) * sc).round();
+            if right - bw > b_rect.min.x + 15.0 * sc {
+                let sr = Rect::from_min_size(
+                    Pos2::new(right - bw, b_rect.min.y + 2.0),
+                    Vec2::new(bw, (b_rect.height() - 4.0).max(9.0)),
+                );
+                p.rect_filled(sr, 0.0, bg_col);
+                p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, fg_col));
+                p.text(
+                    sr.center(),
+                    Align2::CENTER_CENTER,
+                    lbl,
+                    font_ui_bold((ui_fs - 2.6).max(7.0)),
+                    fg_col,
+                );
+                right = sr.min.x - 4.0;
+            }
+        }
+
         let name_x = b_rect.min.x + 15.0 * sc;
         if right > name_x {
             let name_clip = Rect::from_min_max(
@@ -1040,11 +2758,28 @@ fn draw_pattern_grid(
     p.rect_filled(
         Rect::from_min_size(
             Pos2::new(rect.min.x + 1.0, ch_top),
-            Vec2::new(rect.width() - 2.0, ch_hdr_h),
+            Vec2::new(rect.width() - 2.0, ch_hdr_h + mix_h),
         ),
         0.0,
         pal.panel_bg2,
     );
+    if !mix_row_collapsed {
+        p.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(rect.min.x + 1.0, mix_top),
+                Vec2::new(rect.width() - 2.0, mix_h),
+            ),
+            0.0,
+            mix(pal.scope_bg, pal.panel_bg, 0.55),
+        );
+        p.line_segment(
+            [
+                Pos2::new(rect.min.x + 1.0, mix_top - 0.5),
+                Pos2::new(rect.max.x - 1.0, mix_top - 0.5),
+            ],
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+        );
+    }
     p.line_segment(
         [
             Pos2::new(rect.min.x + 1.0, rows_top - 0.5),
@@ -1059,10 +2794,76 @@ fn draw_pattern_grid(
         font_ui_bold(ui_fs - 1.0),
         pal.lblue,
     );
+    // Collapse / expand toggle for the 2nd channel mix/routing header strip.
+    let tog_r = if mix_row_collapsed {
+        Rect::from_min_size(
+            Pos2::new(rect.min.x + gutter_w - 14.0 * sc, ch_top + 2.0),
+            Vec2::new(12.0 * sc, ch_hdr_h - 4.0),
+        )
+    } else {
+        Rect::from_min_size(
+            Pos2::new(rect.min.x + 1.0, mix_top + 1.0),
+            Vec2::new((gutter_w - 2.0).max(16.0), (mix_h - 2.0).max(10.0)),
+        )
+    };
+    let tog_resp = ui.interact(tog_r, ui.id().with("pat_mix_row_toggle"), Sense::click());
+    if tog_resp.hovered() {
+        p.rect_filled(tog_r, 0.0, pal.btn_bg_hover);
+        app.hover_hint = Some(
+            if mix_row_collapsed {
+                "Show channel Mute/Solo/Pan/Routing header row"
+            } else {
+                "Hide channel Mute/Solo/Pan/Routing header row"
+            }
+            .into(),
+        );
+    }
+    if mix_row_collapsed {
+        draw_triangle_down(
+            &p,
+            tog_r.center(),
+            (ui_fs * 0.65).clamp(5.5, 8.0),
+            if tog_resp.hovered() {
+                pal.yellow
+            } else {
+                pal.lblue
+            },
+        );
+    } else {
+        p.text(
+            Pos2::new(tog_r.min.x + 4.0, tog_r.center().y),
+            Align2::LEFT_CENTER,
+            "MIX",
+            font_ui_bold((ui_fs - 2.4).max(7.0)),
+            if tog_resp.hovered() {
+                pal.yellow
+            } else {
+                pal.dgray
+            },
+        );
+        draw_triangle_up(
+            &p,
+            Pos2::new(tog_r.max.x - 6.0 * sc, tog_r.center().y),
+            (ui_fs * 0.6).clamp(5.0, 7.5),
+            if tog_resp.hovered() {
+                pal.yellow
+            } else {
+                pal.lblue
+            },
+        );
+    }
+    if tog_resp.clicked() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(MIX_ROW_COLLAPSED_ID), !mix_row_collapsed));
+        dirty = true;
+    }
 
     let header_slot = app
         .selected_order
         .min(module.orders.len().saturating_sub(1));
+
+    let mut ch_hdr_centers: Vec<(usize, f32)> = Vec::with_capacity(vis_cols);
+    let mut hovered_sc_arcs: Option<(usize, Option<usize>, Vec<usize>)> = None;
 
     for slot in 0..vis_cols {
         let Some(lane) = lanes.get(scroll_ch + slot).copied() else {
@@ -1077,7 +2878,8 @@ fn draw_pattern_grid(
         match lane {
             PatternLane::Channel(ch) => {
                 let hdr_r =
-                    Rect::from_min_max(Pos2::new(x0, ch_top), Pos2::new(x1 - 1.0, rows_top - 1.0));
+                    Rect::from_min_max(Pos2::new(x0, ch_top), Pos2::new(x1 - 1.0, mix_top - 1.0));
+                ch_hdr_centers.push((ch, hdr_r.center().x));
                 let show_ch_badge = pattern_channel_grid_badge(module, ch);
                 let in_expanded_group = module.channel_group_at(ch).and_then(|gi| {
                     module
@@ -1331,7 +3133,82 @@ fn draw_pattern_grid(
                     }
                 }
 
+                // Compact sidechain indicator pill on top-right edge when active (zero extra row height).
+                let sc_ch_count = module.channels.clamp(1, MAX_CHANNELS);
+                let sc_src = module
+                    .channel_duck
+                    .get(ch)
+                    .filter(|d| {
+                        d.source != DUCK_OFF && (d.source as usize) < sc_ch_count && d.depth > 0
+                    })
+                    .map(|d| d.source as usize);
+                let sc_targets: Vec<usize> = (0..sc_ch_count)
+                    .filter(|&c| {
+                        c != ch
+                            && module
+                                .channel_duck
+                                .get(c)
+                                .is_some_and(|d| d.source == ch as u8 && d.depth > 0)
+                    })
+                    .collect();
+                let mut sc_pill_clicked = false;
+                if sc_src.is_some() || !sc_targets.is_empty() {
+                    let (sc_lbl, sc_col, sc_jump) = match (sc_src, sc_targets.len()) {
+                        (Some(src), n) if n > 0 => {
+                            (format!("<{}>{}", src + 1, n), pal.lmagenta, src)
+                        }
+                        (Some(src), _) => (format!("<{}", src + 1), pal.lmagenta, src),
+                        (None, n) => (format!(">{n}"), mapped(app.theme, 0xFF8833), ch),
+                    };
+                    let pw = ((sc_lbl.len() as f32 * 5.2 + 6.0) * sc).round();
+                    let ph = (11.5 * sc).round();
+                    let pr = Rect::from_min_size(
+                        Pos2::new(hdr_r.max.x - pw - 2.0, hdr_r.min.y + 1.5),
+                        Vec2::new(pw, ph),
+                    );
+                    p.rect_filled(pr, 0.0, mix(pal.scope_bg, sc_col, 0.30));
+                    p.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, sc_col));
+                    p.text(
+                        pr.center(),
+                        Align2::CENTER_CENTER,
+                        sc_lbl,
+                        font_mono((ui_fs - 3.2).max(6.8)),
+                        pal.white,
+                    );
+                    let sc_resp = ui.interact(pr, ui.id().with(("ch_hdr_sc", ch)), Sense::click());
+                    if sc_resp.hovered() {
+                        hovered_sc_arcs = Some((ch, sc_src, sc_targets.clone()));
+                        let mut parts = Vec::new();
+                        if let Some(src) = sc_src {
+                            parts.push(format!(
+                                "Ducked by CH{:02} ({}%)",
+                                src + 1,
+                                module.channel_duck[ch].depth
+                            ));
+                        }
+                        if !sc_targets.is_empty() {
+                            let list = sc_targets
+                                .iter()
+                                .map(|c| format!("CH{:02}", c + 1))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            parts.push(format!("Triggers duck -> {list}"));
+                        }
+                        app.hover_hint = Some(format!(
+                            "CH{:02} Sidechain: {} · Click: Routing",
+                            ch + 1,
+                            parts.join(" · ")
+                        ));
+                    }
+                    if sc_resp.clicked() {
+                        app.open_routing_for_channel(sc_jump);
+                        sc_pill_clicked = true;
+                        dirty = true;
+                    }
+                }
+
                 if !badge_clicked
+                    && !sc_pill_clicked
                     && ui
                         .interact(hdr_r, ui.id().with(("ch_hdr", ch)), Sense::click())
                         .clicked()
@@ -1387,6 +3264,488 @@ fn draw_pattern_grid(
                         }));
                     }
                 }
+
+                // ── Compact 2nd header strip: M/S, Pan bar, RT + active FX dots, Vol hairline ──
+                if !mix_row_collapsed {
+                    let mix_r = Rect::from_min_max(
+                        Pos2::new(x0, mix_top),
+                        Pos2::new(x1 - 1.0, rows_top - 1.0),
+                    );
+                    if let Some(gi) = in_expanded_group {
+                        let accent = classic_group_accent(app.theme, gi);
+                        p.rect_filled(
+                            mix_r,
+                            0.0,
+                            mix(mix(pal.scope_bg, pal.panel_bg, 0.55), accent, 0.14),
+                        );
+                        p.rect_filled(
+                            Rect::from_min_size(mix_r.min, Vec2::new(2.0, mix_r.height())),
+                            0.0,
+                            mix(accent, pal.black, 0.30),
+                        );
+                    }
+                    let inner_top = mix_r.min.y + 1.5;
+                    let inner_h = (mix_r.height() - 5.0).max(8.0);
+                    let vol_h = 2.5_f32;
+                    let mut cx = mix_r.min.x + 3.0;
+                    let right_edge = mix_r.max.x - 2.0;
+
+                    // 1) Micro Mute [M] / Solo [S] buttons
+                    let ms_w = (12.5 * sc).round();
+                    let m_r =
+                        Rect::from_min_size(Pos2::new(cx, inner_top), Vec2::new(ms_w, inner_h));
+                    let m_resp = ui.interact(m_r, ui.id().with(("ch_mix_m", ch)), Sense::click());
+                    p.rect_filled(
+                        m_r,
+                        0.0,
+                        if explicit_mute {
+                            pal.red
+                        } else if m_resp.hovered() {
+                            pal.btn_bg_hover
+                        } else {
+                            pal.scope_bg
+                        },
+                    );
+                    p.rect_stroke(
+                        m_r,
+                        0.0,
+                        Stroke::new(
+                            1.0_f32,
+                            if explicit_mute {
+                                pal.lred
+                            } else {
+                                pal.panel_line_dim
+                            },
+                        ),
+                    );
+                    p.text(
+                        m_r.center(),
+                        Align2::CENTER_CENTER,
+                        "M",
+                        font_ui_bold((ui_fs - 2.8).max(7.0)),
+                        if explicit_mute { pal.white } else { pal.dgray },
+                    );
+                    if m_resp.hovered() {
+                        app.hover_hint = Some(format!(
+                            "CH{:02} {}: click to toggle mute",
+                            ch + 1,
+                            if explicit_mute { "muted" } else { "active" }
+                        ));
+                    }
+                    if m_resp.clicked() {
+                        pending_action = Some(Action::ChannelMute(ch));
+                    }
+                    cx = m_r.max.x + 1.5;
+
+                    let s_r =
+                        Rect::from_min_size(Pos2::new(cx, inner_top), Vec2::new(ms_w, inner_h));
+                    let s_resp = ui.interact(s_r, ui.id().with(("ch_mix_s", ch)), Sense::click());
+                    p.rect_filled(
+                        s_r,
+                        0.0,
+                        if soloed {
+                            pal.yellow
+                        } else if s_resp.hovered() {
+                            pal.btn_bg_hover
+                        } else {
+                            pal.scope_bg
+                        },
+                    );
+                    p.rect_stroke(
+                        s_r,
+                        0.0,
+                        Stroke::new(
+                            1.0_f32,
+                            if soloed {
+                                pal.yellow
+                            } else {
+                                pal.panel_line_dim
+                            },
+                        ),
+                    );
+                    p.text(
+                        s_r.center(),
+                        Align2::CENTER_CENTER,
+                        "S",
+                        font_ui_bold((ui_fs - 2.8).max(7.0)),
+                        if soloed { pal.black } else { pal.dgray },
+                    );
+                    if s_resp.hovered() {
+                        app.hover_hint = Some(format!(
+                            "CH{:02} {}: click to toggle solo",
+                            ch + 1,
+                            if soloed { "soloed" } else { "normal" }
+                        ));
+                    }
+                    if s_resp.clicked() {
+                        pending_action = Some(Action::ChannelSolo(ch));
+                    }
+                    cx = s_r.max.x + 2.5;
+
+                    // 2) Right-aligned Routing [RT] button + 6 micro-indicator dots (D/R/F/E/V/K)
+                    let dots_w = (12.0 * sc).round();
+                    let rt_w = (17.5 * sc).round();
+                    let dots_r = Rect::from_min_size(
+                        Pos2::new(right_edge - dots_w, inner_top),
+                        Vec2::new(dots_w, inner_h),
+                    );
+                    let rt_r = Rect::from_min_size(
+                        Pos2::new(dots_r.min.x - 1.5 - rt_w, inner_top),
+                        Vec2::new(rt_w, inner_h),
+                    );
+
+                    let ch_count = module.channels.clamp(1, MAX_CHANNELS);
+                    let dly_on = module.channel_send_a[ch] > 0;
+                    let rev_on = module.channel_send_b[ch] > 0;
+                    let flt_on = module.channel_filter[ch] < 100 || module.channel_hpf[ch] > 0;
+                    let eq_on = module.channel_eq_low[ch] != 0
+                        || module.channel_eq_mid[ch] != 0
+                        || module.channel_eq_high[ch] != 0;
+                    let drv_on = module.channel_drive[ch] > 0;
+                    let duck_on = module
+                        .channel_duck
+                        .get(ch)
+                        .is_some_and(|d| d.source != DUCK_OFF && (d.source as usize) < ch_count);
+                    let any_routing = dly_on || rev_on || flt_on || eq_on || drv_on || duck_on;
+                    let duck_gr = if eng.playing && duck_on {
+                        (1.0 - eng.channel_duck_gain(ch)).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    if duck_on {
+                        p.line_segment(
+                            [
+                                Pos2::new(mix_r.min.x + 1.0, mix_r.min.y + 0.5),
+                                Pos2::new(mix_r.max.x - 1.0, mix_r.min.y + 0.5),
+                            ],
+                            Stroke::new(1.0_f32, mix(pal.scope_bg, pal.lmagenta, 0.55)),
+                        );
+                        if duck_gr > 0.01 {
+                            let pw = (mix_r.width() - 2.0) * duck_gr;
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(mix_r.min.x + 1.0, mix_r.min.y),
+                                    Vec2::new(pw, 2.5),
+                                ),
+                                0.0,
+                                pal.lmagenta,
+                            );
+                        }
+                    }
+
+                    // 3) Inline center-zero Pan bar filling remaining middle space
+                    let pan_w = (rt_r.min.x - 2.5 - cx).max(0.0);
+                    if pan_w >= 14.0 {
+                        let pan_r = Rect::from_min_size(
+                            Pos2::new(cx, inner_top + 1.0),
+                            Vec2::new(pan_w, (inner_h - 2.0).max(6.0)),
+                        );
+                        let pan_resp = ui.interact(
+                            pan_r,
+                            ui.id().with(("ch_mix_pan", ch)),
+                            Sense::click_and_drag(),
+                        );
+                        let cur_pan = eng.channel_pan[ch];
+                        p.rect_filled(pan_r, 0.0, pal.scope_bg);
+                        p.rect_stroke(
+                            pan_r,
+                            0.0,
+                            Stroke::new(
+                                1.0_f32,
+                                if pan_resp.hovered() || pan_resp.dragged() {
+                                    pal.yellow
+                                } else {
+                                    pal.panel_line_dim
+                                },
+                            ),
+                        );
+                        let mid_x = pan_r.center().x;
+                        let frac = cur_pan as f32 / 255.0;
+                        let tx = (pan_r.min.x + 1.5 + frac * (pan_r.width() - 3.0))
+                            .clamp(pan_r.min.x + 1.5, pan_r.max.x - 1.5);
+                        if cur_pan != 128 {
+                            let (fx0, fx1) = if tx < mid_x { (tx, mid_x) } else { (mid_x, tx) };
+                            p.rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(fx0, pan_r.min.y + 1.5),
+                                    Pos2::new(fx1, pan_r.max.y - 1.5),
+                                ),
+                                0.0,
+                                mix(pal.scope_bg, pal.lcyan, 0.55),
+                            );
+                        }
+                        p.line_segment(
+                            [
+                                Pos2::new(mid_x, pan_r.min.y + 1.0),
+                                Pos2::new(mid_x, pan_r.max.y - 1.0),
+                            ],
+                            Stroke::new(1.0_f32, pal.panel_line),
+                        );
+                        p.rect_filled(
+                            Rect::from_center_size(
+                                Pos2::new(tx, pan_r.center().y),
+                                Vec2::new(3.0, (pan_r.height() - 1.0).max(4.0)),
+                            ),
+                            0.0,
+                            if pan_resp.dragged() || pan_resp.hovered() {
+                                pal.yellow
+                            } else if cur_pan == 128 {
+                                pal.lgray
+                            } else {
+                                pal.lcyan
+                            },
+                        );
+                        if pan_resp.hovered() {
+                            app.hover_hint = Some(format!(
+                                "CH{:02} Pan {} · Drag to pan · Dbl/R-click: Center · Wheel: nudge",
+                                ch + 1,
+                                format_channel_pan(cur_pan)
+                            ));
+                            let sy = ui.input(|i| i.smooth_scroll_delta.y);
+                            let wheel = scroll_wheel_steps(ui, &format!("ch_pan_w_{ch}"), sy);
+                            if wheel != 0 {
+                                let np = (cur_pan as i32 + wheel * 8).clamp(0, 255) as u8;
+                                app.set_channel_mix_pan(ch, np);
+                                let norm =
+                                    ((np as f32 / 255.0) * 100.0).round().clamp(0.0, 100.0) as u8;
+                                app.record_live_automation(ch, AutomationParam::Pan, norm);
+                                dirty = true;
+                            }
+                        }
+                        if pan_resp.double_clicked() || pan_resp.secondary_clicked() {
+                            app.set_channel_mix_pan(ch, 128);
+                            app.record_live_automation(ch, AutomationParam::Pan, 50);
+                            dirty = true;
+                        } else if pan_resp.dragged() || pan_resp.clicked() {
+                            if let Some(pos) = pan_resp.interact_pointer_pos() {
+                                let f = ((pos.x - (pan_r.min.x + 1.5))
+                                    / (pan_r.width() - 3.0).max(1.0))
+                                .clamp(0.0, 1.0);
+                                let np = (f * 255.0).round() as u8;
+                                if np != cur_pan {
+                                    app.set_channel_mix_pan(ch, np);
+                                    let norm =
+                                        ((np as f32 / 255.0) * 100.0).round().clamp(0.0, 100.0)
+                                            as u8;
+                                    app.record_live_automation(ch, AutomationParam::Pan, norm);
+                                    dirty = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // Draw RT button
+                    let rt_resp =
+                        ui.interact(rt_r, ui.id().with(("ch_mix_rt", ch)), Sense::click());
+                    p.rect_filled(
+                        rt_r,
+                        0.0,
+                        if any_routing {
+                            mix(pal.scope_bg, pal.lcyan, 0.24)
+                        } else if rt_resp.hovered() {
+                            pal.btn_bg_hover
+                        } else {
+                            pal.scope_bg
+                        },
+                    );
+                    p.rect_stroke(
+                        rt_r,
+                        0.0,
+                        Stroke::new(
+                            1.0_f32,
+                            if rt_resp.hovered() {
+                                pal.yellow
+                            } else if any_routing {
+                                pal.lcyan
+                            } else {
+                                pal.panel_line_dim
+                            },
+                        ),
+                    );
+                    p.text(
+                        rt_r.center(),
+                        Align2::CENTER_CENTER,
+                        "RT",
+                        font_ui_bold((ui_fs - 3.0).max(6.5)),
+                        if any_routing { pal.yellow } else { pal.lgray },
+                    );
+
+                    // Draw 6 active-processing micro-dots (3 cols × 2 rows: D/R/F top, E/V/K bottom).
+                    // Top-left D (Delay A) and top-mid R (Reverb B) toggle 0% <-> 35% on click and step ±5% on wheel.
+                    let dot_flags = [
+                        (dly_on, pal.lcyan),
+                        (rev_on, pal.lblue),
+                        (flt_on, pal.lgreen),
+                        (eq_on, pal.yellow),
+                        (drv_on, mapped(app.theme, 0xFF8833)),
+                        (duck_on, pal.lmagenta),
+                    ];
+                    let off_dot = mix(pal.scope_bg, pal.panel_line_dim, 0.55);
+                    let dw = ((dots_r.width() - 3.0) / 3.0).clamp(2.0, 3.5);
+                    let dh = ((dots_r.height() - 3.0) * 0.5).clamp(2.0, 3.5);
+                    let dy0 = dots_r.center().y - dh - 0.75;
+                    let mut d_rect = Rect::NOTHING;
+                    let mut r_rect = Rect::NOTHING;
+                    for (i, (on, col)) in dot_flags.iter().enumerate() {
+                        let c = (i % 3) as f32;
+                        let r = (i / 3) as f32;
+                        let dx = dots_r.min.x + 0.5 + c * (dw + 1.0);
+                        let dy = dy0 + r * (dh + 1.5);
+                        let dr = Rect::from_min_size(Pos2::new(dx, dy), Vec2::new(dw, dh));
+                        if i == 0 {
+                            d_rect = dr.expand(1.0);
+                        } else if i == 1 {
+                            r_rect = dr.expand(1.0);
+                        }
+                        p.rect_filled(dr, 0.0, if *on { *col } else { off_dot });
+                    }
+                    let d_resp =
+                        ui.interact(d_rect, ui.id().with(("ch_mix_dly", ch)), Sense::click());
+                    let r_resp =
+                        ui.interact(r_rect, ui.id().with(("ch_mix_rev", ch)), Sense::click());
+                    let other_dots_r =
+                        Rect::from_min_max(Pos2::new(dots_r.min.x, dots_r.center().y), dots_r.max);
+                    let dots_resp = ui.interact(
+                        other_dots_r,
+                        ui.id().with(("ch_mix_dots", ch)),
+                        Sense::click(),
+                    );
+                    if d_resp.hovered() {
+                        let sa = module.channel_send_a[ch];
+                        app.hover_hint = Some(format!(
+                            "CH{:02} Delay Send {sa}% · Click: toggle 0/35% · Wheel: ±5%",
+                            ch + 1
+                        ));
+                        let sy = ui.input(|i| i.smooth_scroll_delta.y);
+                        let wheel = scroll_wheel_steps(ui, &format!("ch_dly_w_{ch}"), sy);
+                        if wheel != 0 {
+                            let next = (sa as i32 + wheel * 5).clamp(0, 100) as u8;
+                            let mut e = app.lock();
+                            if e.module.channel_send_a[ch] != next {
+                                e.module.channel_send_a[ch] = next;
+                                e.module.modified = true;
+                                dirty = true;
+                            }
+                        }
+                    }
+                    if r_resp.hovered() {
+                        let sb = module.channel_send_b[ch];
+                        app.hover_hint = Some(format!(
+                            "CH{:02} Reverb Send {sb}% · Click: toggle 0/35% · Wheel: ±5%",
+                            ch + 1
+                        ));
+                        let sy = ui.input(|i| i.smooth_scroll_delta.y);
+                        let wheel = scroll_wheel_steps(ui, &format!("ch_rev_w_{ch}"), sy);
+                        if wheel != 0 {
+                            let next = (sb as i32 + wheel * 5).clamp(0, 100) as u8;
+                            let mut e = app.lock();
+                            if e.module.channel_send_b[ch] != next {
+                                e.module.channel_send_b[ch] = next;
+                                e.module.modified = true;
+                                dirty = true;
+                            }
+                        }
+                    }
+                    if d_resp.clicked() {
+                        let next = if module.channel_send_a[ch] > 0 { 0 } else { 35 };
+                        let before = eng.module.clone();
+                        {
+                            let mut e = app.lock();
+                            e.module.channel_send_a[ch] = next;
+                            e.module.modified = true;
+                        }
+                        app.record_module_undo_labeled(before, "delay send toggle");
+                        dirty = true;
+                    } else if r_resp.clicked() {
+                        let next = if module.channel_send_b[ch] > 0 { 0 } else { 35 };
+                        let before = eng.module.clone();
+                        {
+                            let mut e = app.lock();
+                            e.module.channel_send_b[ch] = next;
+                            e.module.modified = true;
+                        }
+                        app.record_module_undo_labeled(before, "reverb send toggle");
+                        dirty = true;
+                    }
+                    if rt_resp.hovered() || dots_resp.hovered() {
+                        app.hover_hint = Some(format!(
+                            "{} · Click: Quick Mix · R-click RT: Full Routing",
+                            format_channel_mix_summary(eng, module, ch)
+                        ));
+                    }
+                    if rt_resp.clicked() || dots_resp.clicked() {
+                        app.stop_pattern_preview();
+                        let pop = CellPopover::QuickMix(QuickMixPopover {
+                            ch,
+                            just_opened: true,
+                            anchor: mix_r,
+                        });
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
+                            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+                        });
+                        dirty = true;
+                    } else if rt_resp.secondary_clicked() {
+                        app.open_routing_for_channel(ch);
+                        dirty = true;
+                    }
+
+                    // 4) Bottom hairline channel volume bar (0..=200%, tick at 100% unity)
+                    let vol_r = Rect::from_min_max(
+                        Pos2::new(mix_r.min.x + 1.0, mix_r.max.y - vol_h),
+                        Pos2::new(mix_r.max.x - 1.0, mix_r.max.y),
+                    );
+                    let vol_val = eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME);
+                    let vol_frac = (vol_val as f32 / MAX_CHANNEL_VOLUME as f32).clamp(0.0, 1.0);
+                    p.rect_filled(vol_r, 0.0, pal.scope_bg);
+                    let vol_col = if explicit_mute {
+                        pal.dgray
+                    } else if vol_val > 125 {
+                        pal.yellow
+                    } else if vol_val >= 95 {
+                        pal.lgreen
+                    } else {
+                        pal.lblue
+                    };
+                    let fill_w = (vol_r.width() * vol_frac).round();
+                    if fill_w > 0.0 {
+                        p.rect_filled(
+                            Rect::from_min_size(vol_r.min, Vec2::new(fill_w, vol_r.height())),
+                            0.0,
+                            vol_col,
+                        );
+                    }
+                    let unity_x = vol_r.min.x + vol_r.width() * (100.0 / MAX_CHANNEL_VOLUME as f32);
+                    p.line_segment(
+                        [
+                            Pos2::new(unity_x, vol_r.min.y),
+                            Pos2::new(unity_x, vol_r.max.y),
+                        ],
+                        Stroke::new(1.0_f32, pal.white),
+                    );
+                    let vol_resp =
+                        ui.interact(vol_r, ui.id().with(("ch_mix_vol", ch)), Sense::click());
+                    if vol_resp.hovered() {
+                        app.hover_hint = Some(format!(
+                            "CH{:02} Volume {}% · Click: Quick Mix",
+                            ch + 1,
+                            vol_val
+                        ));
+                    }
+                    if vol_resp.clicked() {
+                        app.stop_pattern_preview();
+                        let pop = CellPopover::QuickMix(QuickMixPopover {
+                            ch,
+                            just_opened: true,
+                            anchor: mix_r,
+                        });
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
+                            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+                        });
+                        dirty = true;
+                    }
+                }
             }
             PatternLane::Group(gi) => {
                 let Some(group) = module.channel_groups.get(gi) else {
@@ -1395,6 +3754,8 @@ fn draw_pattern_grid(
                 let hdr_r =
                     Rect::from_min_max(Pos2::new(x0, ch_top), Pos2::new(x1 - 2.0, rows_top - 1.0));
                 let selected = app.selected_group == Some(gi);
+                let g_state = group_mix_state(eng, module, group);
+                let g_badge = group_mix_badge(g_state, pal);
                 let accent = classic_group_accent(app.theme, gi);
                 let lvl = group_levels.get(gi).copied().unwrap_or(0.0);
                 let base_bg = if selected {
@@ -1405,19 +3766,23 @@ fn draw_pattern_grid(
                     mapped(app.theme, 0x0E1C33)
                 };
                 let bg = mix(base_bg, accent, 0.10 + lvl * 0.20);
+                let border_col = if selected {
+                    pal.yellow
+                } else {
+                    match g_state {
+                        GroupMixState::AllSolo | GroupMixState::SomeSolo => pal.yellow,
+                        GroupMixState::AllMute | GroupMixState::SomeMute => pal.red,
+                        GroupMixState::Normal => mix(accent, pal.black, 0.45),
+                    }
+                };
                 p.rect_filled(hdr_r, 0.0, bg);
-                p.rect_stroke(
-                    hdr_r,
-                    0.0,
-                    Stroke::new(
-                        1.0_f32,
-                        if selected {
-                            pal.yellow
-                        } else {
-                            mix(accent, pal.black, 0.45)
-                        },
-                    ),
-                );
+                p.rect_stroke(hdr_r, 0.0, Stroke::new(1.0_f32, border_col));
+                let tall_hdr = hdr_r.height() >= 28.0 * sc;
+                let top_mid_y = if tall_hdr && g_badge.is_some() {
+                    hdr_r.min.y + ch_hdr_h * 0.5
+                } else {
+                    hdr_r.center().y
+                };
                 let arrow_col = if selected {
                     pal.yellow
                 } else if group.collapsed {
@@ -1426,7 +3791,7 @@ fn draw_pattern_grid(
                     accent
                 };
                 p.text(
-                    Pos2::new(hdr_r.min.x + 4.0, hdr_r.center().y),
+                    Pos2::new(hdr_r.min.x + 4.0, top_mid_y),
                     Align2::LEFT_CENTER,
                     if group.collapsed { ">" } else { "v" },
                     font_ui_bold(ui_fs - 0.5),
@@ -1474,13 +3839,47 @@ fn draw_pattern_grid(
                     body_max_x = br.min.x - 2.0;
                 }
                 let name_x = hdr_r.min.x + 14.0 * sc;
+                if let Some((lbl, bg_col, fg_col)) = g_badge {
+                    let bw = ((lbl.len() as f32 * 5.8 + 8.0) * sc).round();
+                    if tall_hdr {
+                        let bh = (mix_h - 5.0).clamp(10.0, 14.0);
+                        let sr = Rect::from_min_size(
+                            Pos2::new(name_x, hdr_r.max.y - bh - 2.5),
+                            Vec2::new(bw.min((body_max_x - name_x - 2.0).max(18.0)), bh),
+                        );
+                        p.rect_filled(sr, 0.0, bg_col);
+                        p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border_col));
+                        p.text(
+                            sr.center(),
+                            Align2::CENTER_CENTER,
+                            lbl,
+                            font_ui_bold((ui_fs - 2.6).max(7.0)),
+                            fg_col,
+                        );
+                    } else if body_max_x - bw > name_x + 14.0 * sc {
+                        let sr = Rect::from_min_size(
+                            Pos2::new(body_max_x - bw - 1.0, hdr_r.min.y + 3.0),
+                            Vec2::new(bw, (hdr_r.height() - 6.0).max(9.0)),
+                        );
+                        p.rect_filled(sr, 0.0, bg_col);
+                        p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border_col));
+                        p.text(
+                            sr.center(),
+                            Align2::CENTER_CENTER,
+                            lbl,
+                            font_ui_bold((ui_fs - 2.6).max(7.0)),
+                            fg_col,
+                        );
+                        body_max_x = sr.min.x - 2.0;
+                    }
+                }
                 if body_max_x > name_x {
                     let name_clip = Rect::from_min_max(
                         Pos2::new(name_x, hdr_r.min.y),
                         Pos2::new(body_max_x, hdr_r.max.y),
                     );
                     p.with_clip_rect(name_clip).text(
-                        Pos2::new(name_x, hdr_r.center().y),
+                        Pos2::new(name_x, top_mid_y),
                         Align2::LEFT_CENTER,
                         &group.name,
                         font_ui_bold(ui_fs - 0.5),
@@ -1531,6 +3930,55 @@ fn draw_pattern_grid(
         app.theme,
         pal.black,
     );
+
+    // Sidechain hover connection arcs linking trigger and ducked channel headers.
+    if let Some((hov_ch, sc_src, sc_targets)) = hovered_sc_arcs {
+        let find_x = |c: usize| -> Option<f32> {
+            ch_hdr_centers
+                .iter()
+                .find(|&&(ch, _)| ch == c)
+                .map(|&(_, x)| x)
+        };
+        let draw_arc = |x_a: f32, x_b: f32, col: Color32| {
+            let y_base = ch_top + 2.0;
+            let span = (x_b - x_a).abs();
+            let arch = (14.0 * sc + span * 0.08).clamp(14.0, 34.0);
+            let p0 = Pos2::new(x_a, y_base);
+            let p2 = Pos2::new(x_b, y_base);
+            let pc = Pos2::new((x_a + x_b) * 0.5, (y_base - arch).max(rect.min.y - 24.0));
+            let mut pts = Vec::with_capacity(21);
+            for s in 0..=20 {
+                let t = s as f32 / 20.0;
+                let omt = 1.0 - t;
+                pts.push(Pos2::new(
+                    omt * omt * p0.x + 2.0 * omt * t * pc.x + t * t * p2.x,
+                    omt * omt * p0.y + 2.0 * omt * t * pc.y + t * t * p2.y,
+                ));
+            }
+            let glow = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 80);
+            let fg = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("lt_pat_sc_arcs"),
+            ));
+            fg.add(egui::Shape::line(pts.clone(), Stroke::new(4.0_f32, glow)));
+            fg.add(egui::Shape::line(pts, Stroke::new(1.8_f32, col)));
+            fg.circle_filled(p0, 3.0, pal.white);
+            fg.circle_filled(p2, 3.5, col);
+        };
+        if let Some(hx) = find_x(hov_ch) {
+            if let Some(src) = sc_src {
+                if let Some(sx) = find_x(src) {
+                    draw_arc(sx, hx, pal.lmagenta);
+                }
+            }
+            let orange = mapped(app.theme, 0xFF8833);
+            for tgt in sc_targets {
+                if let Some(tx) = find_x(tgt) {
+                    draw_arc(hx, tx, orange);
+                }
+            }
+        }
+    }
 
     // ── Empty pattern state (still shows headers, toolbar, scrollbar) ───
     let Some(pat) = pat_opt else {
@@ -1704,7 +4152,17 @@ fn draw_pattern_grid(
         Some((row, ch, cursor_pos))
     };
 
-    let bar_w = (94.0 * sc).round();
+    let bar_w_base = (94.0 * sc).round();
+    let fx_conv_opt = app
+        .pattern_sel
+        .filter(|s| !s.is_single_cell())
+        .and_then(|s| selection_automatable_fx(module, pat_opt, s));
+    let conv_w = if fx_conv_opt.is_some() {
+        (30.0 * sc).round()
+    } else {
+        0.0
+    };
+    let bar_w = bar_w_base + conv_w;
     let bar_h = (17.0 * sc).round();
     let rows_clip = snap_rect(
         Rect::from_min_max(
@@ -1784,11 +4242,21 @@ fn draw_pattern_grid(
         app.pattern_sel_loop = false;
         app.pattern_row_drag = false;
     }
+    let fx_pop_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<CellPopover>(egui::Id::new(FX_VALUE_POPOVER_ID)))
+        .is_some();
+    let root_piano_open = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_root_piano_open")))
+        .unwrap_or(false);
     let interactive = app.dialog.is_none()
         && app.context_help.is_none()
         && !app.chord_type_menu_open
         && !app.jam_scale_menu_open
-        && !app.pattern_menu_open;
+        && !app.pattern_menu_open
+        && !root_piano_open
+        && !fx_pop_open;
     if !interactive && !primary_down && app.pattern_drag_active {
         app.pattern_drag_active = false;
         app.pattern_drag_moved = false;
@@ -1852,7 +4320,7 @@ fn draw_pattern_grid(
                     app.pattern_drag_active = true;
                     app.pattern_drag_moved = extend && (anchor_row != row || anchor_ch != ch);
                     app.pattern_row_drag = false;
-                    if !shift_down {
+                    if !shift_down && cursor_pos < 3 {
                         app.preview_pattern_cell(pat_idx, row, ch);
                     }
                     dirty = true;
@@ -2011,6 +4479,93 @@ fn draw_pattern_grid(
                 }
             } else {
                 app.clear_pattern_block();
+                // Plain single click (without drag or Shift, and not intercepted by any popup/modal):
+                // - volume column (`cursor_pos` 3..=4): open compact volume slider popover
+                // - FX code (`5`): open FX Assist
+                // - FX value (`6..=7`): open compact FX value slider popover (or FX Assist if empty)
+                if !shift_down && grid_resp.clicked() && interactive {
+                    let click_pos = ui.ctx().data(|d| d.get_temp::<Pos2>(drag_origin_id));
+                    if let Some(pos) = click_pos {
+                        if let Some((row, ch, cursor_pos)) = cell_at_pos(pos) {
+                            let cell = module
+                                .pattern_at(pat_idx)
+                                .map(|p| p.get(row, ch, module.channels))
+                                .unwrap_or_default();
+                            let slot = ((pos.x - (rect.min.x + gutter_w)) / ch_w).floor() as usize;
+                            let x0 = rect.min.x + gutter_w + slot as f32 * ch_w;
+                            let cell_y = rows_top + (row as i32 - view_top) as f32 * row_h - sub_px;
+                            match cursor_pos {
+                                3 | 4 => {
+                                    app.stop_pattern_preview();
+                                    let vol_x = x0 + 5.0 + CHAR_OFFS[5] * char_step;
+                                    let anchor = Rect::from_min_size(
+                                        Pos2::new(vol_x, cell_y),
+                                        Vec2::new(char_step * 2.0, row_h),
+                                    );
+                                    let pop = CellPopover::Volume(VolumePopover {
+                                        pat_idx,
+                                        row,
+                                        ch,
+                                        orig_volume: cell.volume,
+                                        orig_modified: module.modified,
+                                        volume: cell.volume,
+                                        undo_pushed: false,
+                                        just_opened: true,
+                                        anchor,
+                                    });
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
+                                        d.insert_temp(
+                                            egui::Id::new(FX_VALUE_POPOVER_OPEN_ID),
+                                            true,
+                                        );
+                                    });
+                                }
+                                5 => {
+                                    app.cursor_row = row;
+                                    app.cursor_channel = ch;
+                                    app.cursor_pos = cursor_pos;
+                                    app.open_fx_assist();
+                                }
+                                6 | 7 if cell.has_effect() => {
+                                    app.stop_pattern_preview();
+                                    let fx_x = x0 + 5.0 + CHAR_OFFS[7] * char_step;
+                                    let anchor = Rect::from_min_size(
+                                        Pos2::new(fx_x, cell_y),
+                                        Vec2::new(char_step * 3.0, row_h),
+                                    );
+                                    let pop = CellPopover::FxValue(FxValuePopover {
+                                        pat_idx,
+                                        row,
+                                        ch,
+                                        effect: cell.effect,
+                                        def_index: fx_assist::find_def_for(cell.effect, cell.param),
+                                        orig_param: cell.param,
+                                        orig_modified: module.modified,
+                                        param: cell.param,
+                                        undo_pushed: false,
+                                        just_opened: true,
+                                        anchor,
+                                    });
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
+                                        d.insert_temp(
+                                            egui::Id::new(FX_VALUE_POPOVER_OPEN_ID),
+                                            true,
+                                        );
+                                    });
+                                }
+                                6 | 7 => {
+                                    app.cursor_row = row;
+                                    app.cursor_channel = ch;
+                                    app.cursor_pos = 5;
+                                    app.open_fx_assist();
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
             }
             app.pattern_drag_active = false;
             app.pattern_drag_moved = false;
@@ -2577,6 +5132,140 @@ fn draw_pattern_grid(
         }
     }
 
+    // Ghost automation curve overlay along the right edge of visible channel columns.
+    let auto_overlay_on = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new(PAT_AUTO_OVERLAY_ID)))
+        .unwrap_or(true);
+    if auto_overlay_on && !module.automation.is_empty() && rows > 0 {
+        let pat_song_off = module.rows_before_order(header_slot).min(u32::MAX as u64) as u32;
+        let strip_w = (22.0 * sc).clamp(16.0, 28.0);
+        let ghost_drag_id = egui::Id::new(PAT_GHOST_DRAG_ID);
+        let mut ghost_drag_edit: Option<(usize, u32, u8)> = None;
+        for slot in 0..vis_cols {
+            let Some(PatternLane::Channel(ch)) = lanes.get(scroll_ch + slot).copied() else {
+                continue;
+            };
+            let Some((lane_idx, lane)) = module
+                .automation
+                .iter()
+                .enumerate()
+                .find(|(_, l)| l.channel == ch as u8 && !l.points.is_empty())
+            else {
+                continue;
+            };
+            let col = crate::ui_gpu::dialogs::routing::param_color(lane.param, pal);
+            let x1 = snap_px(rect.min.x + gutter_w + (slot + 1) as f32 * ch_w, ppp) - 2.0;
+            let sx0 = x1 - strip_w;
+            let mut pts = Vec::with_capacity(draw_rows + 2);
+            for r_off in 0..draw_rows {
+                let gidx = view_top + r_off as i32;
+                if gidx < 0 || gidx as usize >= rows {
+                    continue;
+                }
+                let song_r = pat_song_off.saturating_add(gidx as u32) as f32;
+                let Some(v) = lane.value_at(song_r) else {
+                    continue;
+                };
+                let frac = (v / 100.0).clamp(0.0, 1.0);
+                let px = sx0 + frac * (strip_w - 2.0);
+                let py = rows_top + (gidx as f32 - scroll_f + 0.5) * row_h;
+                pts.push(Pos2::new(px, py));
+            }
+            if pts.len() >= 2 {
+                let line_col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 140);
+                rp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, line_col)));
+            }
+            // Interactive breakpoint dots inside the visible pattern slice (drag horizontally to nudge value).
+            for pt in &lane.points {
+                if pt.row < pat_song_off {
+                    continue;
+                }
+                let local_r = pt.row - pat_song_off;
+                if local_r as usize >= rows {
+                    continue;
+                }
+                let py = rows_top + (local_r as f32 - scroll_f + 0.5) * row_h;
+                if py < rows_clip.min.y || py > rows_clip.max.y {
+                    continue;
+                }
+                let frac = (pt.value.min(100) as f32) / 100.0;
+                let px = sx0 + frac * (strip_w - 2.0);
+                let hr = Rect::from_center_size(Pos2::new(px, py), Vec2::splat(7.0));
+                let resp = ui.interact(
+                    hr.expand(2.0),
+                    ui.id().with(("pat_ghost_pt", lane_idx, pt.row)),
+                    Sense::click_and_drag(),
+                );
+                let active = resp.hovered() || resp.dragged();
+                rp.circle_filled(
+                    Pos2::new(px, py),
+                    if active { 3.8 } else { 2.6 },
+                    if active { pal.yellow } else { col },
+                );
+                if active {
+                    app.hover_hint = Some(format!(
+                        "CH{:02} {} {:02X}: {}% · Drag L/R to nudge · R-click: Automation",
+                        ch + 1,
+                        lane.param.label(),
+                        local_r,
+                        pt.value
+                    ));
+                }
+                if resp.secondary_clicked() {
+                    app.open_automation_lane(ch, lane.param);
+                    dirty = true;
+                } else if resp.drag_started() {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(
+                            ghost_drag_id,
+                            GhostAutoDrag {
+                                before: eng.module.clone(),
+                                changed: false,
+                            },
+                        );
+                    });
+                } else if resp.dragged() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let nf = ((pos.x - sx0) / (strip_w - 2.0).max(1.0)).clamp(0.0, 1.0);
+                        let nv = (nf * 100.0).round() as u8;
+                        if nv != pt.value {
+                            ghost_drag_edit = Some((lane_idx, pt.row, nv));
+                        }
+                    }
+                } else if resp.drag_stopped() {
+                    if let Some(gd) = ui
+                        .ctx()
+                        .data_mut(|d| d.remove_temp::<GhostAutoDrag>(ghost_drag_id))
+                    {
+                        if gd.changed {
+                            app.record_module_undo_labeled(gd.before, "nudge automation point");
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((li, pr, nv)) = ghost_drag_edit {
+            let mut e = app.lock();
+            if let Some(l) = e.module.automation.get_mut(li) {
+                if let Some(pt) = l.points.iter_mut().find(|p| p.row == pr) {
+                    if pt.value != nv {
+                        pt.value = nv;
+                        e.module.modified = true;
+                        dirty = true;
+                        ui.ctx().data_mut(|d| {
+                            if let Some(mut gd) = d.get_temp::<GhostAutoDrag>(ghost_drag_id) {
+                                gd.changed = true;
+                                d.insert_temp(ghost_drag_id, gd);
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     // Group member outer rails across the rows region.
     draw_group_member_rails_gpu(
         &rp,
@@ -2663,10 +5352,44 @@ fn draw_pattern_grid(
             p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, col));
             let bar_r = sel_bar_rect_for(sr);
             let by = bar_r.min.y;
-            let loop_r = Rect::from_min_size(bar_r.min, Vec2::new(54.0 * sc, bar_h));
-            let dn_r =
-                Rect::from_min_size(Pos2::new(loop_r.max.x, by), Vec2::new(20.0 * sc, bar_h));
-            let up_r = Rect::from_min_max(Pos2::new(dn_r.max.x, by), bar_r.max);
+            let mut bx = bar_r.min.x;
+            let loop_r = Rect::from_min_size(Pos2::new(bx, by), Vec2::new(54.0 * sc, bar_h));
+            bx = loop_r.max.x;
+            let dn_r = Rect::from_min_size(Pos2::new(bx, by), Vec2::new(20.0 * sc, bar_h));
+            bx = dn_r.max.x;
+            let up_r = Rect::from_min_size(Pos2::new(bx, by), Vec2::new(20.0 * sc, bar_h));
+            bx = up_r.max.x;
+            if let Some((fx_code, fx_param, fx_lbl)) = fx_conv_opt {
+                let conv_r = Rect::from_min_max(Pos2::new(bx, by), bar_r.max);
+                let c_resp = ui.interact(conv_r, ui.id().with("sel_fx_to_auto"), Sense::click());
+                p.rect_filled(
+                    conv_r,
+                    0.0,
+                    if c_resp.hovered() {
+                        mix(pal.scope_bg, pal.lgreen, 0.35)
+                    } else {
+                        pal.scope_bg
+                    },
+                );
+                p.rect_stroke(conv_r, 0.0, Stroke::new(1.0_f32, pal.lgreen));
+                p.text(
+                    conv_r.center(),
+                    Align2::CENTER_CENTER,
+                    fx_lbl,
+                    font_ui_bold((ui_fs - 2.0).max(7.5)),
+                    pal.lgreen,
+                );
+                if c_resp.hovered() {
+                    app.hover_hint = Some(format!(
+                        "Convert selected {} FX rows into a smooth {} automation curve (Ctrl+Z undo)",
+                        if fx_code == FX_SET_VOLUME { "Cxx" } else { "Zxx" },
+                        fx_param.label()
+                    ));
+                }
+                if c_resp.clicked() {
+                    dirty |= convert_selection_fx_to_automation(app, fx_code, fx_param);
+                }
+            }
             p.rect_filled(
                 loop_r,
                 0.0,
@@ -3088,6 +5811,7 @@ fn draw_tools_bar(
     wrap_tools: bool,
 ) -> bool {
     let mut dirty = false;
+    let mut toggle_dirty = false;
     let mut act = None;
     let mut pending_dice: Option<&'static str> = None;
     let mut dice_hint: Option<&'static str> = None;
@@ -3112,12 +5836,57 @@ fn draw_tools_bar(
             false,
             Some(pal.lcyan),
             None,
-            Vec2::new(46.0 * sc, bh),
+            Vec2::new(44.0 * sc, bh),
             fs,
         )
         .clicked()
         {
             *act = Some(Action::OpenPatternTools);
+        }
+        let mac_id = egui::Id::new(PAT_MACRO_BAR_OPEN_ID);
+        let mac_open = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(mac_id))
+            .unwrap_or(false);
+        let mac_btn = bevel_button(
+            ui,
+            "MAC",
+            pal,
+            mac_open,
+            Some(if mac_open { pal.black } else { pal.lcyan }),
+            mac_open.then_some(pal.lcyan),
+            Vec2::new(32.0 * sc, bh),
+            (fs - 1.0).max(8.2),
+        );
+        if mac_btn.hovered() {
+            dice_hint = Some("Toggle 1-row performance Macro strip in Pattern view");
+        }
+        if mac_btn.clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(mac_id, !mac_open));
+            toggle_dirty = true;
+        }
+        let auto_ov_id = egui::Id::new(PAT_AUTO_OVERLAY_ID);
+        let auto_ov_on = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(auto_ov_id))
+            .unwrap_or(true);
+        let auto_btn = bevel_button(
+            ui,
+            "AUTO",
+            pal,
+            auto_ov_on,
+            Some(if auto_ov_on { pal.black } else { pal.lgreen }),
+            auto_ov_on.then_some(pal.lgreen),
+            Vec2::new(36.0 * sc, bh),
+            (fs - 1.0).max(8.2),
+        );
+        if auto_btn.hovered() {
+            dice_hint = Some("Toggle ghost automation curve overlay inside Pattern channels");
+        }
+        if auto_btn.clicked() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(auto_ov_id, !auto_ov_on));
+            toggle_dirty = true;
         }
         ui.label(
             egui::RichText::new("STEP")
@@ -3537,6 +6306,7 @@ fn draw_tools_bar(
         });
     }
 
+    dirty |= toggle_dirty;
     if let Some(h) = dice_hint.or(root_hint) {
         app.hover_hint = Some(h.into());
     }
@@ -3817,6 +6587,36 @@ fn draw_tools_bar(
                     }
                 },
             );
+        }
+    }
+
+    // ── Compact volume / FX parameter / quick mix popover ──────────────
+    let cell_pop = ui
+        .ctx()
+        .data(|d| d.get_temp::<CellPopover>(egui::Id::new(FX_VALUE_POPOVER_ID)));
+    if let Some(pop) = cell_pop {
+        let pop_pat = match &pop {
+            CellPopover::FxValue(p) => Some(p.pat_idx),
+            CellPopover::Volume(p) => Some(p.pat_idx),
+            CellPopover::QuickMix(_) => None,
+        };
+        let invalid = app.dialog.is_some()
+            || app.context_help.is_some()
+            || app.jam_scale_menu_open
+            || app.chord_type_menu_open
+            || app.pattern_menu_open
+            || root_open
+            || pop_pat.is_some_and(|pi| pi != app.current_pattern_index(&eng.module));
+        if invalid {
+            clear_cell_popover(ui.ctx());
+        } else {
+            dirty |= match pop {
+                CellPopover::FxValue(p) => draw_fx_value_popover(ui.ctx(), app, p, pal, sc, fs),
+                CellPopover::Volume(p) => draw_volume_popover(ui.ctx(), app, p, pal, sc, fs),
+                CellPopover::QuickMix(p) => {
+                    draw_quick_mix_popover(ui.ctx(), app, eng, p, pal, sc, fs)
+                }
+            };
         }
     }
 
