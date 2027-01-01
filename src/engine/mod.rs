@@ -121,12 +121,15 @@ struct StopTail {
     total: u32,
 }
 
+mod capture;
 mod effects;
 mod limiter;
 mod mixer;
 mod tables;
 pub mod telemetry;
 mod vis;
+
+pub(crate) use capture::CapturedBlock;
 
 use crate::master_fx::MasterFxDsp;
 use limiter::LookaheadLimiter;
@@ -818,6 +821,10 @@ pub struct Engine {
     mix_chan_l: Vec<f32>,
     mix_chan_r: Vec<f32>,
     mix_chan_vis: Vec<f32>,
+    /// Pre-limiter master frame from the most recent `process_output`.
+    last_prelim: (f32, f32),
+    /// Offline mix-analysis capture (silent/None during live playback).
+    offline_capture: Option<capture::OfflineCapture>,
     /// Absolute song row where the current order/pattern starts (automation).
     auto_base_row: u64,
     /// Last sample pair fed to the output stage, and the fade running after
@@ -1168,6 +1175,8 @@ impl Engine {
             mix_chan_l: vec![0.0; channels_n],
             mix_chan_r: vec![0.0; channels_n],
             mix_chan_vis: vec![0.0; channels_n],
+            last_prelim: (0.0, 0.0),
+            offline_capture: None,
             auto_base_row: 0,
             last_bus: (0.0, 0.0),
             stop_tail: None,
@@ -1356,6 +1365,7 @@ impl Engine {
             }
         }
         let (l, r) = self.master_fx.process(l, r, &self.module.master_fx, bpm);
+        self.last_prelim = (l, r);
         let peak = l.abs().max(r.abs());
         if peak > *block_peak {
             *block_peak = peak;

@@ -11,9 +11,143 @@ use crate::model::{Module, MAX_ORDERS};
 // Public analysis entry points
 // ---------------------------------------------------------------------------
 
+fn channel_instrument_name(module: &Module, ch: usize) -> String {
+    let mut instrument = String::new();
+    'find_ins: for slot in 0..module.orders.len() {
+        let pat_rows = module
+            .pattern_at(module.pattern_for_order(slot))
+            .map(|p| p.rows)
+            .unwrap_or(0);
+        for row in 0..pat_rows {
+            let cell = module.arranger_cell(slot, ch, row);
+            if cell.instrument != 0 {
+                if let Some(ins) = module.instruments.get(cell.instrument as usize - 1) {
+                    if !ins.name.trim().is_empty() {
+                        instrument = ins.name.clone();
+                        break 'find_ins;
+                    }
+                }
+            }
+        }
+    }
+    instrument
+}
+
+struct ChannelSummaryAccum {
+    channels: Vec<usize>,
+    plan: SpectrumPlan,
+    accumulators: Vec<ChannelMetricsAccumulator>,
+}
+
+impl ChannelSummaryAccum {
+    fn new(mut channels: Vec<usize>, rate: u32) -> Self {
+        channels.sort_unstable();
+        channels.dedup();
+        let accumulators = channels
+            .iter()
+            .map(|_| ChannelMetricsAccumulator::new())
+            .collect();
+        Self {
+            channels,
+            plan: SpectrumPlan::new(rate),
+            accumulators,
+        }
+    }
+
+    fn feed_captured(&mut self, block: &crate::engine::CapturedBlock) {
+        for (ch, pcm) in &block.channels {
+            if let Ok(idx) = self.channels.binary_search(ch) {
+                self.accumulators[idx].feed(pcm, &self.plan);
+            }
+        }
+    }
+
+    fn finish(self, module: &Module) -> Json {
+        struct Row {
+            ch: usize,
+            instrument: String,
+            energy: f64,
+            peak_db: f64,
+            rms_db: f64,
+            dominant_band: &'static str,
+            below_250_pct: f64,
+            above_2k_pct: f64,
+        }
+        let ChannelSummaryAccum {
+            channels,
+            plan,
+            accumulators,
+        } = self;
+        let mut rows = Vec::new();
+        let mut total_energy = 0.0f64;
+        for (ch, acc) in channels.into_iter().zip(accumulators) {
+            let metrics = acc.finish(&plan);
+            if metrics.peak < 1e-4 {
+                continue;
+            }
+            total_energy += metrics.energy;
+            rows.push(Row {
+                ch,
+                instrument: channel_instrument_name(module, ch),
+                energy: metrics.energy,
+                peak_db: metrics.peak_db,
+                rms_db: metrics.rms_db,
+                dominant_band: metrics.dominant_band,
+                below_250_pct: metrics.below_250_pct,
+                above_2k_pct: metrics.above_2k_pct,
+            });
+        }
+        rows.sort_by(|a, b| {
+            b.energy
+                .partial_cmp(&a.energy)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let items: Vec<Json> = rows
+            .into_iter()
+            .map(|row| {
+                let share = if total_energy > 1e-18 {
+                    row.energy / total_energy * 100.0
+                } else {
+                    0.0
+                };
+                Json::obj(vec![
+                    ("ch", Json::int(row.ch as i64)),
+                    ("instrument", Json::str(row.instrument)),
+                    ("energy_share_pct", Json::Number(round1(share))),
+                    ("peak_db", Json::Number(round2(row.peak_db))),
+                    ("rms_db", Json::Number(round2(row.rms_db))),
+                    ("dominant_band", Json::str(row.dominant_band)),
+                    ("below_250_pct", Json::Number(round1(row.below_250_pct))),
+                    ("above_2k_pct", Json::Number(round1(row.above_2k_pct))),
+                ])
+            })
+            .collect();
+        Json::Array(items)
+    }
+}
+
 /// Full master mix report: levels, true peak, LUFS, stereo, spectrum, clipping
 /// safety and deterministic feedback.
 pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Result<Json, String> {
+    analyze_mix_impl(module, mix, opts, false)
+}
+
+/// Same as [`analyze_mix`], also returning the optional per-channel summary
+/// from the same single render pass.
+pub fn analyze_mix_with_channels(
+    module: &Module,
+    mix: &MixSnapshot,
+    opts: AnalysisOpts,
+) -> Result<Json, String> {
+    analyze_mix_impl(module, mix, opts, true)
+}
+
+fn analyze_mix_impl(
+    module: &Module,
+    mix: &MixSnapshot,
+    opts: AnalysisOpts,
+    include_channels: bool,
+) -> Result<Json, String> {
     let opts = opts.sanitized(30.0);
     let render_opts = RenderOpts {
         rate: opts.rate,
@@ -23,28 +157,45 @@ pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Re
         limiter_ceiling_db: opts.limiter_ceiling_db,
         master_fx_enabled: true,
     };
-    let heard = render_with(module, mix, &render_opts, None);
-    // Raw (limiter bypassed) pass to detect overloads hidden by limiting.
-    let raw = render_with(
+    let active_chs = active_channels_with_notes(module, mix);
+    let mut summary =
+        include_channels.then(|| ChannelSummaryAccum::new(active_chs.clone(), opts.rate));
+    let capture_channels: &[usize] = if include_channels { &active_chs } else { &[] };
+    let mut raw_pcm: Vec<f32> = Vec::new();
+    let mut raw_over_frames = 0u64;
+    let heard = render_with_captured(
         module,
         mix,
-        &RenderOpts {
-            limiter_enabled: false,
-            ..render_opts
-        },
+        &render_opts,
         None,
+        capture_channels,
+        true,
+        |block| {
+            for pair in block.raw.chunks_exact(2) {
+                let l = pair[0];
+                let r = pair[1];
+                if l.abs().max(r.abs()) > 1.0 {
+                    raw_over_frames += 1;
+                }
+                raw_pcm.push(l.clamp(-1.0, 1.0));
+                raw_pcm.push(r.clamp(-1.0, 1.0));
+            }
+            if let Some(summary) = summary.as_mut() {
+                summary.feed_captured(&block);
+            }
+        },
     );
     let rate = opts.rate;
     let base = basic_metrics(&heard.pcm, rate);
     let spec = spectrum(&heard.pcm, rate);
-    let raw_spec_peak = raw.pcm.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+    let raw_spec_peak = raw_pcm.iter().fold(0.0f32, |a, b| a.max(b.abs()));
     let limiter_max_gr_db = if heard.limiter_enabled && raw_spec_peak > 1e-6 {
         (to_db(raw_spec_peak as f64) - heard.limiter_ceiling_db).max(0.0)
     } else {
         0.0
     };
     let (out_clip_samples, out_events, _) = clip_events(&heard.pcm, rate, 0.999);
-    let (raw_clip_samples, raw_events, dropped_raw) = clip_events(&raw.pcm, rate, 0.9999);
+    let (raw_clip_samples, raw_events, dropped_raw) = clip_events(&raw_pcm, rate, 0.9999);
     let info = ClipInfo {
         frames: heard.frames,
         output_clip_samples: out_clip_samples,
@@ -52,11 +203,10 @@ pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Re
         limiter_enabled: heard.limiter_enabled,
         limiter_ceiling_db: heard.limiter_ceiling_db,
         limiter_max_gr_db,
-        raw_over_frames: raw.hard_clip_frames,
+        raw_over_frames,
         raw_clip_samples,
     };
     let get_f = |key: &str| -> f64 { base.get(key).and_then(Json::as_f64).unwrap_or(0.0) };
-    let active_chs = active_channels_with_notes(module, mix);
     let feedback = mix_feedback(
         module,
         mix,
@@ -100,6 +250,9 @@ pub fn analyze_mix(module: &Module, mix: &MixSnapshot, opts: AnalysisOpts) -> Re
     ));
     fields.push(("truncated".to_string(), Json::Bool(heard.truncated)));
     fields.push(("feedback".to_string(), build_feedback_json(feedback)));
+    if let Some(summary) = summary {
+        fields.push(("channels".to_string(), summary.finish(module)));
+    }
     Ok(Json::Object(fields))
 }
 
@@ -115,95 +268,18 @@ pub fn channel_mix_summary(module: &Module, mix: &MixSnapshot, opts: AnalysisOpt
         limiter_ceiling_db: opts.limiter_ceiling_db,
         master_fx_enabled: false,
     };
-    let ch_count = module.channels;
-    let candidates = audible_channels(mix, ch_count);
-    struct Row {
-        ch: usize,
-        instrument: String,
-        energy: f64,
-        peak_db: f64,
-        rms_db: f64,
-        dominant_band: &'static str,
-        below_250_pct: f64,
-        above_2k_pct: f64,
-    }
-    let mut rows = Vec::new();
-    let mut total_energy = 0.0f64;
-    for ch in candidates {
-        let r = render_with(module, mix, &premaster_opts, Some(ch));
-        let peak = r.pcm.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-        if peak < 1e-4 {
-            continue;
-        }
-        let energy: f64 = r.pcm.iter().map(|&v| (v as f64) * (v as f64)).sum();
-        total_energy += energy;
-        let base = basic_metrics(&r.pcm, opts.rate);
-        let get_f = |k: &str| base.get(k).and_then(Json::as_f64).unwrap_or(SILENCE_DB);
-        let spec = spectrum(&r.pcm, opts.rate);
-        let inv = if spec.total_energy > 1e-18 {
-            100.0 / spec.total_energy
-        } else {
-            0.0
-        };
-        let below_250_pct = (spec.band_energy[0] + spec.band_energy[1] + spec.band_energy[2]) * inv;
-        let above_2k_pct =
-            (spec.band_energy[6] + spec.band_energy[7] + spec.band_energy[8] + spec.band_energy[9])
-                * inv;
-        let mut instrument = String::new();
-        'find_ins: for slot in 0..module.orders.len() {
-            let pat_rows = module
-                .pattern_at(module.pattern_for_order(slot))
-                .map(|p| p.rows)
-                .unwrap_or(0);
-            for row in 0..pat_rows {
-                let cell = module.arranger_cell(slot, ch, row);
-                if cell.instrument != 0 {
-                    if let Some(ins) = module.instruments.get(cell.instrument as usize - 1) {
-                        if !ins.name.trim().is_empty() {
-                            instrument = ins.name.clone();
-                            break 'find_ins;
-                        }
-                    }
-                }
-            }
-        }
-        rows.push(Row {
-            ch,
-            instrument,
-            energy,
-            peak_db: get_f("peak_db"),
-            rms_db: get_f("rms_db"),
-            dominant_band: spec.dominant_band(),
-            below_250_pct,
-            above_2k_pct,
-        });
-    }
-    rows.sort_by(|a, b| {
-        b.energy
-            .partial_cmp(&a.energy)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let items: Vec<Json> = rows
-        .into_iter()
-        .map(|row| {
-            let share = if total_energy > 1e-18 {
-                row.energy / total_energy * 100.0
-            } else {
-                0.0
-            };
-            Json::obj(vec![
-                ("ch", Json::int(row.ch as i64)),
-                ("instrument", Json::str(row.instrument)),
-                ("energy_share_pct", Json::Number(round1(share))),
-                ("peak_db", Json::Number(round2(row.peak_db))),
-                ("rms_db", Json::Number(round2(row.rms_db))),
-                ("dominant_band", Json::str(row.dominant_band)),
-                ("below_250_pct", Json::Number(round1(row.below_250_pct))),
-                ("above_2k_pct", Json::Number(round1(row.above_2k_pct))),
-            ])
-        })
-        .collect();
-    Json::Array(items)
+    let channels = active_channels_with_notes(module, mix);
+    let mut summary = ChannelSummaryAccum::new(channels.clone(), opts.rate);
+    render_with_captured(
+        module,
+        mix,
+        &premaster_opts,
+        None,
+        &channels,
+        false,
+        |block| summary.feed_captured(&block),
+    );
+    summary.finish(module)
 }
 
 /// Render a short preview WAV (full mix, optional soloed channel list, or a

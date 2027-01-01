@@ -187,6 +187,113 @@ fn spectrum_separates_low_and_high_tones() {
 }
 
 #[test]
+fn single_pass_channel_summary_and_raw_capture_match_isolated_renders() {
+    let mut m = tone_module();
+    m.channel_send_a[0] = 45;
+    m.channel_send_b[1] = 60;
+    let mix = MixSnapshot {
+        master_volume: 120,
+        channel_volume: vec![100, 130],
+        channel_pan: vec![40, 128],
+        channel_width: vec![100, 100],
+        mute: vec![false, false],
+        solo: vec![false, false],
+    };
+    let opts = AnalysisOpts {
+        rate: 22_050,
+        seconds: 0.75,
+        ..AnalysisOpts::default()
+    };
+    let summary = channel_mix_summary(&m, &mix, opts);
+    let combined = analyze_mix_with_channels(&m, &mix, opts).unwrap();
+    assert_eq!(
+        summary.to_json_string(),
+        combined.get("channels").unwrap().to_json_string(),
+        "combined analyze_mix_with_channels must match channel_mix_summary"
+    );
+
+    // Reference: old isolated pre-master solo render per channel.
+    let s = opts.sanitized(30.0);
+    let premaster_opts = RenderOpts {
+        rate: s.rate,
+        max_seconds: s.seconds,
+        start_order: s.start_order,
+        limiter_enabled: false,
+        limiter_ceiling_db: s.limiter_ceiling_db,
+        master_fx_enabled: false,
+    };
+    let mut refs = Vec::new();
+    for ch in 0..m.channels {
+        let r = render_with(&m, &mix, &premaster_opts, Some(ch));
+        let peak = r.pcm.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        if peak < 1e-4 {
+            continue;
+        }
+        let energy: f64 = r.pcm.iter().map(|&v| (v as f64) * (v as f64)).sum();
+        let base = basic_metrics(&r.pcm, s.rate);
+        let spec = spectrum(&r.pcm, s.rate);
+        let inv = if spec.total_energy > 1e-18 {
+            100.0 / spec.total_energy
+        } else {
+            0.0
+        };
+        let below = (spec.band_energy[0] + spec.band_energy[1] + spec.band_energy[2]) * inv;
+        let above =
+            (spec.band_energy[6] + spec.band_energy[7] + spec.band_energy[8] + spec.band_energy[9])
+                * inv;
+        refs.push((
+            ch,
+            energy,
+            base.get("peak_db").and_then(Json::as_f64).unwrap(),
+            base.get("rms_db").and_then(Json::as_f64).unwrap(),
+            spec.dominant_band(),
+            below,
+            above,
+        ));
+    }
+    let total: f64 = refs.iter().map(|r| r.1).sum();
+    let rows = summary.as_array().unwrap();
+    assert_eq!(rows.len(), refs.len());
+    for (ch, energy, peak_db, rms_db, band, below, above) in refs {
+        let row = rows
+            .iter()
+            .find(|r| r.get("ch").and_then(Json::as_i64) == Some(ch as i64))
+            .unwrap_or_else(|| panic!("missing channel {ch} in {summary:?}"));
+        assert!((get_f(row, "energy_share_pct") - energy / total * 100.0).abs() < 0.11);
+        assert!((get_f(row, "peak_db") - peak_db).abs() < 0.011);
+        assert!((get_f(row, "rms_db") - rms_db).abs() < 0.011);
+        assert_eq!(row.get("dominant_band").and_then(Json::as_str), Some(band));
+        assert!((get_f(row, "below_250_pct") - below).abs() < 0.11);
+        assert!((get_f(row, "above_2k_pct") - above).abs() < 0.11);
+    }
+
+    // Raw pre-limiter capture matches a limiter-bypassed render's clipping facts.
+    let hot = MixSnapshot {
+        master_volume: 200,
+        channel_volume: vec![200, 200],
+        ..mix
+    };
+    let raw_opts = RenderOpts {
+        limiter_enabled: false,
+        master_fx_enabled: true,
+        ..premaster_opts
+    };
+    let raw_ref = render_with(&m, &hot, &raw_opts, None);
+    let report = analyze_mix(&m, &hot, opts).unwrap();
+    let clip = report.get("clipping").unwrap();
+    assert_eq!(
+        clip.get("raw_over_frames").and_then(Json::as_u64),
+        Some(raw_ref.hard_clip_frames),
+        "raw_over_frames must match the bypass render"
+    );
+    assert_eq!(
+        clip.get("raw_clip_samples").and_then(Json::as_i64),
+        Some(raw_ref.pcm.iter().filter(|v| v.abs() >= 0.9999).count() as i64),
+        "raw_clip_samples must match the bypass render"
+    );
+}
+
+#[test]
 fn masking_and_stems_and_arrangement_reports_are_deterministic() {
     let mut m = tone_module();
     // Add a second pattern and arrangement intro/outro.

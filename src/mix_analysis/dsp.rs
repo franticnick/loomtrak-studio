@@ -116,15 +116,35 @@ pub(crate) fn render_with(
     opts: &RenderOpts,
     solo_channel: Option<usize>,
 ) -> Rendered {
+    render_with_captured(module, mix, opts, solo_channel, &[], false, |_| {})
+}
+
+/// Render one pass while optionally capturing the pre-limiter master and
+/// isolated pre-master channel stems in the same pass.
+pub(crate) fn render_with_captured<F>(
+    module: &Module,
+    mix: &MixSnapshot,
+    opts: &RenderOpts,
+    solo_channel: Option<usize>,
+    capture_channels: &[usize],
+    capture_raw: bool,
+    mut on_captured: F,
+) -> Rendered
+where
+    F: FnMut(crate::engine::CapturedBlock),
+{
     let rate = opts.rate.max(8_000);
-    let mut mod_clone;
+    let mut module_for_engine;
     let module_ref = if opts.master_fx_enabled {
         module
     } else {
-        mod_clone = module.clone();
-        mod_clone.master_fx.enabled = false;
-        &mod_clone
+        module_for_engine = module.clone();
+        module_for_engine.master_fx.enabled = false;
+        &module_for_engine
     };
+    let start_order = opts
+        .start_order
+        .min(module_ref.orders.len().saturating_sub(1));
     let mut eng = Engine::new(module_ref.clone(), rate);
     eng.apply_mix_snapshot(mix);
     if let Some(ch) = solo_channel {
@@ -137,9 +157,9 @@ pub(crate) fn render_with(
     let ceiling = 10.0f32.powf((opts.limiter_ceiling_db / 20.0) as f32);
     eng.set_limiter_ceiling(ceiling);
     eng.stop_at_end = true;
-    let start_order = opts
-        .start_order
-        .min(module_ref.orders.len().saturating_sub(1));
+    if !capture_channels.is_empty() || capture_raw {
+        eng.begin_offline_capture(capture_channels, capture_raw);
+    }
     eng.play_song(start_order, 0);
 
     let max_frames = (opts.max_seconds.max(0.1) * rate as f64) as usize;
@@ -153,9 +173,14 @@ pub(crate) fn render_with(
         }
         eng.render(&mut buf);
         let remaining = max_frames - pcm.len() / 2;
-        let take = remaining.min(1024) * 2;
-        pcm.extend_from_slice(&buf[..take]);
+        let take_frames = remaining.min(1024);
+        pcm.extend_from_slice(&buf[..take_frames * 2]);
+        if let Some(mut block) = eng.take_offline_capture_block() {
+            block.truncate_frames(take_frames);
+            on_captured(block);
+        }
     }
+    eng.end_offline_capture();
     if pcm.is_empty() {
         pcm.extend_from_slice(&[0.0, 0.0]);
     }
@@ -598,6 +623,222 @@ impl Spectrum {
                 .map(|(i, &(name, _, _))| (name, Json::Number(round1(self.band_pct(i)))))
                 .collect(),
         )
+    }
+}
+
+/// Shared FFT tables for streaming per-channel summary analysis.
+pub(crate) struct SpectrumPlan {
+    twiddle: Vec<(f32, f32)>,
+    hann: Vec<f32>,
+    norm_p: f64,
+    /// `(bin, mix band index)` for bins contributing to the measured spectrum.
+    active_bins: Vec<(usize, Option<usize>)>,
+}
+
+impl SpectrumPlan {
+    pub(crate) fn new(rate: u32) -> Self {
+        let bins = FFT_N / 2;
+        let twiddle = (0..bins)
+            .map(|k| {
+                let ang = -2.0 * std::f32::consts::PI * k as f32 / FFT_N as f32;
+                (ang.cos(), ang.sin())
+            })
+            .collect();
+        let hann = (0..FFT_N)
+            .map(|i| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / FFT_N as f32).cos()))
+            .collect();
+        let norm = 2.0 / (FFT_N as f64 * 0.5);
+        let norm_p = norm * norm;
+        let bin_hz = rate as f64 / FFT_N as f64;
+        let nyq = rate as f64 * 0.5;
+        let hi = 20_000.0f64.min(nyq * 0.98);
+        let mut active_bins = Vec::new();
+        for k in 1..bins {
+            let freq = k as f64 * bin_hz;
+            if !(20.0..=hi).contains(&freq) {
+                continue;
+            }
+            let mut band = None;
+            for (b, &(_, lo, high)) in BANDS.iter().enumerate() {
+                if freq >= lo && freq < high {
+                    band = Some(b);
+                    break;
+                }
+            }
+            active_bins.push((k, band));
+        }
+        Self {
+            twiddle,
+            hann,
+            norm_p,
+            active_bins,
+        }
+    }
+}
+
+/// Streaming equivalent of `basic_metrics` + `spectrum` fields used by the
+/// per-channel mix summary (peak, RMS, energy and 10-band balance).
+pub(crate) struct ChannelMetricsAccumulator {
+    buf_l: Vec<f32>,
+    buf_r: Vec<f32>,
+    filled: usize,
+    next_offset: usize,
+    last_end: usize,
+    has_processed: bool,
+    total_frames: usize,
+    windows: usize,
+    raw_total_energy: f64,
+    raw_band_energy: [f64; 10],
+    re: Vec<f32>,
+    im: Vec<f32>,
+    peak: f64,
+    energy: f64,
+}
+
+pub(crate) struct ChannelSummaryMetrics {
+    pub peak: f64,
+    pub peak_db: f64,
+    pub rms_db: f64,
+    pub energy: f64,
+    pub dominant_band: &'static str,
+    pub below_250_pct: f64,
+    pub above_2k_pct: f64,
+}
+
+impl ChannelMetricsAccumulator {
+    pub(crate) fn new() -> Self {
+        Self {
+            buf_l: vec![0.0; FFT_N],
+            buf_r: vec![0.0; FFT_N],
+            filled: 0,
+            next_offset: 0,
+            last_end: 0,
+            has_processed: false,
+            total_frames: 0,
+            windows: 0,
+            raw_total_energy: 0.0,
+            raw_band_energy: [0.0; 10],
+            re: vec![0.0; FFT_N],
+            im: vec![0.0; FFT_N],
+            peak: 0.0,
+            energy: 0.0,
+        }
+    }
+
+    /// Feed interleaved stereo frames from an isolated pre-master channel.
+    pub(crate) fn feed(&mut self, pcm: &[f32], plan: &SpectrumPlan) {
+        for pair in pcm.chunks_exact(2) {
+            let l = pair[0] as f64;
+            let r = pair[1] as f64;
+            self.peak = self.peak.max(l.abs()).max(r.abs());
+            self.energy += l * l + r * r;
+            self.buf_l[self.filled] = pair[0];
+            self.buf_r[self.filled] = pair[1];
+            self.filled += 1;
+            self.total_frames += 1;
+            if self.filled == FFT_N {
+                self.process_window(plan, FFT_N);
+                self.has_processed = true;
+                self.last_end = self.next_offset + FFT_N;
+                self.next_offset += HOP;
+                self.buf_l.copy_within(HOP..FFT_N, 0);
+                self.buf_r.copy_within(HOP..FFT_N, 0);
+                self.filled -= HOP;
+            }
+        }
+    }
+
+    fn process_window(&mut self, plan: &SpectrumPlan, valid_frames: usize) {
+        let ChannelMetricsAccumulator {
+            buf_l,
+            buf_r,
+            re,
+            im,
+            raw_total_energy,
+            raw_band_energy,
+            windows,
+            ..
+        } = self;
+        let valid = valid_frames.min(FFT_N);
+        for i in 0..FFT_N {
+            if i < valid {
+                let w = plan.hann[i];
+                re[i] = buf_l[i] * w;
+                im[i] = buf_r[i] * w;
+            } else {
+                re[i] = 0.0;
+                im[i] = 0.0;
+            }
+        }
+        // One complex FFT of L + iR yields the power of both real channels:
+        // |L[k]|² + |R[k]|² = (|X[k]|² + |X[N-k]|²) / 2.
+        fft_in_place(re, im, &plan.twiddle);
+        for &(k, band) in &plan.active_bins {
+            let mirror = (FFT_N - k) & (FFT_N - 1);
+            let rk = re[k] as f64;
+            let ik = im[k] as f64;
+            let rm = re[mirror] as f64;
+            let im_m = im[mirror] as f64;
+            let p = (rk * rk + ik * ik + rm * rm + im_m * im_m) * plan.norm_p * 0.25;
+            *raw_total_energy += p;
+            if let Some(b) = band {
+                raw_band_energy[b] += p;
+            }
+        }
+        *windows += 1;
+    }
+
+    pub(crate) fn finish(mut self, plan: &SpectrumPlan) -> ChannelSummaryMetrics {
+        let total_frames = self.total_frames;
+        if total_frames >= 32 && self.windows == 0 && self.total_frames > 0 {
+            // Fewer than FFT_N frames: one zero-padded window at offset 0.
+            let valid = self.filled;
+            self.process_window(plan, valid);
+        } else if self.has_processed && self.last_end < total_frames {
+            let valid = self.filled;
+            self.process_window(plan, valid);
+        }
+        let w = self.windows.max(1) as f64;
+        let total_energy = if self.windows == 0 {
+            0.0
+        } else {
+            self.raw_total_energy / w
+        };
+        let bands: [f64; 10] = if self.windows == 0 {
+            [0.0; 10]
+        } else {
+            std::array::from_fn(|i| self.raw_band_energy[i] / w)
+        };
+        let dominant_band = if total_energy <= 1e-18 {
+            "silent"
+        } else {
+            let mut best = 0usize;
+            let mut best_e = -1.0f64;
+            for (i, &e) in bands.iter().enumerate() {
+                if e > best_e {
+                    best_e = e;
+                    best = i;
+                }
+            }
+            BANDS[best].0
+        };
+        let inv = if total_energy > 1e-18 {
+            100.0 / total_energy
+        } else {
+            0.0
+        };
+        let below_250_pct = (bands[0] + bands[1] + bands[2]) * inv;
+        let above_2k_pct = (bands[6] + bands[7] + bands[8] + bands[9]) * inv;
+        let rms = (self.energy / ((total_frames * 2).max(1) as f64)).sqrt();
+        ChannelSummaryMetrics {
+            peak: self.peak,
+            peak_db: to_db(self.peak),
+            rms_db: to_db(rms),
+            energy: self.energy,
+            dominant_band,
+            below_250_pct,
+            above_2k_pct,
+        }
     }
 }
 

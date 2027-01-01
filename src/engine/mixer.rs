@@ -584,6 +584,9 @@ impl Engine {
                 }
                 out_l += l;
                 out_r += r;
+                // Preserve the post-FX channel signal for offline stem capture.
+                chan_l[i] = l;
+                chan_r[i] = r;
                 if vis_on {
                     vis.set_channel(i, vmono);
                 }
@@ -931,6 +934,9 @@ impl Engine {
                 let (l, r) = self.process_output(l * master, r * master, &mut block_peak);
                 out[f * 2] = l;
                 out[f * 2 + 1] = r;
+                if self.offline_capture.is_some() {
+                    self.capture_offline_frame(false);
+                }
                 if vis_on {
                     self.vis.push_output(l, r);
                 }
@@ -973,6 +979,9 @@ impl Engine {
                     let (l, r) = self.process_output(l, r, &mut block_peak);
                     out[f * 2] = l;
                     out[f * 2 + 1] = r;
+                    if self.offline_capture.is_some() {
+                        self.capture_offline_frame(true);
+                    }
                     self.scope[self.scope_pos] = (l + r) * 0.5;
                     self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
                     if vis_on {
@@ -994,6 +1003,9 @@ impl Engine {
             let (l, r) = self.process_output(l, r, &mut block_peak);
             out[f * 2] = l;
             out[f * 2 + 1] = r;
+            if self.offline_capture.is_some() {
+                self.capture_offline_frame(false);
+            }
             if vis_on {
                 self.vis.push_output(l, r);
             }

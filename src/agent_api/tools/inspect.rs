@@ -767,18 +767,15 @@ impl AgentSession {
 impl AgentSession {
     pub(crate) fn analyze_mix(&mut self, args: &Json) -> Result<Json, String> {
         let opts = self.analysis_opts(args, 15.0);
-        let mut report = crate::mix_analysis::analyze_mix(&self.module, &self.mix, opts)?;
         let include_channels = args
             .get("include_channels")
             .and_then(Json::as_bool)
             .unwrap_or(false);
         if include_channels {
-            let channels = crate::mix_analysis::channel_mix_summary(&self.module, &self.mix, opts);
-            if let Json::Object(pairs) = &mut report {
-                pairs.push(("channels".to_string(), channels));
-            }
+            crate::mix_analysis::analyze_mix_with_channels(&self.module, &self.mix, opts)
+        } else {
+            crate::mix_analysis::analyze_mix(&self.module, &self.mix, opts)
         }
-        Ok(report)
     }
 
     pub(crate) fn export_preview(&mut self, args: &Json) -> Result<Json, String> {
