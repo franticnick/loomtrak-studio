@@ -510,6 +510,7 @@ fn resizable_splitters_clamp_drag_and_reset() {
             deck_mod_w: Some(50),
             sidebar_ins_h: Some(50),
             sidebar_insp_h: Some(50),
+            instrument_preview_h: Some(50),
         },
         PanelLayout {
             sidebar_w: Some(950),
@@ -518,6 +519,7 @@ fn resizable_splitters_clamp_drag_and_reset() {
             deck_mod_w: Some(950),
             sidebar_ins_h: Some(950),
             sidebar_insp_h: Some(950),
+            instrument_preview_h: Some(950),
         },
     ] {
         shell::store_panel_layout(&ctx, layout);
@@ -623,6 +625,200 @@ fn resizable_splitters_clamp_drag_and_reset() {
     assert!(
         after_deck.deck_h.is_some_and(|v| v > 220),
         "expected taller deck_h after dragging down, got {after_deck:?}"
+    );
+}
+
+#[test]
+fn instrument_envelope_curve_drag_bends_segment() {
+    use loomtrak_studio::model::{Envelope, EnvelopeFlag};
+
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Instrument;
+    {
+        let mut eng = app.lock();
+        eng.module.instruments[0].vol_env = Envelope {
+            points: vec![(0, 64), (63, 0)],
+            curves: Vec::new(),
+            sustain: 0,
+            loop_start: 0,
+            loop_end: 1,
+            flags: EnvelopeFlag::On as u8,
+        };
+        eng.module.instruments[0].pan_env = Envelope::default();
+    }
+    let render_eng = Engine::new(app.lock().module.clone(), 44100);
+    app.instrument.tab = InstrumentTab::Envelope;
+    app.instrument.env_edit = EnvKind::Vol;
+    let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+
+    // At 1280x720 the envelope graph is x=28..388, y=284..438; its two points
+    // (0,64) and (63,0) map to (33,289) and (383,433), so the segment curve
+    // midpoint is at (208,361).
+    let start = pos2(208.0, 361.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let mid = pos2(208.0, 370.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(mid)],
+    );
+    let end = pos2(208.0, 410.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(end)],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let env = app.lock().module.instruments[0].vol_env.clone();
+    assert_eq!(env.points, vec![(0, 64), (63, 0)]);
+    assert!(
+        env.curve_at(0) > 20,
+        "expected dragging the segment midpoint to bend its curve, got {env:?}"
+    );
+}
+
+#[test]
+fn instrument_layer_preview_splitter_resizes_and_persists() {
+    use loomtrak_studio::ui::settings::PanelLayout;
+
+    let ctx = make_ctx();
+    let mut app = make_app();
+    app.screen = Screen::Instrument;
+    let render_eng = Engine::new(build_demo_song(), 44100);
+    shell::store_panel_layout(&ctx, PanelLayout::default());
+
+    let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts = Vec::new();
+    collect_text_positions(&out.shapes, &mut texts);
+    let title_before = texts
+        .iter()
+        .find(|(t, _, _)| t.starts_with("LAYER PREVIEW"))
+        .map(|(_, p, _)| p.y)
+        .expect("expected LAYER PREVIEW panel title on F3");
+
+    // At 1280x720 the default preview is 132px tall, placing the draggable seam at y=564.
+    let seam = pos2(400.0, 564.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![
+            egui::Event::PointerMoved(seam),
+            egui::Event::PointerButton {
+                pos: seam,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    let moved = pos2(400.0, 484.0);
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerMoved(moved)],
+    );
+    let _ = run_events(
+        &ctx,
+        &mut app,
+        &render_eng,
+        1280.0,
+        720.0,
+        vec![egui::Event::PointerButton {
+            pos: moved,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let layout = shell::load_panel_layout(&ctx);
+    assert!(
+        layout
+            .instrument_preview_h
+            .is_some_and(|v| (380..=450).contains(&v)),
+        "expected taller Layer Preview layout after dragging up, got {layout:?}"
+    );
+    // Extreme saved ratios clamp cleanly without invalid geometry at compact sizes.
+    let dragged = layout.instrument_preview_h;
+    for ratio in [Some(50), Some(950)] {
+        shell::store_panel_layout(
+            &ctx,
+            PanelLayout {
+                instrument_preview_h: ratio,
+                ..PanelLayout::default()
+            },
+        );
+        for (w, h) in [(1280.0, 720.0), (800.0, 500.0)] {
+            let out = run_frame(&ctx, &mut app, &render_eng, w, h);
+            assert!(!out.shapes.is_empty());
+            for cs in &out.shapes {
+                assert!(
+                    cs.clip_rect.min.x.is_finite()
+                        && cs.clip_rect.min.y.is_finite()
+                        && cs.clip_rect.max.x.is_finite()
+                        && cs.clip_rect.max.y.is_finite()
+                );
+            }
+        }
+    }
+    shell::store_panel_layout(
+        &ctx,
+        PanelLayout {
+            instrument_preview_h: dragged,
+            ..PanelLayout::default()
+        },
+    );
+
+    let out_after = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
+    let mut texts_after = Vec::new();
+    collect_text_positions(&out_after.shapes, &mut texts_after);
+    let title_after = texts_after
+        .iter()
+        .find(|(t, _, _)| t.starts_with("LAYER PREVIEW"))
+        .map(|(_, p, _)| p.y)
+        .expect("expected LAYER PREVIEW panel title after resize");
+    assert!(
+        title_before - title_after > 60.0,
+        "expected preview panel to grow upward (before {title_before}, after {title_after})"
     );
 }
 

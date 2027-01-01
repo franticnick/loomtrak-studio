@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak--studio-blue.svg)](https://franticnick.github.io/loomtrak-studio/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 1.0.4](https://img.shields.io/badge/version-1.0.4-informational.svg)](Cargo.toml)
-[![Tests: 546 passing](https://img.shields.io/badge/tests-546%20passing-brightgreen.svg)](#testing)
+[![Tests: 553 passing](https://img.shields.io/badge/tests-553%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
 [![CI](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml)
 [![Security](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml)
@@ -103,7 +103,7 @@ mode.
 
 | Format | Open | Save / Export | What is preserved |
 |---|:---:|:---:|---|
-| **`.ltstudio` v1** | Yes | Yes (`F10` / `Ctrl+Shift+S`) | Lossless self-contained native project: `HEAD`/`PATT`/`INST` plus Arranger lanes, channel/instrument groups (`GRPS`/`IGRP`), GRID layouts (`GRDS`), custom scales (`CSCL`/`SCAL`), Master FX (`MFX1`), routing/send buses/automation/macros/MIDI learn (`MIXR`), per-song mixer/limiter state (`MIXS`), Sound Lab / Studio / SID recipes, exact `f32` mono/interleaved-stereo PCM, and atomic save |
+| **`.ltstudio` v1** | Yes | Yes (`F10` / `Ctrl+Shift+S`) | Lossless self-contained native project: `HEAD`/`PATT`/`INST` plus Arranger lanes, channel/instrument groups (`GRPS`/`IGRP`), GRID layouts (`GRDS`), custom scales (`CSCL`/`SCAL`), Master FX (`MFX1`), routing/send buses/automation/macros/MIDI learn (`MIXR`), per-song mixer/limiter state (`MIXS`), optional curved-envelope tensions (`ENVC`), Sound Lab / Studio / SID recipes, exact `f32` mono/interleaved-stereo PCM, and atomic save |
 | **`.xm`** | Yes | Import / playback only | FastTracker II 1.04 (up to 32 ch, 128 inst, envelopes, ping-pong loops); stereo-flag samples import as stereo. Save to `.ltstudio` (native format) |
 | **`.mod`** | Yes | Import / playback only | 4-channel ProTracker 31-sample module; save to `.ltstudio` |
 | **`.s3m` / `.it`** | Yes | Import → `.ltstudio` | Scream Tracker 3 / Impulse Tracker (incl. IT2.14/2.15 compression), converted to the internal engine on load with import notes; save as `.ltstudio` |
@@ -279,10 +279,11 @@ mode.
 
 - **Instrument & layer editor (`F3`)** — up to **16 mixed layers** per
   instrument (audio samples + Synth/Drum/FX/SID/LOOM3/Studio). Full-width
-  instrument bar, left **ENVELOPE** (12-point mouse-editable curves, sustain,
+  instrument bar, left **ENVELOPE** (12-point mouse-editable curves with shared automation curve-tension/freehand tools, sustain,
   loop, fade-out, auto-vibrato) and **MAP** (96-note grid) tabs (`PgUp`/`PgDn`),
   right 16-slot **LAYERS** list + adaptive inspector, and bottom **LAYER
-  PREVIEW** with draggable live/paused playhead (`Space`). The **Starter Kit**
+  PREVIEW** with draggable live/paused playhead (`Space`) and a resizable seam
+  above it (drag to resize, double-click to reset; saved in settings). The **Starter Kit**
   button opens a scrollable picker of 28 procedurally synthesized sounds (also
   exportable via `loomtrak-studio samplepack DIR`).
 - **Sound Lab (`Ctrl+Shift+D`)** — context-aware rotary-knob designer across
@@ -356,11 +357,12 @@ mode.
 
 - **Import & export** — load XM, 31-sample MOD, S3M, IT (incl. 2.14/2.15
   compressed), C64 SID/PSID (with conversion **NOTES** in Song Info and `info`,
-  and exact captured pitch/PWM/ADSR/waveform automation), and `.ltstudio`. Quick
-  loading a legacy format converts it into an unsaved native project; all saves write **`.ltstudio` v1**
+  and exact captured pitch/PWM/ADSR/waveform automation), and `.ltstudio`.
+  Loading a legacy format converts it into an unsaved native project; all saves
+  write **`.ltstudio` v1**
   (required chunks: `HEAD`, `PATT`, `INST` with exact UTF-8 names, exact `f32`
   mono/stereo PCM, SID patches, and Sound Lab recipes; optional chunks: `GRPS`,
-  `IGRP`, `GRDS`, `CSCL`, `SCAL`, `MFX1`, `MIXR`, `MIXS`). Exports: 16-bit
+  `IGRP`, `GRDS`, `CSCL`, `SCAL`, `MFX1`, `MIXR`, `MIXS`, `ENVC`). Exports: 16-bit
   stereo WAV (background thread, progress/cancel, atomic rename), stems/loops,
   and SMF type 1 MIDI (Song, Pattern, Block, Current Channel Only). **Mix
   Analysis** (`Ctrl+Shift+A` / `ANALYZE`) runs offline across 6 tabs. Built-in
@@ -499,7 +501,7 @@ LoomTrak Studio with credit (see [Community credits](#license-terms-and-third-pa
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak-studio
 cargo run --release            # build and launch immediately
-cargo test                     # 546 tests: 423 unit + 123 UI integration
+cargo test                     # 553 tests: 428 unit + 125 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -682,7 +684,7 @@ src/
                    record_render,routing,sound_lab,grid_acid_preset,grid_select,slice,fx_assist_modal,file_browser,basic,...}.rs
     mod.rs         Argument parsing, headless screenshots, lock-free render shadow, `eframe`/`egui` GPU launch
 tests/
-  ui_tests/      123 UI integration tests (90 workflow + 31 GPU/headless + 2 LFO) split by domain (pattern, grid, instrument, sound_lab, sample, audio_io, midi, playback, files, arranger_groups, mixer_routing, ui_shell, ai, undo) for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools (incl. Humanize/Groove), MIDI export scopes/file flow, Mix Analysis report tabs/feedback, Routing modal (channels/buses/automation/macros), per-song mixer/limiter project persistence and Master FX MIDI learn, chords and chord-type drop-up menu, Starter Kit, F3 mixed audio/Synth/Drum/FX/SID layers with New type/Record chooser and double-click layer editors, Sample child editor (stereo mid/side tools, auto-trim, transient slicing), Slice dialog audition, selected-slice removal and split-into-layers destination, scrubbable preview playhead with Space play/pause, in-app audio record and render-to-sample dialogs/bounces, Sound Lab context-aware edit flows, recipe `.ltstudio` persistence, read-only audio view, live playback/presets/project persistence, type-filtered scrollable preset browser with click-to-preview matching the right panel height, playback continuity across tab switches, sample-map paint/MAP ALL, Space play/Ctrl+Space EDIT keybindings, pattern-block selection frame/Loop? checkbox/F5 loop-preview with channel filtering, row-number whole-line selection previewing all channels, selection preview, pattern cell click audition with FX and stopped/paused gating, instrument/sample workflow actions, drag/drop WAV/MP3/FLAC audio import with embedded .ltstudio persistence, multi-file drop grouped/separately prompt, audio import-browser decoding and multi-select/grouped instrument import, envelope graph click/drag with shared ticks and right-click point delete, sample-list and sidebar instrument click preview, sidebar instrument +/- add/remove, Shift range + Ctrl cherry-pick multi-select and Del multi-delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help including clicked-tab targeting, clickable map/legend detail pages, keyboard drill-down/back and dialog TAB HELP origin switching, dialogs, file I/O, Arranger, GRID multi-instrument non-destructive setup/record+slice-to-GRID cards and intent/target-start attach/steps/pages/column extend-detach/instrument picker/default drum kits/CHIPTUNE SID kits/custom SID kit picker/SID palette preview stop/active-grid preview loop/beat Shift-drag selection/copy-cut-paste/click-to-paste/page clipping/velocity levels/note entry/root-note latch/generator dialog/rhythm transforms/duplicate page/sound palette popup hover-preview/OFF tile and drag-undo/note-scale picker with OFF, scale snapping and scale dropdowns/FX badges and FX Assist Apply Next/non-destructive FX preview AUTO-TEST-Space/double-click clear/column-edit state reset, Jam, visualizer scopes/spectrum/deck toggle, S3M/IT/SID import open/save flow, import notes dialog, folder prev/next navigation and song list picker, order double-click jumps, colour theme presets/cycle/top-bar button/remap, channel and instrument group create/select/collapse/rename/double-click-rename/remove/undo and project persistence, golden-pixel and deterministic-audio regression smoke checks, rendering
+  ui_tests/      125 UI integration tests (90 workflow + 33 GPU/headless + 2 LFO) split by domain (pattern, grid, instrument, sound_lab, sample, audio_io, midi, playback, files, arranger_groups, mixer_routing, ui_shell, ai, undo) for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools (incl. Humanize/Groove), MIDI export scopes/file flow, Mix Analysis report tabs/feedback, Routing modal (channels/buses/automation/macros), per-song mixer/limiter project persistence and Master FX MIDI learn, chords and chord-type drop-up menu, Starter Kit, F3 mixed audio/Synth/Drum/FX/SID layers with New type/Record chooser and double-click layer editors, Sample child editor (stereo mid/side tools, auto-trim, transient slicing), Slice dialog audition, selected-slice removal and split-into-layers destination, scrubbable preview playhead with Space play/pause, in-app audio record and render-to-sample dialogs/bounces, Sound Lab context-aware edit flows, recipe `.ltstudio` persistence, read-only audio view, live playback/presets/project persistence, type-filtered scrollable preset browser with click-to-preview matching the right panel height, playback continuity across tab switches, sample-map paint/MAP ALL, Space play/Ctrl+Space EDIT keybindings, pattern-block selection frame/Loop? checkbox/F5 loop-preview with channel filtering, row-number whole-line selection previewing all channels, selection preview, pattern cell click audition with FX and stopped/paused gating, instrument/sample workflow actions, drag/drop WAV/MP3/FLAC audio import with embedded .ltstudio persistence, multi-file drop grouped/separately prompt, audio import-browser decoding and multi-select/grouped instrument import, envelope graph click/drag, curved segment bending/reset and freehand curve fitting, sample-list and sidebar instrument click preview, sidebar instrument +/- add/remove, Shift range + Ctrl cherry-pick multi-select and Del multi-delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help including clicked-tab targeting, clickable map/legend detail pages, keyboard drill-down/back and dialog TAB HELP origin switching, dialogs, file I/O, Arranger, GRID multi-instrument non-destructive setup/record+slice-to-GRID cards and intent/target-start attach/steps/pages/column extend-detach/instrument picker/default drum kits/CHIPTUNE SID kits/custom SID kit picker/SID palette preview stop/active-grid preview loop/beat Shift-drag selection/copy-cut-paste/click-to-paste/page clipping/velocity levels/note entry/root-note latch/generator dialog/rhythm transforms/duplicate page/sound palette popup hover-preview/OFF tile and drag-undo/note-scale picker with OFF, scale snapping and scale dropdowns/FX badges and FX Assist Apply Next/non-destructive FX preview AUTO-TEST-Space/double-click clear/column-edit state reset, Jam, visualizer scopes/spectrum/deck toggle, S3M/IT/SID import open/save flow, import notes dialog, folder prev/next navigation and song list picker, order double-click jumps, colour theme presets/cycle/top-bar button/remap, channel and instrument group create/select/collapse/rename/double-click-rename/remove/undo and project persistence, golden-pixel and deterministic-audio regression smoke checks, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -717,7 +719,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 546 tests: 423 library unit tests + 123 UI integration tests
+cargo test          # 553 tests: 428 library unit tests + 125 UI integration tests
 cargo test --release
 cargo build --release
 ```

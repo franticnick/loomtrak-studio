@@ -34,7 +34,8 @@ pub(crate) fn tool_defs() -> Vec<Json> {
                         "Volume envelope settings.",
                         vec![
                             ("enabled", prop("boolean", "Enable envelope.")),
-                            ("points", prop_array("Breakpoints as [tick, val].", prop_array("[tick, value]", prop("integer", "Tick or value.")))),
+                            ("points", prop_array("Breakpoints as [tick, val] or [tick, val, curve] (curve -100..=100, 0 = linear).", prop_array("[tick, value, curve?]", prop("integer", "Tick, value (0..=64) or curve tension.")))),
+                            ("curves", prop_array("Optional per-point segment curve tensions (-100..=100, 0 = linear) parallel to points.", prop("integer", "Curve tension -100..=100."))),
                             ("sustain", prop("integer", "Sustain point index.")),
                             ("sustain_enabled", prop("boolean", "Enable sustain.")),
                             ("loop_start", prop("integer", "Loop start point index.")),
@@ -50,7 +51,8 @@ pub(crate) fn tool_defs() -> Vec<Json> {
                         "Panning envelope settings.",
                         vec![
                             ("enabled", prop("boolean", "Enable envelope.")),
-                            ("points", prop_array("Breakpoints as [tick, val].", prop_array("[tick, value]", prop("integer", "Tick or value.")))),
+                            ("points", prop_array("Breakpoints as [tick, val] or [tick, val, curve] (curve -100..=100, 0 = linear).", prop_array("[tick, value, curve?]", prop("integer", "Tick, value (0..=64) or curve tension.")))),
+                            ("curves", prop_array("Optional per-point segment curve tensions (-100..=100, 0 = linear) parallel to points.", prop("integer", "Curve tension -100..=100."))),
                             ("sustain", prop("integer", "Sustain point index.")),
                             ("sustain_enabled", prop("boolean", "Enable sustain.")),
                             ("loop_start", prop("integer", "Loop start point index.")),

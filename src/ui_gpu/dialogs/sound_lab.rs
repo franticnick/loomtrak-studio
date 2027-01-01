@@ -7,6 +7,7 @@ use crate::model::{LoopType, StudioLfo};
 use crate::synth::{SoundModel, SoundParam};
 use crate::ui::app::{Action, App, Dialog};
 use crate::ui::sound_lab::{SoundLabState, SoundLabTarget};
+use crate::ui_gpu::curve_editor::curve_fill_mesh;
 use crate::ui_gpu::theme::{font_mono, font_ui, font_ui_bold, mapped, mix, Palette};
 use crate::ui_gpu::widgets::{
     bevel_button, draw_icon, draw_waveform_pcm, rotary_knob_box_size, rotary_knob_ex, VectorIcon,
@@ -1895,33 +1896,6 @@ pub(super) fn draw_sound_lab(
     false
 }
 
-/// Triangle-strip mesh filling the area between a curve and a baseline.
-///
-/// Unlike `Shape::convex_polygon`, this handles non-convex waveforms and
-/// envelopes without folded/overlapping triangles stacking translucent alpha.
-fn curve_fill_mesh(pts: &[Pos2], baseline_y: f32, color: Color32) -> egui::epaint::Mesh {
-    let mut mesh = egui::epaint::Mesh::default();
-    let vertex = |pos: Pos2| egui::epaint::Vertex {
-        pos,
-        uv: egui::epaint::WHITE_UV,
-        color,
-    };
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if b.x <= a.x {
-            continue;
-        }
-        let base = mesh.vertices.len() as u32;
-        mesh.vertices.push(vertex(Pos2::new(a.x, baseline_y)));
-        mesh.vertices.push(vertex(a));
-        mesh.vertices.push(vertex(b));
-        mesh.vertices.push(vertex(Pos2::new(b.x, baseline_y)));
-        mesh.indices
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    mesh
-}
-
 /// Draw a colored modulation ring and LFO index badge around a Studio knob,
 /// plus the span the modulator sweeps around the knob's value and, while a
 /// Studio voice sounds, a marker riding the ring at the live position.
@@ -2472,41 +2446,4 @@ fn draw_envelope_visualizer(
             }
             p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn curve_fill_mesh_covers_concave_waveforms_without_overlap() {
-        let pts = vec![
-            Pos2::new(0.0, 10.0),
-            Pos2::new(10.0, 0.0),
-            Pos2::new(20.0, 8.0),
-            Pos2::new(30.0, 2.0),
-            Pos2::new(40.0, 10.0),
-        ];
-        let baseline = 10.0;
-        let color = Color32::from_rgba_unmultiplied(10, 20, 30, 32);
-        let mesh = curve_fill_mesh(&pts, baseline, color);
-        assert_eq!(mesh.indices.len(), (pts.len() - 1) * 6);
-        assert!(mesh.vertices.iter().all(|v| v.color == color));
-        let mut area = 0.0f32;
-        for tri in mesh.indices.chunks_exact(3) {
-            let a = mesh.vertices[tri[0] as usize].pos;
-            let b = mesh.vertices[tri[1] as usize].pos;
-            let c = mesh.vertices[tri[2] as usize].pos;
-            area += ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)).abs() * 0.5;
-        }
-        let mut expected = 0.0f32;
-        for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            expected += ((baseline - a.y) + (baseline - b.y)) * 0.5 * (b.x - a.x);
-        }
-        assert!(
-            (area - expected).abs() < 1e-3,
-            "fill triangles overlap or miss area: {area} vs {expected}"
-        );
-    }
 }

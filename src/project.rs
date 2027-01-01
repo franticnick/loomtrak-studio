@@ -8,8 +8,8 @@
 //!   and Sound Lab generator recipes.
 //! - Optional metadata chunks (omitted when at their defaults):
 //!   `GRPS`/`IGRP` groups, `GRDS` GRID devices, `CSCL`/`SCAL` scales,
-//!   `MFX1` Master FX, `MIXR` routing/automation/macros/MIDI and `MIXS`
-//!   per-song mixer/limiter state.
+//!   `MFX1` Master FX, `MIXR` routing/automation/macros/MIDI, `MIXS`
+//!   per-song mixer/limiter state and `ENVC` optional non-linear envelope curves.
 //!
 //! All names are stored as exact UTF-8, sample PCM is stored as exact `f32`
 //! (mono or interleaved stereo), and every module field is represented
@@ -167,11 +167,77 @@ fn read_envelope(c: &mut Cursor<'_>, what: &str) -> Result<Envelope> {
     let flags = c.u8(what)?;
     Ok(Envelope {
         points,
+        curves: Vec::new(),
         sustain,
         loop_start,
         loop_end,
         flags,
     })
+}
+
+/// Optional `ENVC` chunk: non-linear segment curves for instrument envelopes.
+/// Omitted when every segment is linear, so existing linear projects stay
+/// byte-identical and older files load with linear envelopes.
+fn write_envelope_curves(module: &Module) -> Option<Vec<u8>> {
+    let entries: Vec<usize> = module
+        .instruments
+        .iter()
+        .take(MAX_INSTRUMENTS)
+        .enumerate()
+        .filter(|(_, ins)| ins.vol_env.has_curves() || ins.pan_env.has_curves())
+        .map(|(idx, _)| idx)
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    push_u32(&mut out, entries.len() as u32);
+    for idx in entries {
+        push_u32(&mut out, idx as u32);
+        let ins = &module.instruments[idx];
+        for env in [&ins.vol_env, &ins.pan_env] {
+            let count = env.point_count();
+            out.push(count as u8);
+            for i in 0..count {
+                out.push(env.curve_at(i) as u8);
+            }
+        }
+    }
+    Some(out)
+}
+
+fn apply_envelope_curves(module: &mut Module, payload: &[u8]) -> Result<()> {
+    let mut c = Cursor::new(payload);
+    let count = c.u32("ENVC")? as usize;
+    if count > module.instruments.len() {
+        return format_err("LoomTrak Studio project ENVC entry count exceeds instruments");
+    }
+    for _ in 0..count {
+        let idx = c.u32("ENVC")? as usize;
+        if idx >= module.instruments.len() {
+            return format_err("invalid LoomTrak Studio project ENVC instrument index");
+        }
+        let ins = &mut module.instruments[idx];
+        for (env, what) in [
+            (&mut ins.vol_env, "ENVC volume envelope"),
+            (&mut ins.pan_env, "ENVC pan envelope"),
+        ] {
+            let n = c.u8(what)? as usize;
+            if n > MAX_ENVELOPE_POINTS || n != env.point_count() {
+                return format_err(format!(
+                    "LoomTrak Studio project {what} curve count mismatch"
+                ));
+            }
+            let mut curves = Vec::with_capacity(n);
+            for _ in 0..n {
+                curves.push(c.u8(what)? as i8);
+            }
+            env.curves = curves;
+            env.sync_curves();
+        }
+    }
+    c.finish("ENVC")?;
+    Ok(())
 }
 
 fn write_group_records(out: &mut Vec<u8>, groups: &[(String, usize, usize, bool)]) {
@@ -530,6 +596,9 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         let chunk = crate::mix_state::encode_mixer(module);
         push_chunk(&mut out, b"MIXS", &chunk)?;
     }
+    if let Some(chunk) = write_envelope_curves(module) {
+        push_chunk(&mut out, b"ENVC", &chunk)?;
+    }
     Ok(out)
 }
 
@@ -869,6 +938,7 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
     let mut mfx1: Option<&[u8]> = None;
     let mut mixr: Option<&[u8]> = None;
     let mut mixs: Option<&[u8]> = None;
+    let mut envc: Option<&[u8]> = None;
     while pos < data.len() {
         if data.len() - pos < 8 {
             return format_err("unexpected trailing bytes in LoomTrak Studio project");
@@ -905,6 +975,8 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
             set_once(&mut mixr, payload, "MIXR")?;
         } else if tag == *b"MIXS" {
             set_once(&mut mixs, payload, "MIXS")?;
+        } else if tag == *b"ENVC" {
+            set_once(&mut envc, payload, "ENVC")?;
         } else {
             return format_err(format!(
                 "unknown LoomTrak Studio project chunk '{}'",
@@ -955,6 +1027,9 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
     }
     if let Some(payload) = mixs {
         crate::mix_state::decode_mixer(payload, &mut module)?;
+    }
+    if let Some(payload) = envc {
+        apply_envelope_curves(&mut module, payload)?;
     }
     module.sanitize();
     Ok(module)
@@ -1691,6 +1766,45 @@ mod tests {
     }
 
     #[test]
+    fn project_roundtrips_curved_envelopes_and_omits_linear_envc() {
+        let mut m = Module::new(2);
+        m.instruments[0].vol_env = Envelope {
+            points: vec![(0, 64), (12, 32), (24, 0)],
+            curves: vec![80, -45, 0],
+            sustain: 1,
+            loop_start: 0,
+            loop_end: 2,
+            flags: EnvelopeFlag::On as u8 | EnvelopeFlag::Sustain as u8,
+        };
+        m.instruments[0].pan_env = Envelope {
+            points: vec![(0, 16), (18, 48)],
+            curves: vec![-60, 0],
+            sustain: 0,
+            loop_start: 0,
+            loop_end: 1,
+            flags: EnvelopeFlag::On as u8,
+        };
+        let bytes = encode_project(&m).unwrap();
+        assert!(has_chunk(&bytes, "ENVC"));
+        let loaded = parse_project(&bytes).unwrap();
+        let env = &loaded.instruments[0].vol_env;
+        assert_eq!(env.points, m.instruments[0].vol_env.points);
+        assert_eq!(env.curve_at(0), 80);
+        assert_eq!(env.curve_at(1), -45);
+        assert_eq!(env.curve_at(2), 0);
+        let pan = &loaded.instruments[0].pan_env;
+        assert_eq!(pan.points, m.instruments[0].pan_env.points);
+        assert_eq!(pan.curve_at(0), -60);
+        assert_eq!(pan.curve_at(1), 0);
+
+        // Linear-only envelopes stay on the original chunk set (no ENVC).
+        let linear = encode_project(&Module::new(2)).unwrap();
+        assert!(!has_chunk(&linear, "ENVC"));
+        let loaded_linear = parse_project(&linear).unwrap();
+        assert!(loaded_linear.instruments[0].vol_env.curves.is_empty());
+    }
+
+    #[test]
     fn project_rejects_corrupt_chunks() {
         let bytes = encode_project(&Module::new(2)).unwrap();
         // Truncated chunk data.
@@ -1849,6 +1963,7 @@ mod tests {
         m.instruments[1].fadeout = 3000;
         m.instruments[1].vol_env = Envelope {
             points: vec![(0, 64), (10, 32), (25, 0)],
+            curves: Vec::new(),
             sustain: 1,
             loop_start: 0,
             loop_end: 2,
@@ -1856,6 +1971,7 @@ mod tests {
         };
         m.instruments[1].pan_env = Envelope {
             points: vec![(0, 16), (16, 48)],
+            curves: Vec::new(),
             sustain: 0,
             loop_start: 0,
             loop_end: 1,

@@ -116,6 +116,7 @@ fn with_volume_env(
 ) -> Instrument {
     ins.vol_env = Envelope {
         points: points.to_vec(),
+        curves: Vec::new(),
         sustain,
         loop_start: 0,
         loop_end: 0,
@@ -128,6 +129,7 @@ fn with_volume_env(
 fn with_pluck_env(mut ins: Instrument) -> Instrument {
     ins.vol_env = Envelope {
         points: vec![(0, 64), (6, 34), (18, 10), (30, 0)],
+        curves: Vec::new(),
         sustain: 0,
         loop_start: 0,
         loop_end: 0,

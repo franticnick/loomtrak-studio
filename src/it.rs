@@ -655,6 +655,7 @@ fn xm_envelope(env: &ItEnvelope, offset: i16, notes: &mut ImportNotes) -> Envelo
     }
     Envelope {
         points,
+        curves: Vec::new(),
         sustain: index_of(ss),
         loop_start: index_of(ls),
         loop_end: index_of(le),
@@ -737,6 +738,7 @@ fn convert_instrument(
         // notes without a volume envelope on key-off; IT fades them).
         out.vol_env = Envelope {
             points: vec![(0, 64), (1, 64)],
+            curves: Vec::new(),
             sustain: 0,
             loop_start: 0,
             loop_end: 0,

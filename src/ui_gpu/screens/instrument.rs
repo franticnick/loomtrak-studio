@@ -18,11 +18,22 @@ use std::sync::Arc;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::engine::Engine;
-use crate::model::{EnvelopeFlag, LoopType, Sample, MAX_SAMPLES_PER_INSTRUMENT};
+use crate::model::{
+    bend_curve_for_drag, simplify_curve_points, EnvelopeFlag, LoopType, Sample,
+    MAX_ENVELOPE_POINTS, MAX_SAMPLES_PER_INSTRUMENT,
+};
 use crate::synth::SoundModel;
 use crate::ui::app::{Action, App, EnvKind, InstrumentTab, NumField};
 use crate::ui::layout::{env_graph_ticks, env_point_px, env_px_to_point};
 
+use crate::ui_gpu::curve_editor::{
+    append_curve_segment, curve_segment_midpoint, draw_curve_diamond, draw_curve_fill,
+    hit_curve_segment,
+};
+use crate::ui_gpu::shell::{
+    frac_to_permille, load_panel_layout, panel_splitter, resolve_split_px, store_panel_layout,
+    SplitterEvent,
+};
 use crate::ui_gpu::theme::{
     classic_group_accent, font_mono, font_ui, font_ui_bold, mapped, mix, snap_px, snap_rect,
     Palette,
@@ -674,8 +685,54 @@ pub fn draw_instrument_screen(
     });
 
     // ── Body Split: Left (Envelope / Map) | Right (Layers + Inspector) ──
-    let preview_h = (132.0 * sc).clamp(112.0, 168.0).round();
+    // The bottom Layer Preview height is user-resizable via the seam above it
+    // (double-click resets to the responsive default) and persisted in PanelLayout.
+    let mut layout = load_panel_layout(ui.ctx());
+    let preview_default_h = (132.0 * sc).clamp(112.0, 168.0).round();
+    let preview_min_h = (92.0 * sc).clamp(82.0, 118.0).round();
+    let preview_max_h = (rect.height() - top_h - gap * 2.0 - 190.0).max(preview_min_h);
+    let mut preview_h = resolve_split_px(
+        layout.instrument_preview_h,
+        rect.height(),
+        preview_default_h,
+        preview_min_h,
+        preview_max_h,
+    );
     let body_top = top_rect.max.y + gap;
+    let preview_split = Rect::from_center_size(
+        Pos2::new(rect.center().x, rect.max.y - preview_h - gap * 0.5),
+        Vec2::new(rect.width(), 7.0),
+    );
+    match panel_splitter(
+        ui,
+        app,
+        "ins_preview_h",
+        preview_split,
+        true,
+        pal,
+        !modal_or_popup,
+    ) {
+        SplitterEvent::Drag(dy) => {
+            let next = (preview_h - dy).clamp(preview_min_h, preview_max_h);
+            layout.instrument_preview_h = Some(frac_to_permille(next / rect.height().max(1.0)));
+            preview_h = resolve_split_px(
+                layout.instrument_preview_h,
+                rect.height(),
+                preview_default_h,
+                preview_min_h,
+                preview_max_h,
+            );
+            store_panel_layout(ui.ctx(), layout);
+            dirty = true;
+        }
+        SplitterEvent::Reset => {
+            layout.instrument_preview_h = None;
+            preview_h = preview_default_h.clamp(preview_min_h, preview_max_h);
+            store_panel_layout(ui.ctx(), layout);
+            dirty = true;
+        }
+        SplitterEvent::None => {}
+    }
     let body_bottom = rect.max.y - preview_h - gap;
     let body_h = (body_bottom - body_top).max(190.0);
 
@@ -903,6 +960,98 @@ pub fn draw_instrument_screen(
                 Sense::click_and_drag(),
             );
             let ticks = env_graph_ticks(ins);
+            let active_env_kind = app.instrument.env_edit;
+            let look_env = |kind: EnvKind| -> &crate::model::Envelope {
+                match kind {
+                    EnvKind::Vol => &ins.vol_env,
+                    EnvKind::Pan => &ins.pan_env,
+                }
+            };
+            let fg_env = look_env(active_env_kind);
+            let map_pt = |tx: u16, val: u16| -> Pos2 {
+                let (px, py) = env_point_px(
+                    ticks,
+                    g_rect.min.x.round() as i32,
+                    g_rect.min.y.round() as i32,
+                    g_rect.width().round().max(1.0) as i32,
+                    g_rect.height().round().max(1.0) as i32,
+                    tx as i32,
+                    val as i32,
+                );
+                Pos2::new(px as f32, py as f32)
+            };
+            let unmap_pt = |pos: Pos2| -> (u16, u16) {
+                let (tx, val) = env_px_to_point(
+                    ticks,
+                    g_rect.min.x.round() as i32,
+                    g_rect.min.y.round() as i32,
+                    g_rect.width().round().max(1.0) as i32,
+                    g_rect.height().round().max(1.0) as i32,
+                    pos.x.round() as i32,
+                    pos.y.round() as i32,
+                );
+                (tx as u16, val as u16)
+            };
+            // Hit-test both VOL and PAN envelopes; active curve wins ties.
+            let nearest_pt_both = |pos: Pos2| -> Option<(EnvKind, usize)> {
+                let mut best: Option<(EnvKind, usize, f32)> = None;
+                for (kind, env) in [(EnvKind::Vol, &ins.vol_env), (EnvKind::Pan, &ins.pan_env)] {
+                    for (i, &(tx, v)) in env.points.iter().enumerate() {
+                        let d = map_pt(tx, v).distance(pos);
+                        if d <= 9.0 * sc {
+                            let score = d + if kind == active_env_kind {
+                                0.0
+                            } else {
+                                2.5 * sc
+                            };
+                            if best.map(|(_, _, b)| score < b).unwrap_or(true) {
+                                best = Some((kind, i, score));
+                            }
+                        }
+                    }
+                }
+                best.map(|(k, i, _)| (k, i))
+            };
+            let control_points = |kind: EnvKind| -> Vec<(Pos2, i8)> {
+                let env = look_env(kind);
+                env.points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(tx, v))| (map_pt(tx, v), env.curve_at(i)))
+                    .collect()
+            };
+            let nearest_seg_both = |pos: Pos2| -> Option<(EnvKind, usize)> {
+                let other = match active_env_kind {
+                    EnvKind::Vol => EnvKind::Pan,
+                    EnvKind::Pan => EnvKind::Vol,
+                };
+                let hit = |kind: EnvKind| -> Option<usize> {
+                    let pts = control_points(kind);
+                    hit_curve_segment(&pts, pos, 10.0 * sc, 9.0 * sc)
+                };
+                hit(active_env_kind)
+                    .map(|si| (active_env_kind, si))
+                    .or_else(|| hit(other).map(|si| (other, si)))
+            };
+            let ptr_hover = if g_resp.hovered() {
+                ui.input(|i| i.pointer.hover_pos())
+            } else {
+                None
+            };
+            let hovered_pt_both = ptr_hover.and_then(nearest_pt_both);
+            let hovered_seg_both = if hovered_pt_both.is_none() {
+                ptr_hover
+                    .filter(|p| g_rect.contains(*p))
+                    .and_then(nearest_seg_both)
+            } else {
+                None
+            };
+            let hovered_active_pt = hovered_pt_both
+                .filter(|(k, _)| *k == active_env_kind)
+                .map(|(_, i)| i);
+            let hovered_active_seg = hovered_seg_both
+                .filter(|(k, _)| *k == active_env_kind)
+                .map(|(_, si)| si);
 
             // Envelope graph background & grid.
             {
@@ -935,7 +1084,7 @@ pub fn draw_instrument_screen(
                 }
 
                 // Y-axis micro-labels.
-                let y_lbls = if app.instrument.env_edit == EnvKind::Vol {
+                let y_lbls = if active_env_kind == EnvKind::Vol {
                     ["64", "32", "0"]
                 } else {
                     ["R", "C", "L"]
@@ -949,7 +1098,7 @@ pub fn draw_instrument_screen(
                         Align2::RIGHT_CENTER,
                         lbl,
                         font_mono(8.5),
-                        if fy == 0.5 && app.instrument.env_edit == EnvKind::Pan {
+                        if fy == 0.5 && active_env_kind == EnvKind::Pan {
                             pal.lgray
                         } else {
                             pal.dgray
@@ -958,38 +1107,13 @@ pub fn draw_instrument_screen(
                 }
 
                 // Draw inactive curve behind, active curve in front.
-                let (bg_env, bg_col, fg_env, fg_col) = match app.instrument.env_edit {
-                    EnvKind::Vol => (&ins.pan_env, pal.yellow, &ins.vol_env, pal.lgreen),
-                    EnvKind::Pan => (&ins.vol_env, pal.lgreen, &ins.pan_env, pal.yellow),
+                let (bg_env, bg_col, fg_col) = match active_env_kind {
+                    EnvKind::Vol => (&ins.pan_env, pal.yellow, pal.lgreen),
+                    EnvKind::Pan => (&ins.vol_env, pal.lgreen, pal.yellow),
                 };
                 draw_env_curve_native(
-                    p, g_rect, ticks, bg_env, bg_col, false, false, None, None, pal, ppp,
+                    p, g_rect, ticks, bg_env, bg_col, false, false, None, None, None, pal, ppp,
                 );
-
-                // Hover detection for node highlight & live coordinate readout.
-                let ptr_hover = if g_resp.hovered() {
-                    ui.input(|i| i.pointer.hover_pos())
-                } else {
-                    None
-                };
-                let map_pt_loc = |tx: u16, val: u16| {
-                    let (px, py) = env_point_px(
-                        ticks,
-                        g_rect.min.x.round() as i32,
-                        g_rect.min.y.round() as i32,
-                        g_rect.width().round().max(1.0) as i32,
-                        g_rect.height().round().max(1.0) as i32,
-                        tx as i32,
-                        val as i32,
-                    );
-                    Pos2::new(px as f32, py as f32)
-                };
-                let hovered_pt = ptr_hover.and_then(|pos| {
-                    fg_env.points.iter().enumerate().find_map(|(i, &(tx, v))| {
-                        (map_pt_loc(tx, v).distance(pos) <= 9.0 * sc).then_some(i)
-                    })
-                });
-
                 draw_env_curve_native(
                     p,
                     g_rect,
@@ -997,12 +1121,47 @@ pub fn draw_instrument_screen(
                     fg_env,
                     fg_col,
                     true,
-                    app.instrument.env_edit == EnvKind::Pan,
+                    active_env_kind == EnvKind::Pan,
                     app.instrument.env_point_sel,
-                    hovered_pt,
+                    hovered_active_pt,
+                    hovered_active_seg,
                     pal,
                     ppp,
                 );
+
+                // Segment curve midpoint diamonds (subtle when bent, bright on hover).
+                let ctrl = control_points(active_env_kind);
+                for si in 0..ctrl.len().saturating_sub(1) {
+                    let curve = ctrl[si].1;
+                    let is_hov = hovered_active_seg == Some(si);
+                    if is_hov || curve != 0 {
+                        let mp = curve_segment_midpoint(ctrl[si].0, ctrl[si + 1].0, curve);
+                        let d = if is_hov { 5.0 } else { 3.5 };
+                        draw_curve_diamond(
+                            p,
+                            mp,
+                            d,
+                            if is_hov {
+                                pal.yellow
+                            } else {
+                                mix(pal.scope_bg, fg_col, 0.28)
+                            },
+                            Stroke::new(1.0_f32, pal.white),
+                        );
+                    }
+                }
+
+                // Live cyan stroke while Ctrl+dragging a freehand curve.
+                if let Some(ds) = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<EnvDragState>(ui.id().with("lt_ins_env_drag")))
+                {
+                    if matches!(ds.mode, EnvDragMode::Freehand(_)) && ds.samples.len() >= 2 {
+                        let preview: Vec<Pos2> =
+                            ds.samples.iter().map(|&(tx, v)| map_pt(tx, v)).collect();
+                        p.add(Shape::line(preview, Stroke::new(2.0_f32, pal.lcyan)));
+                    }
+                }
 
                 if fg_env.points.is_empty() {
                     p.text(
@@ -1026,40 +1185,57 @@ pub fn draw_instrument_screen(
                         pal.lgray
                     },
                 );
-                let active_idx = hovered_pt.or(app.instrument.env_point_sel);
-                if let Some(idx) = active_idx {
-                    if let Some(&(tx, v)) = fg_env.points.get(idx) {
-                        let txt = format!("P{idx:02}  T:{tx:03}  V:{v:02}");
-                        let br = Rect::from_min_size(
-                            Pos2::new(g_rect.max.x - 106.0, g_rect.min.y + 3.0),
-                            Vec2::new(103.0, 13.0),
-                        );
-                        p.rect_filled(br, 0.0, mix(pal.scope_bg, pal.select_bg, 0.5));
-                        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, env_accent));
+                if let Some((kind, si)) = hovered_seg_both {
+                    let txt = format!("SEG{si:02}  C{:+04}", look_env(kind).curve_at(si));
+                    let br = Rect::from_min_size(
+                        Pos2::new(g_rect.max.x - 106.0, g_rect.min.y + 3.0),
+                        Vec2::new(103.0, 13.0),
+                    );
+                    p.rect_filled(br, 0.0, mix(pal.scope_bg, pal.select_bg, 0.5));
+                    p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, env_accent));
+                    p.text(
+                        br.center(),
+                        Align2::CENTER_CENTER,
+                        txt,
+                        font_mono(8.5),
+                        pal.white,
+                    );
+                } else {
+                    let active_idx = hovered_active_pt.or(app.instrument.env_point_sel);
+                    if let Some(idx) = active_idx {
+                        if let Some(&(tx, v)) = fg_env.points.get(idx) {
+                            let txt = format!("P{idx:02}  T:{tx:03}  V:{v:02}");
+                            let br = Rect::from_min_size(
+                                Pos2::new(g_rect.max.x - 106.0, g_rect.min.y + 3.0),
+                                Vec2::new(103.0, 13.0),
+                            );
+                            p.rect_filled(br, 0.0, mix(pal.scope_bg, pal.select_bg, 0.5));
+                            p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, env_accent));
+                            p.text(
+                                br.center(),
+                                Align2::CENTER_CENTER,
+                                txt,
+                                font_mono(8.5),
+                                pal.white,
+                            );
+                        }
+                    } else {
                         p.text(
-                            br.center(),
-                            Align2::CENTER_CENTER,
-                            txt,
+                            Pos2::new(g_rect.max.x - 5.0, g_rect.min.y + 9.0),
+                            Align2::RIGHT_CENTER,
+                            if fg_env.enabled() {
+                                "ACTIVE"
+                            } else {
+                                "BYPASSED"
+                            },
                             font_mono(8.5),
-                            pal.white,
+                            if fg_env.enabled() {
+                                env_accent
+                            } else {
+                                pal.dgray
+                            },
                         );
                     }
-                } else {
-                    p.text(
-                        Pos2::new(g_rect.max.x - 5.0, g_rect.min.y + 9.0),
-                        Align2::RIGHT_CENTER,
-                        if fg_env.enabled() {
-                            "ACTIVE"
-                        } else {
-                            "BYPASSED"
-                        },
-                        font_mono(8.5),
-                        if fg_env.enabled() {
-                            env_accent
-                        } else {
-                            pal.dgray
-                        },
-                    );
                 }
                 p.text(
                     Pos2::new(g_rect.min.x + 4.0, g_rect.max.y - 7.0),
@@ -1087,99 +1263,108 @@ pub fn draw_instrument_screen(
                 p.text(
                     Pos2::new(g_rect.min.x, g_rect.max.y + 8.0),
                     Align2::LEFT_CENTER,
-                    "Drag pts; right-click deletes",
+                    "Drag pts/curves · Ctrl+drag draws · dbl-click linear",
                     font_ui((fs - 1.5).max(8.0)),
                     pal.dgray,
                 );
                 p.text(
                     Pos2::new(g_rect.min.x, g_rect.max.y + 20.0),
                     Align2::LEFT_CENTER,
-                    "Tab switches VOL/PAN env.  Per instrument.",
+                    "Right-click deletes · Tab switches VOL/PAN env. Per ins.",
                     font_ui((fs - 1.5).max(8.0)),
                     pal.dgray,
                 );
             }
 
             // Pointer interaction on envelope graph.
-            let fg_env = match app.instrument.env_edit {
-                EnvKind::Vol => &ins.vol_env,
-                EnvKind::Pan => &ins.pan_env,
-            };
-            let map_pt = |tx: u16, val: u16| {
-                let (px, py) = env_point_px(
-                    ticks,
-                    g_rect.min.x.round() as i32,
-                    g_rect.min.y.round() as i32,
-                    g_rect.width().round().max(1.0) as i32,
-                    g_rect.height().round().max(1.0) as i32,
-                    tx as i32,
-                    val as i32,
-                );
-                Pos2::new(px as f32, py as f32)
-            };
-            let unmap_pt = |pos: Pos2| -> (u16, u16) {
-                let (tx, val) = env_px_to_point(
-                    ticks,
-                    g_rect.min.x.round() as i32,
-                    g_rect.min.y.round() as i32,
-                    g_rect.width().round().max(1.0) as i32,
-                    g_rect.height().round().max(1.0) as i32,
-                    pos.x.round() as i32,
-                    pos.y.round() as i32,
-                );
-                (tx as u16, val as u16)
-            };
-            // Hit-test both VOL and PAN envelopes; active curve wins ties.
-            let active_env_kind = app.instrument.env_edit;
-            let nearest_pt_both = |pos: Pos2| -> Option<(EnvKind, usize)> {
-                let mut best: Option<(EnvKind, usize, f32)> = None;
-                for (kind, env) in [(EnvKind::Vol, &ins.vol_env), (EnvKind::Pan, &ins.pan_env)] {
-                    for (i, &(tx, v)) in env.points.iter().enumerate() {
-                        let d = map_pt(tx, v).distance(pos);
-                        if d <= 9.0 * sc {
-                            let score = d + if kind == active_env_kind {
-                                0.0
-                            } else {
-                                2.5 * sc
-                            };
-                            if best.map(|(_, _, b)| score < b).unwrap_or(true) {
-                                best = Some((kind, i, score));
-                            }
-                        }
-                    }
-                }
-                best.map(|(k, i, _)| (k, i))
-            };
+            let env_drag_id = ui.id().with("lt_ins_env_drag");
+            let env_undo_id = ui.id().with("lt_ins_env_undo");
+            let ctrl_down = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
             set_hint_on_hover(
                 &g_resp,
                 app,
-                "Envelope graph: click adds, drag moves, right-click deletes (Tab switches VOL/PAN)",
+                "Envelope graph: click adds, drag pts/curves, Ctrl+drag draws, right-click deletes",
             );
-            let env_drag_id = ui.id().with("lt_ins_env_drag");
-            let env_undo_id = ui.id().with("lt_ins_env_undo");
-            let mut active_drag: Option<(EnvKind, usize)> =
-                ui.ctx().data(|d| d.get_temp(env_drag_id));
+            let pointer_pos = g_resp.interact_pointer_pos();
             if g_resp.secondary_clicked() {
-                if let Some(pos) = g_resp.interact_pointer_pos() {
+                if let Some(pos) = pointer_pos {
                     if let Some((kind, idx)) = nearest_pt_both(pos) {
                         app.instrument.env_edit = kind;
                         env_mut = Some(EnvOp::Remove(kind, idx));
                     }
                 }
+            } else if g_resp.double_clicked() {
+                if let Some(pos) = pointer_pos {
+                    if let Some((kind, si)) = nearest_seg_both(pos) {
+                        if look_env(kind).curve_at(si) != 0 {
+                            app.instrument.env_edit = kind;
+                            env_mut = Some(EnvOp::ResetCurve(kind, si));
+                        }
+                    }
+                }
             } else if g_resp.drag_started() || g_resp.clicked() {
-                if let Some(pos) = g_resp.interact_pointer_pos() {
+                if let Some(pos) = pointer_pos {
                     if let Some((kind, idx)) = nearest_pt_both(pos) {
                         app.instrument.env_edit = kind;
                         app.instrument.env_point_sel = Some(idx);
                         if g_resp.drag_started() {
-                            active_drag = Some((kind, idx));
                             ui.ctx().data_mut(|d| {
-                                d.insert_temp(env_drag_id, (kind, idx));
-                                d.insert_temp(env_undo_id, (eng.module.clone(), false));
+                                d.insert_temp(
+                                    env_drag_id,
+                                    EnvDragState {
+                                        mode: EnvDragMode::Point(kind, idx),
+                                        samples: Vec::new(),
+                                    },
+                                );
+                                d.insert_temp(
+                                    env_undo_id,
+                                    (eng.module.clone(), false, "move envelope point"),
+                                );
                             });
                         }
                         dirty = true;
-                    } else if fg_env.points.len() < 12 {
+                    } else if let Some((kind, si)) = nearest_seg_both(pos) {
+                        app.instrument.env_edit = kind;
+                        if g_resp.drag_started() {
+                            let env = look_env(kind);
+                            let (a, b) = (env.points[si], env.points[si + 1]);
+                            let start_curve = env.curve_at(si);
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    env_drag_id,
+                                    EnvDragState {
+                                        mode: EnvDragMode::Curve {
+                                            kind,
+                                            seg: si,
+                                            start_y: pos.y,
+                                            start_curve,
+                                            rising: b.1 >= a.1,
+                                        },
+                                        samples: Vec::new(),
+                                    },
+                                );
+                                d.insert_temp(
+                                    env_undo_id,
+                                    (eng.module.clone(), false, "edit envelope curve"),
+                                );
+                            });
+                        }
+                        dirty = true;
+                    } else if ctrl_down {
+                        if g_resp.drag_started() {
+                            let (tx, val) = unmap_pt(pos);
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(
+                                    env_drag_id,
+                                    EnvDragState {
+                                        mode: EnvDragMode::Freehand(app.instrument.env_edit),
+                                        samples: vec![(tx, val)],
+                                    },
+                                );
+                            });
+                            dirty = true;
+                        }
+                    } else if fg_env.points.len() < MAX_ENVELOPE_POINTS {
                         let (tx, val) = unmap_pt(pos);
                         env_mut = Some(EnvOp::Add(app.instrument.env_edit, tx, val));
                     } else {
@@ -1187,23 +1372,59 @@ pub fn draw_instrument_screen(
                     }
                 }
             } else if g_resp.dragged() {
-                if let (Some((kind, idx)), Some(pos)) = (active_drag, g_resp.interact_pointer_pos())
+                if let Some(pos) = pointer_pos {
+                    if let Some(mut ds) = ui.ctx().data(|d| d.get_temp::<EnvDragState>(env_drag_id))
+                    {
+                        match ds.mode {
+                            EnvDragMode::Point(kind, idx) => {
+                                let (tx, val) = unmap_pt(pos);
+                                env_mut = Some(EnvOp::Move(kind, idx, tx, val));
+                            }
+                            EnvDragMode::Curve {
+                                kind,
+                                seg,
+                                start_y,
+                                start_curve,
+                                rising,
+                            } => {
+                                let new_curve =
+                                    bend_curve_for_drag(start_curve, pos.y - start_y, rising);
+                                env_mut = Some(EnvOp::SetCurve(kind, seg, new_curve));
+                            }
+                            EnvDragMode::Freehand(_) => {
+                                let (tx, val) = unmap_pt(pos);
+                                if ds.samples.last().copied() != Some((tx, val)) {
+                                    ds.samples.push((tx, val));
+                                    ui.ctx().data_mut(|d| d.insert_temp(env_drag_id, ds));
+                                    dirty = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if g_resp.drag_stopped() {
+                if let Some(ds) = ui
+                    .ctx()
+                    .data_mut(|d| d.remove_temp::<EnvDragState>(env_drag_id))
                 {
-                    let (tx, val) = unmap_pt(pos);
-                    env_mut = Some(EnvOp::Move(kind, idx, tx, val));
+                    if let EnvDragMode::Freehand(kind) = ds.mode {
+                        let fitted = fit_envelope_gesture(&ds.samples, ticks as u16);
+                        if fitted.len() >= 2 {
+                            app.instrument.env_edit = kind;
+                            env_mut = Some(EnvOp::FitCurve(kind, fitted));
+                            dirty = true;
+                        }
+                    }
                 }
             }
             if g_resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
-                if active_drag.is_some() {
-                    ui.ctx()
-                        .data_mut(|d| d.remove_temp::<(EnvKind, usize)>(env_drag_id));
-                }
-                if let Some((before, moved)) = ui
-                    .ctx()
-                    .data_mut(|d| d.remove_temp::<(crate::model::Module, bool)>(env_undo_id))
-                {
+                ui.ctx()
+                    .data_mut(|d| d.remove_temp::<EnvDragState>(env_drag_id));
+                if let Some((before, moved, label)) = ui.ctx().data_mut(|d| {
+                    d.remove_temp::<(crate::model::Module, bool, &'static str)>(env_undo_id)
+                }) {
                     if moved {
-                        undo_commits.push((before, "move envelope point"));
+                        undo_commits.push((before, label));
                     }
                 }
             }
@@ -2787,10 +3008,13 @@ pub fn draw_instrument_screen(
     // ── Apply deferred mutations cleanly ────────────────────────────────
     if let Some(op) = env_mut {
         let before = { eng.module.clone() };
-        let undo_label = match op {
-            EnvOp::Add(_, _, _) => Some("add envelope point"),
-            EnvOp::Remove(_, _) => Some("delete envelope point"),
-            EnvOp::Move(_, _, _, _) => None,
+        let is_drag_op = matches!(&op, EnvOp::Move(..) | EnvOp::SetCurve(..));
+        let undo_label = match &op {
+            EnvOp::Add(..) => Some("add envelope point"),
+            EnvOp::Remove(..) => Some("delete envelope point"),
+            EnvOp::ResetCurve(..) => Some("reset envelope curve"),
+            EnvOp::FitCurve(..) => Some("draw envelope curve"),
+            EnvOp::Move(..) | EnvOp::SetCurve(..) => None,
         };
         let mut mutated = false;
         let arc = Arc::clone(&app.engine);
@@ -2799,9 +3023,14 @@ pub fn draw_instrument_screen(
         let mut needs_min_msg = false;
         if let Some(ins) = e.module.instruments.get_mut(idx) {
             let max_env_ticks = env_graph_ticks(ins).max(0) as u16;
-            let (kind, env) = match op {
-                EnvOp::Add(k, _, _) | EnvOp::Move(k, _, _, _) | EnvOp::Remove(k, _) => (
-                    k,
+            let (kind, env) = match &op {
+                EnvOp::Add(k, _, _)
+                | EnvOp::Move(k, _, _, _)
+                | EnvOp::Remove(k, _)
+                | EnvOp::SetCurve(k, _, _)
+                | EnvOp::ResetCurve(k, _)
+                | EnvOp::FitCurve(k, _) => (
+                    *k,
                     match k {
                         EnvKind::Vol => &mut ins.vol_env,
                         EnvKind::Pan => &mut ins.pan_env,
@@ -2813,21 +3042,21 @@ pub fn draw_instrument_screen(
                 EnvOp::Add(_, tx, val) => {
                     if env.points.is_empty() {
                         env.points = vec![(0, center), (63, center)];
+                        env.curves.clear();
                     }
-                    if env.points.len() < 12 {
+                    if env.points.len() < MAX_ENVELOPE_POINTS {
                         env.flags |= EnvelopeFlag::On as u8;
-                        env.points.push((tx, val.min(64)));
-                        env.points.sort_by_key(|&(t, _)| t);
-                        if let Some(pos) = env
-                            .points
-                            .iter()
-                            .position(|&(t, v)| t == tx && v == val.min(64))
-                        {
-                            app.instrument.env_point_sel = Some(pos);
-                            ui.ctx().data_mut(|d| {
-                                d.insert_temp(ui.id().with("lt_ins_env_drag"), (kind, pos))
-                            });
-                        }
+                        let pos = env.insert_point(tx, val.min(64), 0);
+                        app.instrument.env_point_sel = Some(pos);
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                ui.id().with("lt_ins_env_drag"),
+                                EnvDragState {
+                                    mode: EnvDragMode::Point(kind, pos),
+                                    samples: Vec::new(),
+                                },
+                            )
+                        });
                         let last = env.points.len().saturating_sub(1) as u8;
                         env.sustain = env.sustain.min(last);
                         env.loop_start = env.loop_start.min(last);
@@ -2855,8 +3084,7 @@ pub fn draw_instrument_screen(
                 EnvOp::Remove(_, pi) => {
                     if env.points.len() <= 2 {
                         needs_min_msg = true;
-                    } else if pi < env.points.len() {
-                        env.points.remove(pi);
+                    } else if env.remove_point(pi) {
                         let last = env.points.len().saturating_sub(1) as u8;
                         env.sustain = env.sustain.min(last);
                         env.loop_start = env.loop_start.min(last);
@@ -2864,6 +3092,55 @@ pub fn draw_instrument_screen(
                         app.instrument.env_point_sel = None;
                         e.module.modified = true;
                         mutated = true;
+                    }
+                }
+                EnvOp::SetCurve(_, pi, curve) => {
+                    let curve = curve.clamp(-100, 100);
+                    if pi < env.points.len() && env.curve_at(pi) != curve {
+                        env.set_curve(pi, curve);
+                        e.module.modified = true;
+                        mutated = true;
+                    }
+                }
+                EnvOp::ResetCurve(_, pi) => {
+                    if pi < env.points.len() && env.curve_at(pi) != 0 {
+                        env.set_curve(pi, 0);
+                        e.module.modified = true;
+                        mutated = true;
+                    }
+                }
+                EnvOp::FitCurve(_, fitted) => {
+                    if fitted.len() >= 2 {
+                        let r_min = fitted.iter().map(|p| p.0).min().unwrap_or(0);
+                        let r_max = fitted.iter().map(|p| p.0).max().unwrap_or(0);
+                        let mut combined: Vec<((u16, u16), i8)> = env
+                            .points
+                            .iter()
+                            .copied()
+                            .zip((0..env.points.len()).map(|i| env.curve_at(i)))
+                            .filter(|((t, _), _)| *t < r_min || *t > r_max)
+                            .collect();
+                        combined.extend(fitted.into_iter().map(|(t, v, c)| {
+                            ((t.min(max_env_ticks), v.min(64)), c.clamp(-100, 100))
+                        }));
+                        combined.sort_by_key(|((t, _), _)| *t);
+                        if combined.len() > MAX_ENVELOPE_POINTS {
+                            let last = combined.pop().unwrap();
+                            combined.truncate(MAX_ENVELOPE_POINTS - 1);
+                            combined.push(last);
+                        }
+                        if combined.len() >= 2 {
+                            env.points = combined.iter().map(|&(p, _)| p).collect();
+                            env.curves = combined.iter().map(|&(_, c)| c).collect();
+                            env.sync_curves();
+                            env.flags |= EnvelopeFlag::On as u8;
+                            let last = env.points.len().saturating_sub(1) as u8;
+                            env.sustain = env.sustain.min(last);
+                            env.loop_start = env.loop_start.min(last);
+                            env.loop_end = env.loop_end.clamp(env.loop_start, last);
+                            e.module.modified = true;
+                            mutated = true;
+                        }
                     }
                 }
             }
@@ -2875,11 +3152,13 @@ pub fn draw_instrument_screen(
         if mutated {
             if let Some(lbl) = undo_label {
                 app.record_module_undo_labeled(before, lbl);
-            } else if matches!(op, EnvOp::Move(_, _, _, _)) {
+            } else if is_drag_op {
                 let env_undo_id = ui.id().with("lt_ins_env_undo");
                 ui.ctx().data_mut(|d| {
-                    if let Some((b, _)) = d.get_temp::<(crate::model::Module, bool)>(env_undo_id) {
-                        d.insert_temp(env_undo_id, (b, true));
+                    if let Some((b, _, lbl)) =
+                        d.get_temp::<(crate::model::Module, bool, &'static str)>(env_undo_id)
+                    {
+                        d.insert_temp(env_undo_id, (b, true, lbl));
                     }
                 });
             }
@@ -2960,6 +3239,59 @@ enum EnvOp {
     Add(EnvKind, u16, u16),
     Move(EnvKind, usize, u16, u16),
     Remove(EnvKind, usize),
+    SetCurve(EnvKind, usize, i8),
+    ResetCurve(EnvKind, usize),
+    FitCurve(EnvKind, Vec<(u16, u16, i8)>),
+}
+
+#[derive(Clone, Copy)]
+enum EnvDragMode {
+    Point(EnvKind, usize),
+    Curve {
+        kind: EnvKind,
+        seg: usize,
+        start_y: f32,
+        start_curve: i8,
+        rising: bool,
+    },
+    Freehand(EnvKind),
+}
+
+#[derive(Clone)]
+struct EnvDragState {
+    mode: EnvDragMode,
+    samples: Vec<(u16, u16)>,
+}
+
+impl Default for EnvDragState {
+    fn default() -> Self {
+        EnvDragState {
+            mode: EnvDragMode::Freehand(EnvKind::Vol),
+            samples: Vec::new(),
+        }
+    }
+}
+
+/// Convert raw Ctrl+drag envelope samples into a compact curved point list.
+fn fit_envelope_gesture(samples: &[(u16, u16)], max_tick: u16) -> Vec<(u16, u16, i8)> {
+    if samples.len() < 2 {
+        return Vec::new();
+    }
+    let raw: Vec<(f32, f32)> = samples.iter().map(|&(t, v)| (t as f32, v as f32)).collect();
+    let mut out: Vec<(u16, u16, i8)> = Vec::new();
+    for p in simplify_curve_points(&raw, 5.0) {
+        let tick = p.x.round().clamp(0.0, max_tick as f32) as u16;
+        let val = p.y.round().clamp(0.0, 64.0) as u16;
+        let curve = p.curve.clamp(-100, 100);
+        if let Some(last) = out.last_mut() {
+            if last.0 == tick {
+                *last = (tick, val, curve);
+                continue;
+            }
+        }
+        out.push((tick, val, curve));
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2973,6 +3305,7 @@ fn draw_env_curve_native(
     is_pan: bool,
     selected: Option<usize>,
     hovered: Option<usize>,
+    hovered_seg: Option<usize>,
     pal: &Palette,
     ppp: f32,
 ) {
@@ -2990,7 +3323,7 @@ fn draw_env_curve_native(
     } else {
         mix(pal.dgray, pal.scope_bg, 0.55)
     };
-    let pts: Vec<Pos2> = env
+    let ctrl: Vec<Pos2> = env
         .points
         .iter()
         .map(|&(tx, val)| {
@@ -3006,13 +3339,20 @@ fn draw_env_curve_native(
             Pos2::new(px as f32, py as f32)
         })
         .collect();
+    let mut poly: Vec<Pos2> = Vec::with_capacity(ctrl.len() * 8 + 2);
+    if let Some(&first) = ctrl.first() {
+        poly.push(first);
+    }
+    for (i, pair) in ctrl.windows(2).enumerate() {
+        append_curve_segment(&mut poly, pair[0], pair[1], env.curve_at(i));
+    }
 
-    if active && pts.len() >= 2 {
+    if active && ctrl.len() >= 2 {
         // Loop region soft shading behind the curve.
         if env.flags & EnvelopeFlag::Loop as u8 != 0 {
             if let (Some(&lp0), Some(&lp1)) = (
-                pts.get(env.loop_start as usize),
-                pts.get(env.loop_end as usize),
+                ctrl.get(env.loop_start as usize),
+                ctrl.get(env.loop_end as usize),
             ) {
                 let x0 = lp0.x.min(lp1.x);
                 let x1 = lp0.x.max(lp1.x);
@@ -3038,29 +3378,25 @@ fn draw_env_curve_native(
             rect.max.y - 1.0
         };
         let fill_col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 30);
-        for w in pts.windows(2) {
-            p.add(Shape::convex_polygon(
-                vec![
-                    Pos2::new(w[0].x, base_y),
-                    w[0],
-                    w[1],
-                    Pos2::new(w[1].x, base_y),
-                ],
-                fill_col,
-                Stroke::NONE,
-            ));
-        }
+        draw_curve_fill(p, &poly, base_y, fill_col, rect);
     }
 
-    if pts.len() >= 2 {
+    if ctrl.len() >= 2 {
         p.add(Shape::line(
-            pts.clone(),
+            poly,
             Stroke::new(if active { 1.8_f32 } else { 1.0_f32 }, c),
         ));
     }
     if active {
+        if let Some(si) = hovered_seg {
+            if let (Some(&pa), Some(&pb)) = (ctrl.get(si), ctrl.get(si + 1)) {
+                let mut seg = vec![pa];
+                append_curve_segment(&mut seg, pa, pb, env.curve_at(si));
+                p.add(Shape::line(seg, Stroke::new(2.6_f32, pal.yellow)));
+            }
+        }
         if env.flags & EnvelopeFlag::Sustain as u8 != 0 {
-            if let Some(&sp) = pts.get(env.sustain as usize) {
+            if let Some(&sp) = ctrl.get(env.sustain as usize) {
                 let sx = snap_px(sp.x, ppp);
                 p.vline(
                     sx,
@@ -3077,7 +3413,7 @@ fn draw_env_curve_native(
             }
         }
         if env.flags & EnvelopeFlag::Loop as u8 != 0 {
-            if let Some(&lp0) = pts.get(env.loop_start as usize) {
+            if let Some(&lp0) = ctrl.get(env.loop_start as usize) {
                 let lx = snap_px(lp0.x, ppp);
                 p.vline(
                     lx,
@@ -3092,7 +3428,7 @@ fn draw_env_curve_native(
                     pal.lcyan,
                 );
             }
-            if let Some(&lp1) = pts.get(env.loop_end as usize) {
+            if let Some(&lp1) = ctrl.get(env.loop_end as usize) {
                 let lx = snap_px(lp1.x, ppp);
                 p.vline(
                     lx,
@@ -3108,7 +3444,7 @@ fn draw_env_curve_native(
                 );
             }
         }
-        for (i, &pt) in pts.iter().enumerate() {
+        for (i, &pt) in ctrl.iter().enumerate() {
             let is_sel = selected == Some(i);
             let is_hov = hovered == Some(i);
             let sz = if is_sel || is_hov { 8.0 } else { 6.0 };

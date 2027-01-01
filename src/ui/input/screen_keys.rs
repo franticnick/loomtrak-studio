@@ -170,7 +170,7 @@ impl App {
                 EnvKind::Pan => &mut ins.pan_env,
             };
             if can_remove {
-                env.points.remove(idx);
+                env.remove_point(idx);
                 let last = env.points.len().saturating_sub(1) as u8;
                 env.sustain = env.sustain.min(last);
                 env.loop_start = env.loop_start.min(last);

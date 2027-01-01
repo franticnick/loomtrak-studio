@@ -317,6 +317,7 @@ pub fn build_demo_song() -> Module {
     let mut arp = single_sample_instrument("Pad Arp", make_arp_wave());
     arp.vol_env = Envelope {
         points: vec![(0, 64), (3, 56), (10, 46), (63, 46)],
+        curves: Vec::new(),
         sustain: 2,
         loop_start: 0,
         loop_end: 3,

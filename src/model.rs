@@ -5,6 +5,7 @@
 //! held as mono or interleaved stereo `f32` in the range [-1.0, 1.0].
 
 mod cell;
+mod curve;
 mod instrument;
 mod mixer;
 mod module;
@@ -13,6 +14,7 @@ mod sample;
 mod scale;
 
 pub use cell::*;
+pub use curve::*;
 pub use instrument::*;
 pub use mixer::*;
 pub use module::*;

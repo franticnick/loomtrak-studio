@@ -63,11 +63,11 @@ pub fn load_panel_layout(ctx: &egui::Context) -> PanelLayout {
         .unwrap_or_default()
 }
 
-fn frac_to_permille(frac: f32) -> u16 {
+pub(crate) fn frac_to_permille(frac: f32) -> u16 {
     (frac * 1000.0).round().clamp(50.0, 950.0) as u16
 }
 
-fn resolve_split_px(
+pub(crate) fn resolve_split_px(
     saved: Option<u16>,
     total: f32,
     default_px: f32,
@@ -83,7 +83,7 @@ fn resolve_split_px(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum SplitterEvent {
+pub(crate) enum SplitterEvent {
     None,
     Drag(f32),
     Reset,
@@ -92,7 +92,7 @@ enum SplitterEvent {
 /// Draw a sleek DAW-style draggable splitter handle along a panel seam.
 /// `horizontal == false` draws a vertical bar (resizes left/right width);
 /// `horizontal == true` draws a horizontal bar (resizes top/bottom height).
-fn panel_splitter(
+pub(crate) fn panel_splitter(
     ui: &mut Ui,
     app: &mut App,
     id_salt: &'static str,

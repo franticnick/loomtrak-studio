@@ -55,11 +55,27 @@ API restructuring.
     (`tools/` and `schemas/` submodules).
   - Shrunk `App` and moved per-screen state/action handlers into
     `src/ui/app/screens/` plus feature-owned modal handlers.
+- **Resizable Layer Preview & shared curved-envelope editing (`src/model/curve.rs`, `src/ui_gpu/curve_editor.rs`, `src/model/patch.rs`, `src/engine/tables.rs`, `src/project.rs`, `src/agent_api/**`, `src/ui_gpu/screens/instrument.rs`, `src/ui_gpu/dialogs/routing.rs`, `src/ui/settings.rs`):**
+  - The F3 **LAYER PREVIEW** panel can be resized by dragging the seam above
+    it; double-clicking the seam resets the height, persisted in settings.
+  - Extracted shared curve tension/bending, freehand curve fitting, sampled
+    curve rendering and hit-testing from the Routing Automation canvas into
+    reusable model/UI helpers; Routing Automation now uses them.
+  - Instrument **VOL/PAN** envelopes now support curved segments: drag a
+    segment line or midpoint diamond to bend tension, double-click a curved
+    segment to reset it to linear, and **Ctrl+drag** to draw a freehand curve
+    fitted into editable points. Curves are evaluated during playback, stored
+    in the optional `.ltstudio` `ENVC` chunk (omitted when linear), and exposed
+    through MCP `set_instrument_envelope` (`[tick, value, curve]` entries and
+    `curves` array).
+  - Curve fills now use one seamless triangle-strip mesh (shared with Sound Lab
+    waveform fill), eliminating translucent anti-aliasing streak artifacts.
 - **Docs & tests:** updated README, REFERENCE, USER_GUIDE, AI_AND_MCP,
   MIDI_AND_LAUNCHKEY, BUILDING_AND_CLI, context help and release template for
-  dynamic channels, version-1 format, new caps and the 255-instrument field.
-  Suite: **546 tests (423 library unit + 123 UI integration: 90 workflow + 31
-  GPU/headless + 2 LFO)**; `cargo fmt --all -- --check`,
+  dynamic channels, version-1 format, new caps, curved envelopes, resizable
+  preview and the 255-instrument field. Suite: **553 tests (428 library unit +
+  125 UI integration: 90 workflow + 33 GPU/headless + 2 LFO)**;
+  `cargo fmt --all -- --check`,
   `cargo clippy --all-targets --locked -- -D warnings` and
   `cargo test --locked` pass.
 

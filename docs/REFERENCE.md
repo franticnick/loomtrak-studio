@@ -789,10 +789,16 @@ headless screenshots/tests.
   **layer workspace** holds the 16-slot **LAYERS** rack, toolbar and adaptive
   **layer inspector**.
 - **ENVELOPE tab:** click the graph to add a point (envelopes switch on
-  automatically); drag points to edit them. Points stay sorted by tick;
-  `Delete` removes the selected point or right-click removes the hovered point
-  (minimum two points remain). `ON`/`SUS`/`LOOP` toggle flags; `PTS` shows the
-  active point count.
+  automatically); drag points to edit them. Drag a segment line or its midpoint
+  curve diamond to bend that segment's curve tension (-100..=100; shared with
+  the Routing Automation canvas), double-click a curved segment to reset it to
+  linear, or **Ctrl+drag** empty graph space to draw a freehand shape that is
+  fitted into minimal curved segments. Points stay sorted by tick; `Delete`
+  removes the selected point or right-click removes the hovered point (minimum
+  two points remain). Curve tensions drive playback envelope evaluation and are
+  stored in the optional `.ltstudio` `ENVC` chunk (omitted when all segments
+  are linear). `ON`/`SUS`/`LOOP` toggle flags; `PTS` shows the active point
+  count.
 - Piano keys (`Z S X D C V G B H N J M` and `Q 2 W 3 E R 5 T 6 Y 7 U`, with
   `[`/`]` changing octave) preview the selected instrument using the current
   sample map. Hold a key to sustain a looped sample; releasing stops it.
@@ -800,7 +806,8 @@ headless screenshots/tests.
   runs when a note is keyed off (`OFF`/`1`/`Kxx`) during pattern/song playback.
 - **Live layer preview (bottom panel):** shows the selected layer with loop
   region shading, grid, two-tone min/max waveform, frame/loop readout and a
-  yellow playhead. **LMB click/drag on the waveform moves the playhead** (live
+  yellow playhead. Drag the seam above the panel to resize its height
+  (double-click resets; persisted in the settings panel layout). **LMB click/drag on the waveform moves the playhead** (live
   seek while playing, or moves the paused needle when stopped), and `Space` or
   **PLAY/PAUSE [Space]** toggles play/pause from the playhead at C-4; pausing
   leaves the needle in place so Space resumes from there. Clicking any layer
@@ -1375,9 +1382,10 @@ effect memory, follows, jumps/breaks, mute/solo and FX Assist continue to work.
   data, arranger lane matrix, Pattern-editor channel groups (`GRPS`), sidebar
   instrument groups (`IGRP`), optional GRID instruments (`GRDS`), routing/send
   buses/ducking/automation/macros/MIDI learn (`MIXR`), per-song mixer/limiter
-  state (`MIXS`; omitted when neutral), Master FX (`MFX1`), exact mono/stereo
-  long `f32` PCM, hidden SID automation, and Sound Lab generator recipes inline
-  in `PATT`/`INST`. Open it with `F9`, the Open dialog (`.ltstudio` files are
+  state (`MIXS`; omitted when neutral), Master FX (`MFX1`), optional curved
+  envelope tensions (`ENVC`; omitted when linear), exact mono/stereo long `f32`
+  PCM, hidden SID automation, and Sound Lab generator recipes inline in
+  `PATT`/`INST`. Open it with `F9`, the Open dialog (`.ltstudio` files are
   listed), the CLI, or pass it as a GUI argument.
   `Ctrl+S` quick-saves projects natively once the current path ends in
   `.ltstudio`. Legacy formats (XM, MOD, S3M, IT, SID) are converted on load
@@ -1388,7 +1396,7 @@ effect memory, follows, jumps/breaks, mute/solo and FX Assist continue to work.
   automation directly in `PATT` (all preserved natively in `.ltstudio`).
 - **Native `.ltstudio` v1 saving** (`F10` / `Ctrl+S` / `Ctrl+Shift+S`) stores
   `HEAD`/`PATT`/`INST` plus all optional metadata chunks (`GRPS`, `IGRP`, `GRDS`,
-  `CSCL`, `SCAL`, `MFX1`, `MIXR`, `MIXS`) with exact `f32` mono/stereo PCM and
+  `CSCL`, `SCAL`, `MFX1`, `MIXR`, `MIXS`, `ENVC`) with exact `f32` mono/stereo PCM and
   atomic writes. Legacy project versions are not decoded; XM, MOD, S3M, IT and
   SID remain import-only formats, and legacy XM/MOD export writers are not
   included.
@@ -1870,7 +1878,7 @@ stretch so repeated song sections are not mistaken for the loop), or after
 ## Testing and verification
 
 ```bash
-cargo test                 # 546 tests: 423 library unit + 123 UI integration
+cargo test                 # 553 tests: 428 library unit + 125 UI integration
 cargo build --release
 ```
 

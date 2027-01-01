@@ -8,13 +8,16 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use crate::engine::{Engine, MAX_CHANNEL_VOLUME};
 use crate::master_fx::{synced_delay_ms, DELAY_DIV_LABELS};
 use crate::model::{
-    apply_automation_curve, channel_fx_stage_label, sanitize_channel_fx_order, AutomationLane,
-    AutomationParam, AutomationPoint, MidiTarget, Module, DEFAULT_CHANNEL_FX_ORDER, DUCK_OFF,
-    FX_STAGE_COUNT, FX_STAGE_DRIVE, FX_STAGE_DUCK, FX_STAGE_EQ, FX_STAGE_HPF, FX_STAGE_LPF,
-    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_MACROS,
+    apply_curve_tension, bend_curve_for_drag, channel_fx_stage_label, sanitize_channel_fx_order,
+    simplify_curve_points, AutomationLane, AutomationParam, AutomationPoint, MidiTarget, Module,
+    DEFAULT_CHANNEL_FX_ORDER, DUCK_OFF, FX_STAGE_COUNT, FX_STAGE_DRIVE, FX_STAGE_DUCK, FX_STAGE_EQ,
+    FX_STAGE_HPF, FX_STAGE_LPF, MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_MACROS,
 };
 use crate::ui::app::{Action, App, RoutingState, ROUTING_TABS};
 use crate::ui::shared::{routing_knob_range, routing_knob_value, set_routing_knob_value};
+use crate::ui_gpu::curve_editor::{
+    append_curve_segment, curve_segment_midpoint, draw_curve_diamond, draw_curve_fill,
+};
 use crate::ui_gpu::theme::{font_mono, font_ui, font_ui_bold, mapped, mix, Palette};
 use crate::ui_gpu::widgets::{bevel_button, rotary_knob_ex};
 
@@ -88,103 +91,22 @@ fn ensure_auto_lane(
     Some(module.automation.len() - 1)
 }
 
-/// Find the best segment curve tension (`-100..=100`) fitting `samples` between
-/// `a` and `b`, returning `(best_curve, max_abs_error)`.
-fn best_fit_curve(samples: &[(u32, u8)], a: (u32, u8), b: (u32, u8)) -> (i8, f32) {
-    if b.0 <= a.0 || a.1 == b.1 || samples.len() <= 2 {
-        return (0, 0.0);
-    }
-    let span = (b.0 - a.0) as f32;
-    let dy = b.1 as f32 - a.1 as f32;
-    let mut best_c = 0i8;
-    let mut best_err = f32::MAX;
-    let mut c = -100i32;
-    while c <= 100 {
-        let mut max_err = 0.0_f32;
-        for &(r, v) in samples {
-            let t = ((r.saturating_sub(a.0)) as f32 / span).clamp(0.0, 1.0);
-            let pred = a.1 as f32 + dy * apply_automation_curve(t, c as i8);
-            let err = (pred - v as f32).abs();
-            if err > max_err {
-                max_err = err;
-            }
-        }
-        if max_err < best_err {
-            best_err = max_err;
-            best_c = c as i8;
-        }
-        c += 5;
-    }
-    (best_c, best_err)
-}
-
-fn fit_curve_recursive(samples: &[(u32, u8)], depth: usize, out: &mut Vec<AutomationPoint>) {
-    if samples.len() <= 1 {
-        return;
-    }
-    let a = samples[0];
-    let b = *samples.last().unwrap();
-    let (best_c, best_err) = best_fit_curve(samples, a, b);
-    if best_err <= 8.0 || depth >= 3 || samples.len() <= 2 {
-        out.push(AutomationPoint {
-            row: a.0,
-            value: a.1,
-            curve: best_c,
-        });
-        return;
-    }
-    // Split at the sample that deviates most from the best single curve.
-    let span = (b.0.saturating_sub(a.0)).max(1) as f32;
-    let dy = b.1 as f32 - a.1 as f32;
-    let mut split_idx = samples.len() / 2;
-    let mut worst = -1.0_f32;
-    for (i, &(r, v)) in samples.iter().enumerate().skip(1).take(samples.len() - 2) {
-        let t = ((r.saturating_sub(a.0)) as f32 / span).clamp(0.0, 1.0);
-        let pred = a.1 as f32 + dy * apply_automation_curve(t, best_c);
-        let err = (pred - v as f32).abs();
-        if err > worst {
-            worst = err;
-            split_idx = i;
-        }
-    }
-    fit_curve_recursive(&samples[..=split_idx], depth + 1, out);
-    fit_curve_recursive(&samples[split_idx..], depth + 1, out);
-}
-
 /// Convert a raw freehand drag gesture into a minimal set of clean curved
-/// `AutomationPoint`s (typically 2 points for a sweep/bow, 3 for an arch/S-curve).
+/// `AutomationPoint`s using the shared curve fitter (typically 2 points for a
+/// sweep/bow, 3 for an arch/S-curve).
 pub(crate) fn simplify_gesture_to_curve_points(raw: &[(u32, u8)]) -> Vec<AutomationPoint> {
     if raw.is_empty() {
         return Vec::new();
     }
-    let mut pts = raw.to_vec();
-    pts.sort_by_key(|p| p.0);
-    let mut dedup: Vec<(u32, u8)> = Vec::with_capacity(pts.len());
-    for (r, v) in pts {
-        if let Some(last) = dedup.last_mut() {
-            if last.0 == r {
-                last.1 = v;
-                continue;
-            }
-        }
-        dedup.push((r, v));
-    }
-    if dedup.len() == 1 {
-        return vec![AutomationPoint {
-            row: dedup[0].0,
-            value: dedup[0].1,
-            curve: 0,
-        }];
-    }
-    let mut out = Vec::with_capacity(6);
-    fit_curve_recursive(&dedup, 0, &mut out);
-    let last = *dedup.last().unwrap();
-    out.push(AutomationPoint {
-        row: last.0,
-        value: last.1,
-        curve: 0,
-    });
-    out
+    let samples: Vec<(f32, f32)> = raw.iter().map(|&(r, v)| (r as f32, v as f32)).collect();
+    simplify_curve_points(&samples, 8.0)
+        .into_iter()
+        .map(|p| AutomationPoint {
+            row: p.x.round().max(0.0) as u32,
+            value: p.y.round().clamp(0.0, 100.0) as u8,
+            curve: p.curve,
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -836,30 +758,26 @@ fn draw_lane_sparkline(p: &egui::Painter, r: Rect, lane: &AutomationLane, col: C
     let min_r = lane.points.first().unwrap().row;
     let max_r = lane.points.last().unwrap().row;
     let span = (max_r.saturating_sub(min_r)).max(16) as f32;
-    let mut pts = Vec::with_capacity(lane.points.len() * 8 + 2);
-    for (i, pt) in lane.points.iter().enumerate() {
-        let tx = (pt.row.saturating_sub(min_r) as f32 / span).clamp(0.0, 1.0);
-        let ty = (100.0 - pt.value.min(100) as f32) / 100.0;
-        pts.push(Pos2::new(
+    let map = |row: f32, val: f32| -> Pos2 {
+        let tx = ((row - min_r as f32) / span).clamp(0.0, 1.0);
+        let ty = (100.0 - val.clamp(0.0, 100.0)) / 100.0;
+        Pos2::new(
             r.min.x + 2.0 + tx * (r.width() - 4.0),
             r.min.y + 2.0 + ty * (r.height() - 4.0),
-        ));
-        if let Some(next) = lane.points.get(i + 1) {
-            if pt.curve != 0 {
-                for s in 1..8 {
-                    let t = s as f32 / 8.0;
-                    let shaped = apply_automation_curve(t, pt.curve);
-                    let row = pt.row as f32 + (next.row as f32 - pt.row as f32) * t;
-                    let val = pt.value as f32 + (next.value as f32 - pt.value as f32) * shaped;
-                    let stx = ((row - min_r as f32) / span).clamp(0.0, 1.0);
-                    let sty = (100.0 - val.clamp(0.0, 100.0)) / 100.0;
-                    pts.push(Pos2::new(
-                        r.min.x + 2.0 + stx * (r.width() - 4.0),
-                        r.min.y + 2.0 + sty * (r.height() - 4.0),
-                    ));
-                }
-            }
+        )
+    };
+    let mut pts = Vec::with_capacity(lane.points.len() * 8 + 2);
+    if let Some(first) = lane.points.first() {
+        pts.push(map(first.row as f32, first.value as f32));
+    }
+    for pair in lane.points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let pa = map(a.row as f32, a.value as f32);
+        let pb = map(b.row as f32, b.value as f32);
+        if (pb.x - pa.x).abs() < 0.01 {
+            continue;
         }
+        append_curve_segment(&mut pts, pa, pb, a.curve);
     }
     if pts.len() == 1 {
         let y = pts[0].y;
@@ -1096,7 +1014,7 @@ fn draw_interactive_automation_canvas(
             }
             for s in 1..=samples {
                 let t = s as f32 / samples as f32;
-                let shaped = apply_automation_curve(t, a.curve);
+                let shaped = apply_curve_tension(t, a.curve);
                 let row = a.row as f32 + (b.row as f32 - a.row as f32) * t;
                 if row < view_min as f32 - 0.5 || row > view_max as f32 + 0.5 {
                     continue;
@@ -1105,11 +1023,11 @@ fn draw_interactive_automation_canvas(
                 pts.push(map_f(row, val));
             }
             if b.row > a.row {
-                let shaped_mid = apply_automation_curve(0.5, a.curve);
                 let mid_row = a.row as f32 + (b.row as f32 - a.row as f32) * 0.5;
                 if mid_row >= view_min as f32 && mid_row <= view_max as f32 {
-                    let mid_val = a.value as f32 + (b.value as f32 - a.value as f32) * shaped_mid;
-                    seg_midpoints.push((i, map_f(mid_row, mid_val)));
+                    let mp =
+                        curve_segment_midpoint(map(a.row, a.value), map(b.row, b.value), a.curve);
+                    seg_midpoints.push((i, mp));
                 }
             }
         }
@@ -1120,14 +1038,13 @@ fn draw_interactive_automation_canvas(
 
         // Subtle shaded area under segments.
         let fill_col = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 32);
-        for seg in pts.windows(2) {
-            let (a, b) = (seg[0], seg[1]);
-            plot_p.add(egui::Shape::convex_polygon(
-                vec![Pos2::new(a.x, plot.max.y), a, b, Pos2::new(b.x, plot.max.y)],
-                fill_col,
-                Stroke::NONE,
-            ));
-        }
+        draw_curve_fill(
+            p,
+            &pts,
+            plot.max.y,
+            fill_col,
+            plot.expand2(Vec2::new(2.0, 2.0)),
+        );
         plot_p.add(egui::Shape::line(pts, Stroke::new(2.0_f32, col)));
     }
 
@@ -1163,7 +1080,7 @@ fn draw_interactive_automation_canvas(
                 let (a, b) = (pair[0], pair[1]);
                 if b.row > a.row && cur_row >= a.row && cur_row <= b.row {
                     let t = ((cur_row - a.row) as f32 / (b.row - a.row) as f32).clamp(0.0, 1.0);
-                    let shaped = apply_automation_curve(t, a.curve);
+                    let shaped = apply_curve_tension(t, a.curve);
                     let val = a.value as f32 + (b.value as f32 - a.value as f32) * shaped;
                     let cy = map_f(cur_row as f32, val).y;
                     if (pos.y - cy).abs() <= 12.0 {
@@ -1184,16 +1101,10 @@ fn draw_interactive_automation_canvas(
         }
         if let Some(pair) = lane.points.get(si..si + 2) {
             let (a, b) = (pair[0], pair[1]);
-            let px_span = (map(b.row, b.value).x - map(a.row, a.value).x).abs();
-            let samples = ((px_span / 2.0).ceil() as usize).clamp(24, 128);
-            let mut seg_pts = Vec::with_capacity(samples + 1);
-            for s in 0..=samples {
-                let t = s as f32 / samples as f32;
-                let shaped = apply_automation_curve(t, a.curve);
-                let row = a.row as f32 + (b.row as f32 - a.row as f32) * t;
-                let val = a.value as f32 + (b.value as f32 - a.value as f32) * shaped;
-                seg_pts.push(map_f(row, val));
-            }
+            let pa = map(a.row, a.value);
+            let pb = map(b.row, b.value);
+            let mut seg_pts = vec![pa];
+            append_curve_segment(&mut seg_pts, pa, pb, a.curve);
             plot_p.add(egui::Shape::line(seg_pts, Stroke::new(2.6_f32, pal.yellow)));
         }
     }
@@ -1204,21 +1115,17 @@ fn draw_interactive_automation_canvas(
         let is_hov = hovered_seg == Some(si);
         if is_hov || curve != 0 {
             let d = if is_hov { 5.0 } else { 3.5 };
-            let diamond = vec![
-                Pos2::new(mp.x, mp.y - d),
-                Pos2::new(mp.x + d, mp.y),
-                Pos2::new(mp.x, mp.y + d),
-                Pos2::new(mp.x - d, mp.y),
-            ];
-            p.add(egui::Shape::convex_polygon(
-                diamond,
+            draw_curve_diamond(
+                p,
+                mp,
+                d,
                 if is_hov {
                     pal.yellow
                 } else {
                     mix(pal.black, col, 0.7)
                 },
                 Stroke::new(1.0_f32, pal.white),
-            ));
+            );
         }
     }
 
@@ -1496,9 +1403,7 @@ fn draw_interactive_automation_canvas(
                             rising,
                         } => {
                             let dy = pos.y - start_y;
-                            let sign = if rising { 1.0 } else { -1.0 };
-                            let new_curve = ((start_curve as f32 - dy * 1.2 * sign).round() as i32)
-                                .clamp(-100, 100) as i8;
+                            let new_curve = bend_curve_for_drag(start_curve, dy, rising);
                             let mut changed_now = false;
                             if let Some(li) = lane_idx {
                                 let arc = Arc::clone(&app.engine);

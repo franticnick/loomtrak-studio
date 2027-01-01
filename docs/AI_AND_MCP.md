@@ -154,7 +154,7 @@ for headless editing.
 | | `set_layer_type` | Convert a layer's type (`synth`/`drum`/`fx`/`sid`/`acid`/`audio`) with optional preset/params/path while keeping layer metadata; one undo step or `dry_run` |
 | | `remove_layer` | Remove one 0-based layer and remap `sample_map` (points to layer 0, higher indices decrement); one undo step or `dry_run` |
 | | `apply_motion_recipe` | Higher-level motion recipes: `arpeggio` (`0xy` chord/intervals), `vibrato` (`4xy` speed/depth), `pitch_slide` (`1xx`/`2xx` or `style:"tone"` `3xx`), `filter_curve`/`pwm_curve` (song-row automation lane shapes `sine`/`triangle`/`saw_up`/`saw_down`/`square`/`steps`/`random`); one undo step or `dry_run` |
-| | `set_instrument_envelope` | Set `vol_env`/`pan_env` breakpoints, sustain/loop flags & vibrato |
+| | `set_instrument_envelope` | Set `vol_env`/`pan_env` breakpoints (`[tick, value]` or `[tick, value, curve]`), per-segment `curves` tensions (-100..=100), sustain/loop flags & vibrato |
 | | `set_loom3_params` | Tune LOOM3 waveform, tuning, cutoff, resonance, env mod, decay, accent, drive plus extended pre-drive, filter attack, amp decay/release, slide time, key tracking, accent decay, pulse width and sub level |
 | | `set_sid_patch` | Edit a live ChipTune/SID patch: a legacy instrument patch, or a SID generator layer via `layer:<index>` (or the first SID layer when omitted); accepts full SID fields incl. `legato`/`ring_mod`/`sync`/`mod_pitch` |
 | | `set_grid_column_instrument` | Change a GRID column's default instrument (remaps existing hits from the old default instrument on that channel); accepts decimal slots or UI hex like `"0D"`; one undo step or `dry_run` |

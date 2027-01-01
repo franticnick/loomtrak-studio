@@ -40,6 +40,7 @@ fn period_tables() {
 fn envelope_sustain_and_loop() {
     let env = Envelope {
         points: vec![(0, 64), (5, 32), (10, 64)],
+        curves: Vec::new(),
         sustain: 1,
         loop_start: 0,
         loop_end: 2,
@@ -57,6 +58,37 @@ fn envelope_sustain_and_loop() {
     let rel: Vec<i32> = (0..7).map(|_| eval_envelope(&env, &mut st, true)).collect();
     // After key-off it moves through the loop.
     assert!(rel.iter().any(|&v| v > 32));
+}
+
+#[test]
+fn curved_envelope_uses_shared_curve_tension() {
+    let rising = Envelope {
+        points: vec![(0, 0), (10, 64)],
+        curves: vec![100, 0],
+        sustain: 0,
+        loop_start: 0,
+        loop_end: 1,
+        flags: 0x01,
+    };
+    let mut st = EnvEval { tick: -1, pos: 0 };
+    let up: Vec<i32> = (0..11)
+        .map(|_| eval_envelope(&rising, &mut st, false))
+        .collect();
+    assert_eq!(up[0], 0);
+    assert_eq!(up[10], 64);
+    assert!(up[5] > 32, "positive tension eases out: {up:?}");
+
+    let falling = Envelope {
+        curves: vec![-100, 0],
+        ..rising
+    };
+    let mut st = EnvEval { tick: -1, pos: 0 };
+    let down: Vec<i32> = (0..11)
+        .map(|_| eval_envelope(&falling, &mut st, false))
+        .collect();
+    assert_eq!(down[0], 0);
+    assert_eq!(down[10], 64);
+    assert!(down[5] < 32, "negative tension eases in: {down:?}");
 }
 
 fn row_preview_module() -> Module {

@@ -150,11 +150,17 @@ pub(super) fn eval_envelope(env: &Envelope, st: &mut EnvEval, key_off: bool) -> 
         st.pos = seg;
         let (x0, y0) = pts[seg];
         let (x1, y1) = pts[seg + 1];
+        let curve = env.curve_at(seg);
         if x1 <= x0 {
             value = y1 as i32;
-        } else {
+        } else if curve == 0 {
             let dy = y1 as i32 - y0 as i32;
             value = y0 as i32 + (dy * (t - x0 as i32)) / (x1 as i32 - x0 as i32);
+        } else {
+            let norm = (t - x0 as i32) as f32 / (x1 as i32 - x0 as i32) as f32;
+            let shaped = apply_curve_tension(norm, curve);
+            let dy = y1 as i32 - y0 as i32;
+            value = (y0 as i32 as f32 + dy as f32 * shaped).round() as i32;
         }
     }
     value.clamp(0, 64)

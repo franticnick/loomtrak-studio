@@ -178,7 +178,7 @@ pub(crate) static INSTRUMENT_BLOCKS: &[HelpBlock] = &[
 pub(crate) static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Tabs/deck/F1; F3 Layers; F4 GRID; double-click a layer to edit."),
     i("Instrument bar", "INS xx/FF, < >, name and Rename INS; New INS, Dup INS and Starter Kit act on the instrument."),
-    i("Envelope graph", "ENVELOPE tab: VOL/PAN select, ON/SUS/LOOP flags; click adds a point, drag moves, right-click deletes."),
+    i("Envelope graph", "VOL/PAN, ON/SUS/LOOP; click adds, drag pts/curves, Ctrl+drag draws, R-click deletes."),
     i("Fields & vibrato", "SUS/LPS/LPE/fadeout fields plus VIB waveform, sweep, depth, rate. PgUp/PgDn switch ENVELOPE/MAP tabs."),
     i("Sample map", "MAP tab: 96-note map, rows C-0..B-7. Click cycles layers, drag paints selected, MAP ALL maps all notes."),
     i("Layers & toolbar", "16 mixed layers (AU/SY/DR/FX/SD/L3): click preview, 2x edit. Toolbar: New (types or Record), Import, Record, Name, Dup Layer, Delete, To New INS."),
@@ -219,11 +219,11 @@ pub(crate) static INSTRUMENT_DETAILS: &[HelpDetail] = &[
         tip: "Instrument names persist in projects and export with XM/MOD as supported.",
     },
     HelpDetail {
-        body: "The ENVELOPE tab edits the whole instrument. VOL/PAN choose which envelope the graph edits, ON enables it, SUS marks the sustain point and LOOP enables looping. Click empty graph space to add a point (up to 12), drag a point to move it, and click to select. Delete or right-click removes a point when more than two remain; the S marker identifies sustain.",
+        body: "The ENVELOPE tab edits the whole instrument: VOL/PAN choose the envelope, ON enables it, SUS/LOOP set sustain/loop. Click adds a point (max 12); drag points to move, drag a segment line or diamond to bend its curve, double-click a segment to linearize, Ctrl+drag draws a fitted curve, and Delete/right-click removes (min 2). The S marker is sustain.",
         steps: &[
             "Open ENVELOPE (click the tab or press PgUp/PgDn) and choose VOL or PAN.",
-            "Toggle ON/SUS/LOOP flags as needed, then click a point or the graph.",
-            "Drag points to shape time/level; press Delete or right-click to remove a selected point.",
+            "Toggle ON/SUS/LOOP as needed, then click the graph to add points.",
+            "Drag points or curve segments; Ctrl+drag draws; Delete/right-click removes.",
         ],
         tip: "Envelope edits apply to the whole instrument and are undoable.",
     },
@@ -265,7 +265,7 @@ pub(crate) static INSTRUMENT_DETAILS: &[HelpDetail] = &[
         tip: "Mix fields (VOL/PAN/REL) and loop bounds belong to the selected layer.",
     },
     HelpDetail {
-        body: "The layer preview strip draws the selected waveform, loop shade and yellow playhead. LMB click or drag moves the playhead (seeking live while playing, otherwise moving the paused needle). Space or PLAY toggles play/pause from the playhead. EDIT [Enter] opens the layer editor (audio -> Sample editor; generated/SID -> Sound Lab). Piano keys audition.",
+        body: "The layer preview strip draws the waveform, loop shade and yellow playhead. Drag the seam above it to resize the preview (double-click resets). LMB click or drag moves the playhead (live seek while playing, else paused needle). Space or PLAY toggles play/pause. EDIT [Enter] opens the layer editor (audio -> Sample editor; generated/SID -> Sound Lab). Piano keys audition.",
         steps: &[
             "Click or drag the waveform with LMB to move the playhead.",
             "Press Space or click PLAY/PAUSE to play or pause at the playhead.",

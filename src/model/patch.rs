@@ -13,6 +13,9 @@ pub enum EnvelopeFlag {
 pub struct Envelope {
     /// Up to 12 points: (tick, value). Values are 0..=64.
     pub points: Vec<(u16, u16)>,
+    /// Optional per-point segment curve tension (`-100..=100`, `0` = linear)
+    /// leaving each point, parallel to `points`. Empty/all-zero means linear.
+    pub curves: Vec<i8>,
     pub sustain: u8,
     pub loop_start: u8,
     pub loop_end: u8,
@@ -36,13 +39,79 @@ impl Envelope {
         self.points.len().min(MAX_ENVELOPE_POINTS)
     }
 
+    /// Segment curve tension leaving point `idx` (`0` = linear).
+    pub fn curve_at(&self, idx: usize) -> i8 {
+        self.curves.get(idx).copied().unwrap_or(0)
+    }
+
+    /// True when any segment has a non-linear curve tension.
+    pub fn has_curves(&self) -> bool {
+        self.curves.iter().any(|&c| c != 0)
+    }
+
+    /// Keep `curves` parallel to `points` (normalizing all-zero vectors to
+    /// empty so linear envelopes stay equal to their default representation).
+    pub fn sync_curves(&mut self) {
+        self.points.truncate(MAX_ENVELOPE_POINTS);
+        let n = self.points.len();
+        self.curves.truncate(n);
+        for c in &mut self.curves {
+            *c = (*c).clamp(-100, 100);
+        }
+        if self.curves.iter().all(|&c| c == 0) {
+            self.curves.clear();
+        } else if self.curves.len() < n {
+            self.curves.resize(n, 0);
+        }
+    }
+
+    /// Set the curve tension leaving point `idx`.
+    pub fn set_curve(&mut self, idx: usize, curve: i8) {
+        if idx >= self.points.len() {
+            return;
+        }
+        self.sync_curves();
+        self.curves.resize(self.points.len(), 0);
+        self.curves[idx] = curve.clamp(-100, 100);
+        self.sync_curves();
+    }
+
+    /// Insert a point in tick order, keeping its curve aligned; returns its index.
+    pub fn insert_point(&mut self, tick: u16, value: u16, curve: i8) -> usize {
+        self.sync_curves();
+        if self.points.len() >= MAX_ENVELOPE_POINTS {
+            return self.points.len();
+        }
+        self.curves.resize(self.points.len(), 0);
+        let idx = self.points.partition_point(|p| p.0 < tick);
+        self.points.insert(idx, (tick, value));
+        self.curves.insert(idx, curve.clamp(-100, 100));
+        self.sync_curves();
+        idx
+    }
+
+    /// Remove a point together with its curve; returns true when removed.
+    pub fn remove_point(&mut self, idx: usize) -> bool {
+        if idx >= self.points.len() {
+            return false;
+        }
+        self.sync_curves();
+        self.curves.resize(self.points.len(), 0);
+        self.points.remove(idx);
+        self.curves.remove(idx);
+        self.sync_curves();
+        true
+    }
+
     /// Ensure an envelope is always in a valid, editable state for the UI.
     pub fn normalized(&self) -> Envelope {
         let mut e = self.clone();
         e.points.truncate(MAX_ENVELOPE_POINTS);
         if e.points.is_empty() {
             e.points = vec![(0, 64), (63, 48)];
+            e.curves.clear();
         }
+        e.sync_curves();
         let last = e.points.len() as u8 - 1;
         e.sustain = e.sustain.min(last);
         e.loop_start = e.loop_start.min(last);

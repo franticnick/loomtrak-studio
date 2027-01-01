@@ -16,7 +16,7 @@ use crate::master_fx::master_fx_presets;
 use crate::model::{
     note_in_scale_mask, snap_note_to_mask, transpose_note_in_scale_mask, ChannelGroup, Envelope,
     EnvelopeFlag, InstrumentGroup, LoopType, Sample, Vibrato, FX_ARPEGGIO, FX_EXTENDED,
-    MAX_INSTRUMENTS, MAX_PATTERNS, MAX_ROWS, NOTE_OFF,
+    MAX_ENVELOPE_POINTS, MAX_INSTRUMENTS, MAX_PATTERNS, MAX_ROWS, NOTE_OFF,
 };
 use crate::music_theory::{
     invert_note_diatonic, parse_degree_json, parse_root_arg, resolve_scale_from_args,
@@ -1648,16 +1648,33 @@ pub(crate) fn apply_note_delay(cell: &mut crate::model::Cell, delay: u8) -> Opti
 fn apply_envelope_json(env: &mut Envelope, v: &Json) -> Result<(), String> {
     if let Some(pts) = v.get("points").and_then(Json::as_array) {
         let mut new_pts = Vec::with_capacity(pts.len().min(12));
+        let mut new_curves = Vec::with_capacity(pts.len().min(12));
         for item in pts.iter().take(12) {
             if let Some(pair) = item.as_array() {
                 if pair.len() >= 2 {
                     let tick = pair[0].as_u64().unwrap_or(0).min(32_767) as u16;
                     let val = pair[1].as_u64().unwrap_or(0).min(64) as u16;
+                    let curve = pair
+                        .get(2)
+                        .and_then(Json::as_i64)
+                        .unwrap_or(0)
+                        .clamp(-100, 100) as i8;
                     new_pts.push((tick, val));
+                    new_curves.push(curve);
                 }
             }
         }
         env.points = new_pts;
+        env.curves = new_curves;
+        env.sync_curves();
+    }
+    if let Some(curves) = v.get("curves").and_then(Json::as_array) {
+        env.curves = curves
+            .iter()
+            .take(MAX_ENVELOPE_POINTS)
+            .map(|c| c.as_i64().unwrap_or(0).clamp(-100, 100) as i8)
+            .collect();
+        env.sync_curves();
     }
     if let Some(s) = v.get("sustain").and_then(Json::as_u64) {
         env.sustain = (s as usize).min(env.points.len().saturating_sub(1)) as u8;
@@ -1709,6 +1726,9 @@ fn envelope_to_json(env: &Envelope) -> Json {
         .iter()
         .map(|&(t, v)| Json::Array(vec![Json::int(t as i64), Json::int(v as i64)]))
         .collect();
+    let curves: Vec<Json> = (0..env.points.len())
+        .map(|i| Json::int(env.curve_at(i) as i64))
+        .collect();
     Json::obj(vec![
         ("enabled", Json::Bool(env.enabled())),
         ("sustain_enabled", Json::Bool(env.sustain_enabled())),
@@ -1717,6 +1737,7 @@ fn envelope_to_json(env: &Envelope) -> Json {
         ("loop_start", Json::int(env.loop_start as i64)),
         ("loop_end", Json::int(env.loop_end as i64)),
         ("points", Json::Array(pts)),
+        ("curves", Json::Array(curves)),
     ])
 }
 
@@ -1739,7 +1760,7 @@ mod tests {
             .call_tool(
                 "set_instrument_envelope",
                 &Json::parse(
-                    r#"{"slot":1,"vol_env":{"enabled":true,"points":[[0,0],[12,64],[40,32],[80,0]],"sustain_enabled":true,"sustain":2},"vibrato":{"kind":0,"depth":4,"rate":12,"sweep":8}}"#,
+                    r#"{"slot":1,"vol_env":{"enabled":true,"points":[[0,0,70],[12,64],[40,32],[80,0]],"sustain_enabled":true,"sustain":2},"vibrato":{"kind":0,"depth":4,"rate":12,"sweep":8}}"#,
                 )
                 .unwrap(),
             )
@@ -1755,6 +1776,32 @@ mod tests {
                 .and_then(|v| v.get("depth"))
                 .and_then(Json::as_i64),
             Some(4)
+        );
+        assert_eq!(s.module.instruments[0].vol_env.curve_at(0), 70);
+        assert_eq!(
+            env.get("vol_env")
+                .and_then(|e| e.get("curves"))
+                .and_then(Json::as_array)
+                .and_then(|c| c.first())
+                .and_then(Json::as_i64),
+            Some(70)
+        );
+        // Explicit curves array overrides/sets segment tensions.
+        let curved = s
+            .call_tool(
+                "set_instrument_envelope",
+                &Json::parse(r#"{"slot":1,"vol_env":{"points":[[0,64],[16,0]],"curves":[-80,0]}}"#)
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            curved
+                .get("vol_env")
+                .and_then(|e| e.get("curves"))
+                .and_then(Json::as_array)
+                .and_then(|c| c.first())
+                .and_then(Json::as_i64),
+            Some(-80)
         );
 
         // 2. Euclidean + transpose + clone_pattern + resize.

@@ -1508,10 +1508,12 @@ fn sanitize_envelope(env: &Envelope) -> Envelope {
         prev_tick = p.0;
         p.1 = p.1.min(64);
     }
+    e.sync_curves();
     if e.points.is_empty() {
         e.sustain = 0;
         e.loop_start = 0;
         e.loop_end = 0;
+        e.curves.clear();
     } else {
         let last = (e.points.len() - 1) as u8;
         e.sustain = e.sustain.min(last);

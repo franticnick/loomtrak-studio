@@ -591,6 +591,7 @@ fn parse_envelope(
     }
     Envelope {
         points,
+        curves: Vec::new(),
         sustain,
         loop_start,
         loop_end,

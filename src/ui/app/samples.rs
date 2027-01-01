@@ -264,6 +264,7 @@ impl App {
                     EnvKind::Pan => 32,
                 };
                 env.points = vec![(0, center), (63, center)];
+                env.curves.clear();
             }
             env.flags ^= flag;
             if env.loop_start as usize >= env.points.len() {
@@ -275,8 +276,8 @@ impl App {
             if env.loop_end < env.loop_start {
                 env.loop_end = env.loop_start;
             }
-            ins.vol_env.points.truncate(MAX_ENVELOPE_POINTS);
-            ins.pan_env.points.truncate(MAX_ENVELOPE_POINTS);
+            ins.vol_env.sync_curves();
+            ins.pan_env.sync_curves();
             eng.module.modified = true;
             changed = true;
         }

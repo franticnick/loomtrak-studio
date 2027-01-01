@@ -520,3 +520,38 @@ fn instrument_labels_use_two_hex_digits() {
     let empty = Cell::default();
     assert_eq!(empty.instrument_label(), ['.', '.']);
 }
+
+#[test]
+fn envelope_curves_stay_aligned_across_point_edits() {
+    let mut env = Envelope {
+        points: vec![(0, 64), (10, 32), (20, 0)],
+        curves: vec![40, -20, 0],
+        sustain: 1,
+        loop_start: 0,
+        loop_end: 2,
+        flags: 0x01,
+    };
+    env.sync_curves();
+    assert_eq!(env.curve_at(0), 40);
+    assert_eq!(env.curve_at(1), -20);
+    assert_eq!(env.curve_at(2), 0);
+
+    let idx = env.insert_point(5, 48, 15);
+    assert_eq!(idx, 1);
+    assert_eq!(env.points[1], (5, 48));
+    assert_eq!(env.curve_at(0), 40);
+    assert_eq!(env.curve_at(1), 15);
+    assert_eq!(env.curve_at(2), -20);
+    assert_eq!(env.curve_at(3), 0);
+
+    assert!(env.remove_point(1));
+    assert_eq!(env.points, vec![(0, 64), (10, 32), (20, 0)]);
+    assert_eq!(env.curve_at(0), 40);
+    assert_eq!(env.curve_at(1), -20);
+
+    env.set_curve(0, 0);
+    env.set_curve(1, 0);
+    env.sync_curves();
+    assert!(!env.has_curves());
+    assert!(env.curves.is_empty());
+}

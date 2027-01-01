@@ -29,6 +29,8 @@ pub struct PanelLayout {
     pub sidebar_ins_h: Option<u16>,
     /// Sidebar INSPECTOR height as a fraction of sidebar height (per-mille).
     pub sidebar_insp_h: Option<u16>,
+    /// F3 Instrument screen Layer Preview height as a fraction of screen height (per-mille).
+    pub instrument_preview_h: Option<u16>,
 }
 
 impl PanelLayout {
@@ -39,6 +41,7 @@ impl PanelLayout {
             && self.deck_mod_w.is_none()
             && self.sidebar_ins_h.is_none()
             && self.sidebar_insp_h.is_none()
+            && self.instrument_preview_h.is_none()
     }
 }
 
@@ -178,6 +181,9 @@ impl Settings {
                 "panel_sidebar_insp_h" if !value.is_empty() => {
                     settings.panel_layout.sidebar_insp_h = parse_permille(value);
                 }
+                "panel_instrument_preview_h" if !value.is_empty() => {
+                    settings.panel_layout.instrument_preview_h = parse_permille(value);
+                }
                 // Unknown keys belong to another build; skip them.
                 _ => continue,
             }
@@ -253,6 +259,9 @@ impl Settings {
         }
         if let Some(v) = self.panel_layout.sidebar_insp_h {
             push(&mut out, "panel_sidebar_insp_h", &v.to_string());
+        }
+        if let Some(v) = self.panel_layout.instrument_preview_h {
+            push(&mut out, "panel_instrument_preview_h", &v.to_string());
         }
         for bookmark in &self.bookmarks {
             push(&mut out, "bookmark", &bookmark.to_string_lossy());
@@ -342,6 +351,7 @@ mod tests {
                 deck_mod_w: Some(260),
                 sidebar_ins_h: Some(410),
                 sidebar_insp_h: Some(240),
+                instrument_preview_h: Some(160),
             },
         }
     }

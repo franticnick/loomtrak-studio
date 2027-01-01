@@ -700,8 +700,10 @@ snapshot.
   INS**, **Dup INS** and **Starter Kit**), a left **INSTRUMENT** panel with
   **ENVELOPE** and **MAP** tabs, a right **layer workspace** (16-slot vertical
   **LAYERS** list, action toolbar and adaptive **layer inspector**), and the
-  **LAYER PREVIEW** strip at the bottom. `PgUp`/`PgDn` switch the ENVELOPE and
-  MAP tabs; the instrument bar controls stay separate from layer editing.
+  **LAYER PREVIEW** strip at the bottom. Drag the seam above the strip to
+  resize its height (double-click the seam resets; saved in settings).
+  `PgUp`/`PgDn` switch the ENVELOPE and MAP tabs; the instrument bar controls
+  stay separate from layer editing.
 - 255 instrument slots (displayed in hex `01`–`FF`); `Ctrl+Up/Down`, the
   instrument bar `<` / `>` buttons, or clicking/wheeling the sidebar
   **INSTRUMENTS** list change instrument; clicking a sidebar instrument row
@@ -739,8 +741,12 @@ snapshot.
   EDIT without REC just auditions. The sustain pedal (CC64) holds released notes
   and delays live note-offs.
 - **Envelopes (ENVELOPE tab):** `VOL` / `PAN` select the envelope; click the
-  graph to add a point (envelope switches on), drag points to move them, and
-  `Delete` or right-click removes a point (two points minimum). `ON`, `SUS`,
+  graph to add a point (envelope switches on), drag points to move them, drag a
+  segment line or midpoint diamond to bend its curve tension (double-click the
+  segment to reset linear), and **Ctrl+drag** empty graph space to draw a
+  fitted curved envelope. `Delete` or right-click removes a point (two points
+  minimum). Curved segment tensions are evaluated during playback and saved in
+  `.ltstudio` (`ENVC`). `ON`, `SUS`,
   `LOOP` toggle flags. With no field selected, `Shift+V`/`Shift+P` select the
   envelope and `Shift+E`/`Shift+S`/`Shift+L` toggle On/Sustain/Loop. Numeric
   fields below the graph edit sustain/loop points, fadeout, and vibrato
@@ -932,7 +938,7 @@ snapshot.
   When adding a later sample layer to an instrument, the status reminds you to
   map notes via the **MAP** tab or **MAP ALL**. Create, Apply, Save As New, Add
   Layer/Add Sample and edits are undoable with the global undo/redo history.
-- The bottom **LAYER PREVIEW** panel is a live audition view: **LMB click/drag on the waveform moves the playhead** (seeking live while playing, or moving the paused needle), and **Space**/**PLAY/PAUSE [Space]** toggles play/pause from the playhead. The loop region is shaded and the readout shows the frame/percent. The **SAMPLE STATS** strip in the Sample child editor lists frames/duration, peak/RMS/DC, zero crossings, loop and selection details; **BACK [F3]** returns to the `LAYERS` list.
+- The bottom **LAYER PREVIEW** panel is a live audition view: drag the seam above it to resize the panel (double-click resets; persisted in settings); **LMB click/drag on the waveform moves the playhead** (seeking live while playing, or moving the paused needle), and **Space**/**PLAY/PAUSE [Space]** toggles play/pause from the playhead. The loop region is shaded and the readout shows the frame/percent. The **SAMPLE STATS** strip in the Sample child editor lists frames/duration, peak/RMS/DC, zero crossings, loop and selection details; **BACK [F3]** returns to the `LAYERS` list.
 
 ### Instrument groups (INSTRUMENTS sidebar)
 
