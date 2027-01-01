@@ -74,11 +74,27 @@ pub enum AudioEvent {
     Recovered(String),
 }
 
-/// Liveness of one running stream, shared with its error callback. CPAL
-/// calls the callback once from the audio thread and then stops feeding the
-/// device, so the stream must be rebuilt rather than resumed.
+/// Liveness of one running stream, shared with its error callback. Fatal
+/// backend errors end the stream and require a rebuild; transient errors
+/// such as buffer underruns are recovered by CPAL itself and must not tear
+/// the stream down.
 #[derive(Clone, Default)]
 struct StreamHealth(Arc<HealthInner>);
+
+/// Whether a CPAL stream error requires rebuilding the stream.
+///
+/// `Xrun` is a missed audio callback deadline: CPAL's ALSA/CoreAudio/etc.
+/// backends recover the stream in place, so rebuilding would only turn a
+/// brief glitch into a full second of silence. `RealtimeDenied` only reports
+/// refused thread-priority promotion, and `DeviceChanged` means CPAL already
+/// rerouted the default device; both leave the stream usable.
+fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind;
+    !matches!(
+        kind,
+        ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged
+    )
+}
 
 #[derive(Default)]
 struct HealthInner {
@@ -605,7 +621,11 @@ fn build_typed<T: OutputSample>(
         .build_output_stream(
             *config,
             move |data: &mut [T], _| fill_stream(data, channels, &engine, &mut temp),
-            move |err| error_health.fail(&err.to_string()),
+            move |err| {
+                if is_fatal_stream_error(err.kind()) {
+                    error_health.fail(&err.to_string());
+                }
+            },
             None,
         )
         .map_err(|e| e.to_string())
@@ -880,6 +900,16 @@ mod tests {
         assert!(audio.devices().is_err());
         assert!(audio.select_device(Some("any")).is_err());
         assert!(!audio.select_device(None).is_ok());
+    }
+
+    #[test]
+    fn transient_stream_errors_do_not_trigger_stream_rebuilds() {
+        assert!(!is_fatal_stream_error(cpal::ErrorKind::Xrun));
+        assert!(!is_fatal_stream_error(cpal::ErrorKind::RealtimeDenied));
+        assert!(!is_fatal_stream_error(cpal::ErrorKind::DeviceChanged));
+        assert!(is_fatal_stream_error(cpal::ErrorKind::DeviceNotAvailable));
+        assert!(is_fatal_stream_error(cpal::ErrorKind::StreamInvalidated));
+        assert!(is_fatal_stream_error(cpal::ErrorKind::HostUnavailable));
     }
 
     #[test]
