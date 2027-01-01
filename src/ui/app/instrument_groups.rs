@@ -50,6 +50,78 @@ impl App {
         );
     }
 
+    /// Mouse-wheel scrolling on the INSTRUMENTS sidebar. Moves selection
+    /// through visible instruments; once selection reaches an edge, remaining
+    /// steps scroll the lane viewport so collapsed group headers above the
+    /// first visible instrument stay reachable.
+    pub fn wheel_instrument_list(&mut self, steps: i32, visible_rows: usize) -> bool {
+        if steps == 0 {
+            return false;
+        }
+        let visible = visible_rows.max(1);
+        let (vis_ins, total_lanes) = {
+            let eng = self.lock();
+            (
+                eng.module.visible_instruments(),
+                eng.module.instrument_lanes().len().max(1),
+            )
+        };
+        if vis_ins.is_empty() {
+            self.set_status("All instruments are collapsed - expand a group header");
+            return true;
+        }
+        let selected_idx = self.current_instrument_number().saturating_sub(1) as usize;
+        let (next_idx, leftover) =
+            if let Some(pos) = vis_ins.iter().position(|&i| i == selected_idx) {
+                let target = (pos as i32 + steps).clamp(0, vis_ins.len() as i32 - 1);
+                let leftover = steps - (target - pos as i32);
+                (Some(vis_ins[target as usize]), leftover)
+            } else if steps >= 0 {
+                let at_edge = !vis_ins.iter().any(|&i| i > selected_idx);
+                let next = vis_ins
+                    .iter()
+                    .copied()
+                    .find(|&i| i > selected_idx)
+                    .unwrap_or(*vis_ins.last().unwrap());
+                (Some(next), if at_edge { steps } else { 0 })
+            } else {
+                let at_edge = !vis_ins.iter().any(|&i| i < selected_idx);
+                let next = vis_ins
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&i| i < selected_idx)
+                    .unwrap_or(vis_ins[0]);
+                (Some(next), if at_edge { steps } else { 0 })
+            };
+
+        let mut changed = false;
+        if let Some(next_idx) = next_idx {
+            if next_idx != selected_idx {
+                self.select_instrument((next_idx + 1) as u16);
+                changed = true;
+            }
+        }
+        if changed {
+            let focus = {
+                let eng = self.lock();
+                self.sidebar_instrument_focus_lane(&eng.module)
+            };
+            self.side_instr_scroll =
+                visible_scroll_offset(self.side_instr_scroll, focus, total_lanes, visible);
+        }
+        if leftover != 0 {
+            let max_scroll = total_lanes.saturating_sub(visible);
+            let cur = self.side_instr_scroll.min(max_scroll);
+            let next_scroll = (cur as i32 + leftover).clamp(0, max_scroll as i32) as usize;
+            if next_scroll != self.side_instr_scroll {
+                self.side_instr_scroll = next_scroll;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Resolve the sidebar instrument selection (Shift range + Ctrl picks, or
     /// the focused instrument) to sorted 0-based slot indices.
     pub fn instrument_selection_within(&self, total: usize) -> Vec<usize> {

@@ -3056,34 +3056,8 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
         let sy = ui.input(|i| i.smooth_scroll_delta.y);
         let steps = scroll_wheel_steps(ui, "side_ins_wheel", -sy);
         if steps != 0 {
-            let vis_ins = module.visible_instruments();
-            if vis_ins.is_empty() {
-                app.set_status("All instruments are collapsed - expand a group header");
-                dirty = true;
-            } else {
-                let cur_pos = vis_ins.iter().position(|&i| i == selected_idx);
-                let next_idx = if let Some(pos) = cur_pos {
-                    let np = (pos as i32 + steps).clamp(0, vis_ins.len() as i32 - 1) as usize;
-                    vis_ins[np]
-                } else if steps >= 0 {
-                    vis_ins
-                        .iter()
-                        .copied()
-                        .find(|&i| i > selected_idx)
-                        .unwrap_or(*vis_ins.last().unwrap())
-                } else {
-                    vis_ins
-                        .iter()
-                        .rev()
-                        .copied()
-                        .find(|&i| i < selected_idx)
-                        .unwrap_or(vis_ins[0])
-                };
-                if next_idx != selected_idx {
-                    app.select_instrument((next_idx + 1) as u16);
-                    dirty = true;
-                }
-            }
+            app.wheel_instrument_list(steps, vis_rows);
+            dirty = true;
         }
     }
 

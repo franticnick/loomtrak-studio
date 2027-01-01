@@ -213,6 +213,65 @@ fn instrument_group_header_double_click_renames_from_any_screen() {
 }
 
 #[test]
+fn instrument_wheel_scroll_returns_to_top_collapsed_group_headers() {
+    let mut m = Module::new(8);
+    m.instrument_groups = vec![
+        InstrumentGroup {
+            name: "LOOM3".into(),
+            start: 0,
+            count: 1,
+            collapsed: true,
+        },
+        InstrumentGroup {
+            name: "SYNTHS".into(),
+            start: 1,
+            count: 2,
+            collapsed: true,
+        },
+        InstrumentGroup {
+            name: "FX+PAD".into(),
+            start: 3,
+            count: 3,
+            collapsed: true,
+        },
+        InstrumentGroup {
+            name: "DRUMS".into(),
+            start: 6,
+            count: 10,
+            collapsed: true,
+        },
+    ];
+    let mut app = make_app(m);
+    assert_eq!(
+        app.lock().module.visible_instruments().first().copied(),
+        Some(16),
+        "collapsed groups should hide their member instruments"
+    );
+    app.select_instrument(17);
+    let visible_rows = 10;
+    for _ in 0..40 {
+        app.wheel_instrument_list(1, visible_rows);
+    }
+    assert!(
+        app.side_instr_scroll > 0,
+        "wheel down should scroll the instrument list"
+    );
+    assert_ne!(app.selected_instrument, 17);
+
+    for _ in 0..120 {
+        app.wheel_instrument_list(-1, visible_rows);
+    }
+    assert_eq!(
+        app.selected_instrument, 17,
+        "wheel up should stop on the first visible instrument"
+    );
+    assert_eq!(
+        app.side_instr_scroll, 0,
+        "further wheel up should reveal collapsed group headers above it"
+    );
+}
+
+#[test]
 fn collapsed_all_channels_blocks_editing_and_groups_persist_in_projects() {
     let mut app = make_app(Module::new(4));
     app.screen = Screen::Pattern;

@@ -73,8 +73,8 @@ API restructuring.
 - **Docs & tests:** updated README, REFERENCE, USER_GUIDE, AI_AND_MCP,
   MIDI_AND_LAUNCHKEY, BUILDING_AND_CLI, context help and release template for
   dynamic channels, version-1 format, new caps, curved envelopes, resizable
-  preview and the 255-instrument field. Suite: **553 tests (428 library unit +
-  125 UI integration: 90 workflow + 33 GPU/headless + 2 LFO)**;
+  preview and the 255-instrument field. Suite: **554 tests (428 library unit +
+  126 UI integration: 91 workflow + 33 GPU/headless + 2 LFO)**;
   `cargo fmt --all -- --check`,
   `cargo clippy --all-targets --locked -- -D warnings` and
   `cargo test --locked` pass.
