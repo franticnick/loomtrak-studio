@@ -7,7 +7,7 @@ impl App {
     /// exists for that sample.
     pub fn preview_cursor_frame(
         &self,
-        instrument: u8,
+        instrument: u16,
         sample_idx: usize,
         frames: usize,
     ) -> Option<usize> {
@@ -18,7 +18,13 @@ impl App {
         Some(cursor.frame.min(frames - 1))
     }
 
-    fn set_preview_cursor(&mut self, instrument: u8, sample_idx: usize, frame: f64, frames: usize) {
+    fn set_preview_cursor(
+        &mut self,
+        instrument: u16,
+        sample_idx: usize,
+        frame: f64,
+        frames: usize,
+    ) {
         if frames == 0 {
             self.preview_cursor = None;
             return;
@@ -164,9 +170,9 @@ impl App {
     }
 
     pub fn close_pattern_menu(&mut self) {
-        self.pattern_menu_open = false;
-        self.pattern_menu_hover = None;
-        self.pattern_menu_marks.clear();
+        self.pattern.menu_open = false;
+        self.pattern.menu_hover = None;
+        self.pattern.menu_marks.clear();
     }
 
     pub fn pattern_menu_toggle_mark(&mut self, idx: usize) {
@@ -174,11 +180,11 @@ impl App {
         if idx >= total {
             return;
         }
-        if let Some(pos) = self.pattern_menu_marks.iter().position(|&m| m == idx) {
-            self.pattern_menu_marks.remove(pos);
+        if let Some(pos) = self.pattern.menu_marks.iter().position(|&m| m == idx) {
+            self.pattern.menu_marks.remove(pos);
         } else {
-            self.pattern_menu_marks.push(idx);
-            self.pattern_menu_marks.sort_unstable();
+            self.pattern.menu_marks.push(idx);
+            self.pattern.menu_marks.sort_unstable();
         }
     }
 
@@ -230,7 +236,7 @@ impl App {
             let before = eng.module.clone();
             let new_idx = eng.module.patterns.len();
             eng.module.patterns.push(cloned);
-            let detached = self.pattern_edit.is_some();
+            let detached = self.pattern.edit.is_some();
             if !detached {
                 if let Some(slot) = eng.module.orders.get_mut(self.selected_order) {
                     *slot = new_idx as u16;
@@ -241,7 +247,7 @@ impl App {
         };
         self.record_module_undo_labeled(before, "clone pattern");
         if detached {
-            self.pattern_edit = Some(new_idx);
+            self.pattern.edit = Some(new_idx);
         }
         self.clamp_all();
         self.set_status(format!(
@@ -265,7 +271,13 @@ impl App {
                 let cell = eng
                     .module
                     .pattern_at(pat_idx)
-                    .map(|p| p.get(self.cursor_row, self.cursor_channel, eng.module.channels))
+                    .map(|p| {
+                        p.get(
+                            self.pattern.cursor_row,
+                            self.cursor_channel,
+                            eng.module.channels,
+                        )
+                    })
                     .unwrap_or_default();
                 if cell.instrument > 0 {
                     Some(cell.instrument)
@@ -275,8 +287,8 @@ impl App {
             }
             Screen::Grid => {
                 let eng = self.lock();
-                Self::active_grid_index(&eng.module, self.grid_index)
-                    .and_then(|gi| eng.module.grids[gi].columns.get(self.grid_col).copied())
+                Self::active_grid_index(&eng.module, self.grid.index)
+                    .and_then(|gi| eng.module.grids[gi].columns.get(self.grid.col).copied())
             }
             _ => None,
         };
@@ -299,10 +311,10 @@ impl App {
     /// arranger lane overrides that borrowed a deleted pattern fall back to
     /// Primary; everything is undoable as one step.
     pub fn pattern_menu_delete(&mut self) {
-        let targets = if self.pattern_menu_marks.is_empty() {
-            self.pattern_menu_hover.into_iter().collect::<Vec<_>>()
+        let targets = if self.pattern.menu_marks.is_empty() {
+            self.pattern.menu_hover.into_iter().collect::<Vec<_>>()
         } else {
-            self.pattern_menu_marks.clone()
+            self.pattern.menu_marks.clone()
         };
         if targets.is_empty() {
             self.set_status("Select a pattern to delete");
@@ -312,7 +324,7 @@ impl App {
             self.execute_action(Action::Stop);
         }
         self.stop_preview_if_active();
-        let old_hover = self.pattern_menu_hover;
+        let old_hover = self.pattern.menu_hover;
         let old_selected_order = self.selected_order;
         let old_current = {
             let eng = self.lock();
@@ -337,8 +349,8 @@ impl App {
             return;
         };
         self.record_module_undo_labeled(before, "delete patterns");
-        if let Some(p) = self.pattern_edit {
-            self.pattern_edit = res.pattern_map.get(p).copied().flatten();
+        if let Some(p) = self.pattern.edit {
+            self.pattern.edit = res.pattern_map.get(p).copied().flatten();
         }
         let (orders_len, new_total) = {
             let eng = self.lock();
@@ -364,12 +376,12 @@ impl App {
         self.pattern_preview_active = false;
         self.preview_note = None;
         self.midi_preview_owned = false;
-        self.pattern_menu_marks.clear();
+        self.pattern.menu_marks.clear();
         let new_hover = old_hover
             .and_then(|h| res.pattern_map.get(h).copied().flatten())
             .or_else(|| Some(new_current.min(new_total.saturating_sub(1))));
-        self.pattern_menu_hover = new_hover;
-        self.pattern_menu_scroll = Self::pattern_menu_scroll_for(new_hover.unwrap_or(0), new_total);
+        self.pattern.menu_hover = new_hover;
+        self.pattern.menu_scroll = Self::pattern_menu_scroll_for(new_hover.unwrap_or(0), new_total);
         self.clamp_all();
         let names = res
             .deleted
@@ -398,7 +410,7 @@ impl App {
         if self.screen != Screen::Pattern {
             return;
         }
-        if self.pattern_menu_open {
+        if self.pattern.menu_open {
             self.close_pattern_menu();
             return;
         }
@@ -414,10 +426,10 @@ impl App {
             return;
         }
         let idx = current.min(total - 1);
-        self.pattern_menu_marks.clear();
-        self.pattern_menu_open = true;
-        self.pattern_menu_hover = Some(idx);
-        self.pattern_menu_scroll = Self::pattern_menu_scroll_for(idx, total);
+        self.pattern.menu_marks.clear();
+        self.pattern.menu_open = true;
+        self.pattern.menu_hover = Some(idx);
+        self.pattern.menu_scroll = Self::pattern_menu_scroll_for(idx, total);
         self.set_status("Picker: Enter select, Space/Shift+click mark, Del delete, Esc");
     }
 
@@ -425,7 +437,8 @@ impl App {
         let (total, current) = {
             let eng = self.lock();
             let current = self
-                .pattern_menu_hover
+                .pattern
+                .menu_hover
                 .unwrap_or_else(|| self.current_pattern_index(&eng.module));
             (eng.module.patterns.len(), current)
         };
@@ -434,8 +447,8 @@ impl App {
             return;
         }
         let next = (current as i32 + delta).clamp(0, total as i32 - 1) as usize;
-        self.pattern_menu_hover = Some(next);
-        self.pattern_menu_scroll = Self::pattern_menu_scroll_for(next, total);
+        self.pattern.menu_hover = Some(next);
+        self.pattern.menu_scroll = Self::pattern_menu_scroll_for(next, total);
     }
 
     pub fn pattern_menu_jump(&mut self, idx: usize) {
@@ -445,12 +458,12 @@ impl App {
             return;
         }
         let idx = idx.min(total - 1);
-        self.pattern_menu_hover = Some(idx);
-        self.pattern_menu_scroll = Self::pattern_menu_scroll_for(idx, total);
+        self.pattern.menu_hover = Some(idx);
+        self.pattern.menu_scroll = Self::pattern_menu_scroll_for(idx, total);
     }
 
     pub fn pattern_menu_select_hover(&mut self) {
-        if let Some(idx) = self.pattern_menu_hover {
+        if let Some(idx) = self.pattern.menu_hover {
             self.select_pattern_for_edit(idx);
         } else {
             self.close_pattern_menu();
@@ -487,11 +500,11 @@ impl App {
         };
         self.close_pattern_menu();
         if let Some(slot) = used_order {
-            self.pattern_edit = None;
+            self.pattern.edit = None;
             self.select_order(slot);
             self.set_status(format!("Editing pattern P{:02X} (order {:02X})", idx, slot));
         } else {
-            self.pattern_edit = Some(idx);
+            self.pattern.edit = Some(idx);
             self.set_status(format!(
                 "Editing pattern P{:02X} (not used by an order - F6 plays it)",
                 idx
@@ -504,7 +517,7 @@ impl App {
     /// instrument; a second click within 400 ms opens the rename prompt
     /// directly from the INSTRUMENTS list (works from every screen).
     pub fn click_instrument_row(&mut self, idx: usize) {
-        let n = (idx.min(MAX_INSTRUMENTS - 1) + 1) as u8;
+        let n = (idx.min(MAX_INSTRUMENTS - 1) + 1) as u16;
         let now = Instant::now();
         let double = self
             .last_instrument_click
@@ -768,7 +781,7 @@ impl App {
             let eng = self.lock();
             self.current_pattern_index(&eng.module)
         };
-        self.preview_pattern_cell(pat_idx, self.cursor_row, self.cursor_channel);
+        self.preview_pattern_cell(pat_idx, self.pattern.cursor_row, self.cursor_channel);
     }
 
     /// While paused, move the paused transport to `row` of the pattern on
@@ -789,26 +802,26 @@ impl App {
     }
 
     pub fn begin_pattern_selection(&mut self) {
-        if self.pattern_sel.is_none() {
-            self.pattern_sel = Some(PatternSelection {
-                anchor_row: self.cursor_row,
+        if self.pattern.sel.is_none() {
+            self.pattern.sel = Some(PatternSelection {
+                anchor_row: self.pattern.cursor_row,
                 anchor_ch: self.cursor_channel,
-                row: self.cursor_row,
+                row: self.pattern.cursor_row,
                 ch: self.cursor_channel,
             });
         }
     }
 
     pub fn update_pattern_selection(&mut self) {
-        if let Some(sel) = self.pattern_sel.as_mut() {
-            sel.row = self.cursor_row;
+        if let Some(sel) = self.pattern.sel.as_mut() {
+            sel.row = self.pattern.cursor_row;
             sel.ch = self.cursor_channel;
         }
     }
 
     /// Clear all cells in the current rectangular selection (single undo step).
     pub fn pattern_clear_selection(&mut self) -> bool {
-        let Some(sel) = self.pattern_sel else {
+        let Some(sel) = self.pattern.sel else {
             return false;
         };
         let (r0, r1, c0, c1) = sel.bounds();
@@ -893,16 +906,16 @@ impl App {
     /// Clear the pattern block selection (and its Loop? state/drag state).
     /// Stops an active selection preview loop tied to that selection.
     pub fn clear_pattern_block(&mut self) {
-        self.pattern_sel = None;
-        self.pattern_sel_loop = false;
-        self.pattern_drag_active = false;
-        self.pattern_drag_moved = false;
-        self.pattern_row_drag = false;
+        self.pattern.sel = None;
+        self.pattern.sel_loop = false;
+        self.pattern.drag_active = false;
+        self.pattern.drag_moved = false;
+        self.pattern.row_drag = false;
         self.stop_selection_preview_loop_if_active();
     }
 
     pub fn clear_pattern_selection(&mut self) {
-        let had_selection = self.pattern_sel.is_some();
+        let had_selection = self.pattern.sel.is_some();
         self.clear_pattern_block();
         if had_selection {
             self.set_status("Selection cleared");
@@ -914,19 +927,19 @@ impl App {
     /// audible. Unchecking while that selection loop is playing stops it
     /// immediately so it cannot keep repeating under an unchecked box.
     pub fn toggle_pattern_selection_loop(&mut self) {
-        let Some(sel) = self.pattern_sel else {
-            self.pattern_sel_loop = false;
+        let Some(sel) = self.pattern.sel else {
+            self.pattern.sel_loop = false;
             self.set_status("Drag-select a pattern block first");
             return;
         };
         if sel.is_single_cell() {
-            self.pattern_sel_loop = false;
+            self.pattern.sel_loop = false;
             self.set_status("Drag-select a block of 2+ cells to loop-preview");
             return;
         }
-        self.pattern_sel_loop = !self.pattern_sel_loop;
+        self.pattern.sel_loop = !self.pattern.sel_loop;
         let (r0, r1, c0, c1) = sel.bounds();
-        if self.pattern_sel_loop {
+        if self.pattern.sel_loop {
             let actively_playing = {
                 let eng = self.lock();
                 eng.playing && !eng.paused
@@ -956,7 +969,7 @@ impl App {
     /// selected channel range. Started from the toolbar PLAY SEL button or a
     /// right-click in the pattern grid.
     pub fn play_selection_preview(&mut self) {
-        let Some(sel) = self.pattern_sel else {
+        let Some(sel) = self.pattern.sel else {
             self.set_status("Drag-select a pattern block, then right-click or PLAY SEL");
             return;
         };
@@ -988,8 +1001,8 @@ impl App {
         // Right-click / PLAY SEL always loops the selected block; arm the
         // frame's Loop? checkbox too so the UI state matches the audio and
         // F5/Space keep looping the same block. A single cell has no frame.
-        self.pattern_sel_loop = !sel.is_single_cell();
-        if self.pattern_sel_loop {
+        self.pattern.sel_loop = !sel.is_single_cell();
+        if self.pattern.sel_loop {
             self.set_status(format!(
                 "Selection preview (loop): rows {:02X}-{:02X}, CH{:02}-CH{:02} - Loop? armed, F8 stops",
                 r0,
@@ -1018,7 +1031,7 @@ impl App {
             return;
         };
         let channels = eng.module.channels.max(1);
-        let (r0, r1, c0, c1) = match self.pattern_sel {
+        let (r0, r1, c0, c1) = match self.pattern.sel {
             Some(sel) => {
                 let (a, b, c, d) = sel.bounds();
                 (
@@ -1029,8 +1042,8 @@ impl App {
                 )
             }
             None => (
-                self.cursor_row.min(pat.rows.saturating_sub(1)),
-                self.cursor_row.min(pat.rows.saturating_sub(1)),
+                self.pattern.cursor_row.min(pat.rows.saturating_sub(1)),
+                self.pattern.cursor_row.min(pat.rows.saturating_sub(1)),
                 self.cursor_channel.min(channels - 1),
                 self.cursor_channel.min(channels - 1),
             ),
@@ -1038,7 +1051,7 @@ impl App {
         if r0 > r1 || c0 > c1 {
             return;
         }
-        let scope = self.copy_scope;
+        let scope = self.pattern.copy_scope;
         let mut cells = Vec::with_capacity(r1 - r0 + 1);
         let mut non_empty = 0usize;
         for r in r0..=r1 {
@@ -1054,7 +1067,7 @@ impl App {
         }
         let rows = cells.len();
         let cols = cells.first().map(|r| r.len()).unwrap_or(0);
-        self.pattern_clip = Some(PatternClip {
+        self.pattern.clip = Some(PatternClip {
             rows,
             cols,
             cells,
@@ -1092,7 +1105,7 @@ impl App {
         };
         let channels = eng.module.channels.max(1);
         let ch = self.cursor_channel.min(channels - 1);
-        let scope = self.copy_scope;
+        let scope = self.pattern.copy_scope;
         let rows = pat.rows;
         let mut cells = Vec::with_capacity(rows);
         let mut non_empty = 0usize;
@@ -1103,7 +1116,7 @@ impl App {
             }
             cells.push(vec![cell]);
         }
-        self.pattern_clip = Some(PatternClip {
+        self.pattern.clip = Some(PatternClip {
             rows,
             cols: 1,
             cells,
@@ -1132,12 +1145,15 @@ impl App {
     }
 
     pub fn cycle_copy_scope(&mut self) {
-        self.copy_scope = self.copy_scope.next();
-        self.set_status(format!("Copy scope: {}", self.copy_scope.description()));
+        self.pattern.copy_scope = self.pattern.copy_scope.next();
+        self.set_status(format!(
+            "Copy scope: {}",
+            self.pattern.copy_scope.description()
+        ));
     }
 
     pub fn pattern_paste(&mut self) {
-        let Some(clip) = self.pattern_clip.clone() else {
+        let Some(clip) = self.pattern.clip.clone() else {
             self.set_status("Clipboard is empty");
             return;
         };
@@ -1148,7 +1164,7 @@ impl App {
             return;
         };
         let channels = eng.module.channels.max(1);
-        let top = self.cursor_row.min(pat.rows.saturating_sub(1));
+        let top = self.pattern.cursor_row.min(pat.rows.saturating_sub(1));
         let left = self.cursor_channel.min(channels - 1);
         self.push_undo_labeled(pat_idx, &pat, "paste block");
         let mut pasted = 0usize;
@@ -1174,15 +1190,15 @@ impl App {
         drop(eng);
         let end_row = (top + clip.rows - 1).min(pat.rows - 1);
         let end_ch = (left + clip.cols - 1).min(channels - 1);
-        self.pattern_sel = Some(PatternSelection {
+        self.pattern.sel = Some(PatternSelection {
             anchor_row: top,
             anchor_ch: left,
             row: end_row,
             ch: end_ch,
         });
-        self.cursor_row = top;
+        self.pattern.cursor_row = top;
         self.cursor_channel = left;
-        self.cursor_pos = 0;
+        self.pattern.cursor_pos = 0;
         self.ensure_cursor_visible();
         self.set_status(format!(
             "Pasted {} cell(s) [{}]",
@@ -1194,7 +1210,7 @@ impl App {
     /// Paste the clipboard anchored at row 0 of the current track (channel).
     /// The clipboard's captured scope decides which fields are merged.
     pub fn pattern_paste_track(&mut self) {
-        let Some(clip) = self.pattern_clip.clone() else {
+        let Some(clip) = self.pattern.clip.clone() else {
             self.set_status("Clipboard is empty");
             return;
         };
@@ -1229,15 +1245,15 @@ impl App {
         drop(eng);
         let end_row = (clip.rows.saturating_sub(1)).min(pat.rows.saturating_sub(1));
         let end_ch = (left + clip.cols - 1).min(channels - 1);
-        self.pattern_sel = Some(PatternSelection {
+        self.pattern.sel = Some(PatternSelection {
             anchor_row: 0,
             anchor_ch: left,
             row: end_row,
             ch: end_ch,
         });
-        self.cursor_row = 0;
+        self.pattern.cursor_row = 0;
         self.cursor_channel = left;
-        self.cursor_pos = 0;
+        self.pattern.cursor_pos = 0;
         self.ensure_cursor_visible();
         self.set_status(format!(
             "Pasted {} cell(s) into track [{}]",
@@ -1260,10 +1276,10 @@ impl App {
                 eng.module.channels.max(1),
             )
         };
-        self.cursor_row = 0;
+        self.pattern.cursor_row = 0;
         self.cursor_channel = 0;
-        self.cursor_pos = 0;
-        self.pattern_sel = Some(PatternSelection {
+        self.pattern.cursor_pos = 0;
+        self.pattern.sel = Some(PatternSelection {
             anchor_row: 0,
             anchor_ch: 0,
             row: rows.saturating_sub(1),
@@ -1294,7 +1310,7 @@ impl App {
             None
         };
         let by_scale_steps = scale.is_some() && delta % 12 != 0;
-        let (r0, r1, c0, c1) = match self.pattern_sel {
+        let (r0, r1, c0, c1) = match self.pattern.sel {
             Some(sel) => {
                 let (a, b, c, d) = sel.bounds();
                 (
@@ -1385,7 +1401,7 @@ impl App {
         &mut self,
         logarithmic: bool,
     ) -> Result<String, String> {
-        let Some(sel) = self.pattern_sel else {
+        let Some(sel) = self.pattern.sel else {
             return Err("Select a block spanning at least two rows to interpolate".into());
         };
         let (r0, r1, c0, c1) = sel.bounds();
@@ -1589,10 +1605,10 @@ impl App {
                 self.scroll_channel = self.cursor_channel + 1 - PAT_VISIBLE_CHANNELS;
             }
         }
-        if self.cursor_row < self.scroll_row {
-            self.scroll_row = self.cursor_row;
-        } else if self.cursor_row >= self.scroll_row + PAT_VISIBLE_ROWS {
-            self.scroll_row = self.cursor_row + 1 - PAT_VISIBLE_ROWS;
+        if self.pattern.cursor_row < self.pattern.scroll_row {
+            self.pattern.scroll_row = self.pattern.cursor_row;
+        } else if self.pattern.cursor_row >= self.pattern.scroll_row + PAT_VISIBLE_ROWS {
+            self.pattern.scroll_row = self.pattern.cursor_row + 1 - PAT_VISIBLE_ROWS;
         }
     }
 
@@ -1609,8 +1625,8 @@ impl App {
     }
 
     pub fn toggle_edit_mode(&mut self) {
-        self.edit_mode = !self.edit_mode;
-        if self.edit_mode {
+        self.pattern.edit_mode = !self.pattern.edit_mode;
+        if self.pattern.edit_mode {
             self.set_status("EDIT ON - step entry when stopped; REC records live during playback");
         } else {
             self.set_status("EDIT OFF (JAZZ) - keys audition only; press REC to record");
@@ -1618,12 +1634,12 @@ impl App {
     }
 
     pub fn set_edit_step(&mut self, step: usize) {
-        self.edit_step = step.min(MAX_EDIT_STEP);
-        self.set_status(format!("Edit step {}", self.edit_step));
+        self.pattern.edit_step = step.min(MAX_EDIT_STEP);
+        self.set_status(format!("Edit step {}", self.pattern.edit_step));
     }
 
     pub fn adjust_edit_step(&mut self, delta: i32) {
-        let step = (self.edit_step as i32 + delta).clamp(0, MAX_EDIT_STEP as i32) as usize;
+        let step = (self.pattern.edit_step as i32 + delta).clamp(0, MAX_EDIT_STEP as i32) as usize;
         self.set_edit_step(step);
     }
 
@@ -1632,13 +1648,13 @@ impl App {
     /// pattern wrap enabled, stepping past the last row continues into the next
     /// order/pattern.
     pub fn advance_cursor_after_entry(&mut self, rows: usize) {
-        if self.edit_step == 0 {
+        if self.pattern.edit_step == 0 {
             return;
         }
         let cur_rows = rows.max(1);
-        let target = self.cursor_row + self.edit_step;
-        if !self.pattern_wrap_next || target < cur_rows {
-            self.cursor_row = target % cur_rows;
+        let target = self.pattern.cursor_row + self.pattern.edit_step;
+        if !self.pattern.wrap_next || target < cur_rows {
+            self.pattern.cursor_row = target % cur_rows;
             self.ensure_cursor_visible();
             return;
         }
@@ -1660,7 +1676,7 @@ impl App {
             rows_per_order
         };
         if order_rows.is_empty() || self.selected_order + 1 >= order_rows.len() {
-            self.cursor_row = target % cur_rows;
+            self.pattern.cursor_row = target % cur_rows;
             self.ensure_cursor_visible();
             return;
         }
@@ -1672,13 +1688,13 @@ impl App {
         }
         let next_rows = order_rows[order];
         self.select_order(order);
-        self.cursor_row = rem % next_rows;
+        self.pattern.cursor_row = rem % next_rows;
         self.ensure_cursor_visible();
     }
 
     pub fn toggle_pattern_wrap(&mut self) {
-        self.pattern_wrap_next = !self.pattern_wrap_next;
-        self.set_status(if self.pattern_wrap_next {
+        self.pattern.wrap_next = !self.pattern.wrap_next;
+        self.set_status(if self.pattern.wrap_next {
             "Pattern wrap: continues into next order/pattern"
         } else {
             "Pattern wrap: wraps within current pattern"
@@ -1686,11 +1702,11 @@ impl App {
     }
 
     pub fn chord_name(&self) -> &'static str {
-        CHORD_TYPES[self.chord_type % CHORD_TYPES.len()].0
+        CHORD_TYPES[self.pattern.chord_type % CHORD_TYPES.len()].0
     }
 
     pub fn chord_intervals(&self) -> &'static [i32] {
-        CHORD_TYPES[self.chord_type % CHORD_TYPES.len()].1
+        CHORD_TYPES[self.pattern.chord_type % CHORD_TYPES.len()].1
     }
 
     pub fn chord_width(&self) -> usize {
@@ -1713,8 +1729,8 @@ impl App {
     }
 
     pub fn toggle_chord_mode(&mut self) {
-        self.chord_mode = !self.chord_mode;
-        if self.chord_mode {
+        self.pattern.chord_mode = !self.pattern.chord_mode;
+        if self.pattern.chord_mode {
             self.set_status(format!(
                 "Chord mode ON: {} (spread across channels)",
                 self.chord_name()
@@ -1725,7 +1741,7 @@ impl App {
     }
 
     fn announce_chord_type(&mut self) {
-        if self.chord_mode {
+        if self.pattern.chord_mode {
             self.set_status(format!("Chord type: {}", self.chord_name()));
         } else {
             self.set_status(format!(
@@ -1736,17 +1752,17 @@ impl App {
     }
 
     pub fn cycle_chord_type(&mut self) {
-        self.chord_type = (self.chord_type + 1) % CHORD_TYPES.len();
-        self.chord_type_menu_open = false;
-        self.chord_type_menu_hover = None;
+        self.pattern.chord_type = (self.pattern.chord_type + 1) % CHORD_TYPES.len();
+        self.pattern.chord_type_menu_open = false;
+        self.pattern.chord_type_menu_hover = None;
         self.announce_chord_type();
     }
 
     /// Open/close the Pattern toolbar chord-type drop-up menu.
     pub fn chord_type_menu_toggle(&mut self) {
-        self.chord_type_menu_open = !self.chord_type_menu_open;
-        self.chord_type_menu_hover = if self.chord_type_menu_open {
-            Some(self.chord_type % CHORD_TYPES.len())
+        self.pattern.chord_type_menu_open = !self.pattern.chord_type_menu_open;
+        self.pattern.chord_type_menu_hover = if self.pattern.chord_type_menu_open {
+            Some(self.pattern.chord_type % CHORD_TYPES.len())
         } else {
             None
         };
@@ -1755,11 +1771,11 @@ impl App {
     /// Pick chord type index `idx` from the drop-up menu and close it.
     pub fn chord_type_select(&mut self, idx: usize) {
         if idx < CHORD_TYPES.len() {
-            self.chord_type = idx;
+            self.pattern.chord_type = idx;
             self.announce_chord_type();
         }
-        self.chord_type_menu_open = false;
-        self.chord_type_menu_hover = None;
+        self.pattern.chord_type_menu_open = false;
+        self.pattern.chord_type_menu_hover = None;
     }
 
     pub fn toggle_live_record(&mut self) {
@@ -1837,7 +1853,7 @@ impl App {
         let Some((pat_idx, row)) = self.recording_position(at) else {
             return;
         };
-        let notes = if self.chord_mode {
+        let notes = if self.pattern.chord_mode {
             self.chord_notes_for(note)
         } else {
             vec![note]
@@ -1905,7 +1921,7 @@ impl App {
         let Some((pat_idx, row)) = self.playing_position() else {
             return;
         };
-        let width = if self.chord_mode {
+        let width = if self.pattern.chord_mode {
             self.chord_width()
         } else {
             1
@@ -2012,7 +2028,7 @@ impl App {
             return;
         };
         let ch = self.cursor_channel;
-        let row = self.cursor_row;
+        let row = self.pattern.cursor_row;
         if ch >= channels || row >= pat.rows {
             return;
         }
@@ -2044,7 +2060,7 @@ impl App {
             return;
         };
         let ch = self.cursor_channel;
-        let row = self.cursor_row;
+        let row = self.pattern.cursor_row;
         if ch >= channels || row >= pat.rows {
             return;
         }

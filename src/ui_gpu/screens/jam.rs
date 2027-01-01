@@ -71,7 +71,7 @@ pub fn draw_jam_screen(
         64
     };
     let rows_left = if playing_jam && queued.is_some() {
-        Some(app.jam_quantize.rows_until_switch(eng.row, playing_rows))
+        Some(app.jam.quantize.rows_until_switch(eng.row, playing_rows))
     } else {
         None
     };
@@ -102,12 +102,12 @@ pub fn draw_jam_screen(
         ui.new_child(egui::UiBuilder::new().max_rect(toolbar_rect.shrink2(Vec2::new(6.0, 3.0))));
     tb_ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let view_lbl = if app.jam_stems_mode { "STEMS" } else { "CLIPS" };
+        let view_lbl = if app.jam.stems_mode { "STEMS" } else { "CLIPS" };
         if bevel_button(
             ui,
             view_lbl,
             pal,
-            app.jam_stems_mode,
+            app.jam.stems_mode,
             Some(pal.lcyan),
             None,
             Vec2::new(56.0 * sc, bh),
@@ -117,12 +117,12 @@ pub fn draw_jam_screen(
         {
             act = Some(Action::JamViewToggle);
         }
-        let q_lbl = format!("Q:{}", app.jam_quantize.label());
+        let q_lbl = format!("Q:{}", app.jam.quantize.label());
         if bevel_button(
             ui,
             &q_lbl,
             pal,
-            app.jam_quantize != JamQuantize::Pattern,
+            app.jam.quantize != JamQuantize::Pattern,
             Some(pal.yellow),
             None,
             Vec2::new(56.0 * sc, bh),
@@ -132,13 +132,13 @@ pub fn draw_jam_screen(
         {
             act = Some(Action::JamQuantizeCycle);
         }
-        let chain_lbl = if app.jam_auto_chain { "SEQ" } else { "LOOP" };
+        let chain_lbl = if app.jam.auto_chain { "SEQ" } else { "LOOP" };
         if bevel_button(
             ui,
             chain_lbl,
             pal,
-            app.jam_auto_chain,
-            Some(if app.jam_auto_chain {
+            app.jam.auto_chain,
+            Some(if app.jam.auto_chain {
                 pal.lgreen
             } else {
                 pal.lgray
@@ -151,10 +151,10 @@ pub fn draw_jam_screen(
         {
             act = Some(Action::JamAutoChainToggle);
         }
-        let cap_lbl = if app.jam_capture {
-            format!("CAP {}", app.jam_captured.len())
-        } else if !app.jam_captured.is_empty() {
-            format!("REC({})", app.jam_captured.len())
+        let cap_lbl = if app.jam.capture {
+            format!("CAP {}", app.jam.captured.len())
+        } else if !app.jam.captured.is_empty() {
+            format!("REC({})", app.jam.captured.len())
         } else {
             "CAP".to_string()
         };
@@ -162,9 +162,9 @@ pub fn draw_jam_screen(
             ui,
             &cap_lbl,
             pal,
-            app.jam_capture,
-            Some(if app.jam_capture { pal.lred } else { pal.lgray }),
-            if app.jam_capture {
+            app.jam.capture,
+            Some(if app.jam.capture { pal.lred } else { pal.lgray }),
+            if app.jam.capture {
                 Some(mix(pal.scope_bg, pal.red, 0.45))
             } else {
                 None
@@ -176,7 +176,7 @@ pub fn draw_jam_screen(
         {
             act = Some(Action::JamCaptureToggle);
         }
-        if !app.jam_captured.is_empty() {
+        if !app.jam.captured.is_empty() {
             if bevel_button(
                 ui,
                 "APPLY",
@@ -206,7 +206,7 @@ pub fn draw_jam_screen(
                 act = Some(Action::JamCaptureClear);
             }
         }
-        if app.jam_stems_mode
+        if app.jam.stems_mode
             && bevel_button(
                 ui,
                 "ALL ON",
@@ -230,7 +230,7 @@ pub fn draw_jam_screen(
         Pos2::new(main_rect.max.x, main_rect.max.y - footer_h),
     );
 
-    if app.jam_stems_mode {
+    if app.jam.stems_mode {
         // STEMS: scene × channel live mute/launch matrix
         let channels = module.channels.max(1);
         let gutter_w = (78.0 * sc).round();
@@ -255,7 +255,7 @@ pub fn draw_jam_screen(
         };
         if st_ui.rect_contains_pointer(grid_rect)
             && app.dialog.is_none()
-            && app.context_help.is_none()
+            && app.help.overlay.is_none()
             && !app.jam_scale_menu_open
         {
             let (sy, sx, shift) = st_ui.input(|i| {
@@ -270,7 +270,7 @@ pub fn draw_jam_screen(
             if v_steps != 0 {
                 app.selected_order =
                     (app.selected_order as i32 + v_steps).clamp(0, max_ord_scroll as i32) as usize;
-                app.jam_stems_scroll = (app.jam_stems_scroll as i32 + v_steps)
+                app.jam.stems_scroll = (app.jam.stems_scroll as i32 + v_steps)
                     .clamp(0, max_ord_scroll as i32)
                     as usize;
                 dirty = true;
@@ -527,7 +527,7 @@ pub fn draw_jam_screen(
             let new_ord =
                 ((scroll_out.state.offset.y / row_h.max(1.0)).round() as usize).min(max_ord_scroll);
             app.scroll_channel = new_ch;
-            app.jam_stems_scroll = new_ord;
+            app.jam.stems_scroll = new_ord;
         }
         ui.ctx()
             .data_mut(|d| d.insert_temp(sync_id, (app.scroll_channel, app.selected_order)));
@@ -537,7 +537,7 @@ pub fn draw_jam_screen(
         if pages > 1
             && ui.rect_contains_pointer(grid_rect)
             && app.dialog.is_none()
-            && app.context_help.is_none()
+            && app.help.overlay.is_none()
             && !app.jam_scale_menu_open
         {
             let sy = ui.input(|i| i.smooth_scroll_delta.y);
@@ -550,7 +550,7 @@ pub fn draw_jam_screen(
                 });
             }
         }
-        let page = app.jam_page.min(pages - 1);
+        let page = app.jam.page.min(pages - 1);
         let cols = JAM_COLS;
         let rows_grid = JAM_PER_PAGE.div_ceil(cols);
         let gx = 6.0;
@@ -717,7 +717,7 @@ pub fn draw_jam_screen(
         main_rect.max,
     );
     let fp = ui.painter();
-    let hint1 = if app.jam_stems_mode {
+    let hint1 = if app.jam.stems_mode {
         "STEMS: scene=queue, Shift=now; cell=mute stem; Tab=CLIPS"
     } else {
         "Ctrl+1-0 clip (+Shift now)  +Q quant  +C seq  +R cap  Tab=STEMS"
@@ -741,7 +741,7 @@ pub fn draw_jam_screen(
     let rinner = panel_frame(ui, side_rect, "JAM", pal.yellow, pal, header_h);
     let mut rchild = ui.new_child(egui::UiBuilder::new().max_rect(rinner.shrink(6.0)));
     let pages = app.jam_page_count(total.max(1));
-    let page = app.jam_page.min(pages - 1);
+    let page = app.jam.page.min(pages - 1);
     let focus = if playing_jam {
         eng.song_pos
     } else {
@@ -982,7 +982,7 @@ pub fn draw_jam_screen(
             act = Some(Action::ScaleMenuToggle(ScaleMenuAnchor::Jam));
         }
 
-        let (note_txt, note_col) = match app.jam_last_note {
+        let (note_txt, note_col) = match app.jam.last_note {
             Some(n) if n > 0 && n < NOTE_OFF => (note_to_string(n), pal.yellow),
             _ => ("---".to_string(), pal.dgray),
         };
@@ -1022,7 +1022,7 @@ pub fn draw_jam_screen(
             base_note -= 12;
         }
         let rows = pad_count.div_ceil(2);
-        let cap_reserve = if app.jam_captured.is_empty() {
+        let cap_reserve = if app.jam.captured.is_empty() {
             4.0
         } else {
             20.0 * sc
@@ -1047,7 +1047,7 @@ pub fn draw_jam_screen(
                                 break;
                             }
                             let note = (base_note + intervals[pi]).clamp(1, 96) as u8;
-                            let active = app.jam_last_note == Some(note);
+                            let active = app.jam.last_note == Some(note);
                             let (pr, resp) =
                                 ui.allocate_exact_size(Vec2::new(pad_w, pad_h), Sense::click());
                             let bg = if active {
@@ -1084,10 +1084,10 @@ pub fn draw_jam_screen(
                 }
             });
 
-        if !app.jam_captured.is_empty() {
+        if !app.jam.captured.is_empty() {
             ui.add_space(4.0);
             let mut seq_txt = String::new();
-            for (i, &s) in app.jam_captured.iter().rev().take(5).rev().enumerate() {
+            for (i, &s) in app.jam.captured.iter().rev().take(5).rev().enumerate() {
                 if i > 0 {
                     seq_txt.push('>');
                 }

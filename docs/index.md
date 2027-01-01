@@ -10,7 +10,7 @@ description: LoomTrak Studio is a modern music tracker studio with legacy tracke
 
 **A modern music tracker studio with legacy tracker support — built from scratch in Rust.**
 
-Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import, Sound Lab (including the built-in Studio synth with dual LFOs), Live Jam, and WAV/MIDI export.
+Compose and arrange native `.ltstudio` songs in a native GPU editor, with legacy XM, ProTracker MOD, S3M, IT and C64 SID/PSID import into editable native projects, Sound Lab (including the built-in Studio synth with dual LFOs), Live Jam, and WAV/MIDI export.
 
 <div class="lt-buttons">
 <a class="md-button md-button--primary" href="BUILDING_AND_CLI/#quick-start">Get started</a>
@@ -25,7 +25,7 @@ Compose and arrange native `.ltstudio` songs in a native GPU editor, with FastTr
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v1.0.3</span>
+<span class="lt-pill">v1.0.4</span>
 </div>
 
 </div>
@@ -176,7 +176,7 @@ design and game-ready export fast and discoverable.
     The
     28-instrument Starter Kit provides drums, basses, leads, pads and FX — all
     procedural.
-    The sidebar **INSTRUMENTS** list shows all 128 slots with names and sample
+    The sidebar **INSTRUMENTS** list shows all 255 slots with names and sample
     counts (click to preview, double-click to edit sound, right-click to rename), collapsible instrument
     groups and **+**/**-** Add/Remove Instrument buttons including the five
     drum-kit choosers.

@@ -945,3 +945,20 @@ fn analyze_mix_include_channels_and_export_preview_work() {
     assert!(prev.get("bar_rms_db").and_then(Json::as_array).is_some());
     let _ = std::fs::remove_file(&tmp);
 }
+
+#[test]
+fn instrument_hex_label_and_parse_cover_slot_255() {
+    use crate::agent_api::{instrument_hex_label, parse_instrument_slot};
+    use crate::json::Json;
+    assert_eq!(instrument_hex_label(13), "0D");
+    assert_eq!(instrument_hex_label(255), "FF");
+    assert_eq!(
+        parse_instrument_slot(&Json::parse("255").unwrap()),
+        Some(255)
+    );
+    assert_eq!(
+        parse_instrument_slot(&Json::parse("\"FF\"").unwrap()),
+        Some(255)
+    );
+    assert_eq!(parse_instrument_slot(&Json::parse("256").unwrap()), None);
+}

@@ -1,16 +1,18 @@
-//! `impl App` methods extracted from the monolithic app module.
+//! Action dispatch for `App`.
+//!
+//! Screen-owned actions are routed to the handlers in `screens`; modal and
+//! feature workflows are handled by their feature modules (`routing_ops`,
+//! `sound_lab_ops`, `fx_assist_ops`, `master_fx_ops`, `welcome`, `ai_assist_ops`,
+//! `files`, `scale_editor`, `pattern_tools_ops`, ...). This module only keeps
+//! the routing order plus the small generic action groups in `actions/`.
 
 use super::*;
 
-mod arranger_groups;
+mod audio;
 mod dialogs;
-mod grid;
-mod instrument;
-mod jam;
-mod mixer_routing;
+mod groups;
 mod navigation;
-mod pattern;
-mod sample_audio;
+mod scale;
 mod transport;
 
 impl App {
@@ -39,7 +41,23 @@ impl App {
             Ok(()) => return,
             Err(action) => action,
         };
+        let action = match self.handle_scale_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_help_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
         let action = match self.handle_pattern_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_pattern_tools_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_orders_action(action) {
             Ok(()) => return,
             Err(action) => action,
         };
@@ -51,7 +69,11 @@ impl App {
             Ok(()) => return,
             Err(action) => action,
         };
-        let action = match self.handle_sample_audio_action(action) {
+        let action = match self.handle_sound_lab_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_sample_action(action) {
             Ok(()) => return,
             Err(action) => action,
         };
@@ -59,11 +81,51 @@ impl App {
             Ok(()) => return,
             Err(action) => action,
         };
-        let action = match self.handle_arranger_groups_action(action) {
+        let action = match self.handle_arranger_action(action) {
             Ok(()) => return,
             Err(action) => action,
         };
-        let action = match self.handle_mixer_routing_action(action) {
+        let action = match self.handle_groups_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_mixer_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_master_fx_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_routing_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_analysis_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_fx_assist_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_audio_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_scale_editor_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_welcome_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_ai_action(action) {
+            Ok(()) => return,
+            Err(action) => action,
+        };
+        let action = match self.handle_files_action(action) {
             Ok(()) => return,
             Err(action) => action,
         };

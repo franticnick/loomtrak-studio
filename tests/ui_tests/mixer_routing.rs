@@ -6,9 +6,9 @@ use super::*;
 fn mixer_and_limiter_state_persist_per_song_in_loomtrak() {
     let dir = temp_dir("mixer_song_state");
     let mut app = make_app(Module::new(4));
-    app.edit_mode = true;
-    app.cursor_row = 0;
-    app.cursor_pos = 0;
+    app.pattern.edit_mode = true;
+    app.pattern.cursor_row = 0;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::Z], false, false); // one note + undo snapshot
     app.set_master_volume(73);
     app.set_channel_mix_volume(1, 140);
@@ -51,7 +51,7 @@ fn mixer_and_limiter_state_persist_per_song_in_loomtrak() {
         assert!(!eng.solo.iter().any(|&s| s));
         assert!(eng.limiter_enabled());
         assert_eq!(eng.limiter_ceiling_preset(), 0);
-        assert_eq!(eng.module.mixer, MixerState::default());
+        assert!(eng.module.mixer.is_default());
     }
 
     // Loading project A restores its stored mixer and limiter.
@@ -111,14 +111,14 @@ fn mixer_and_limiter_state_persist_per_song_in_loomtrak() {
         assert!(!eng.solo.iter().any(|&s| s));
         assert!(eng.limiter_enabled());
         assert_eq!(eng.limiter_ceiling_preset(), 0);
-        assert_eq!(eng.module.mixer, MixerState::default());
+        assert!(eng.module.mixer.is_default());
     }
     // The embedded Firebreather path behaves the same way.
     app.set_master_volume(33);
     app.welcome_open_embedded_demo(2);
     assert_eq!(app.lock().master_volume, 100);
     assert!(app.lock().limiter_enabled());
-    assert_eq!(app.lock().module.mixer, MixerState::default());
+    assert!(app.lock().module.mixer.is_default());
 
     // Saving via SaveModule now saves lossless .ltstudio (clears modified).
     app.load_module_from(&p1);

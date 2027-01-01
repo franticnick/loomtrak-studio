@@ -148,7 +148,7 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "FILES, PROJECTS AND EXPORT",
         body: &[
-            "F9 opens files; F10 saves a native .ltstudio v3 project, which keeps the Song Arranger matrix, groups, GRID, Sound Lab/Studio/SID recipes and exact stereo PCM non-destructively. Ctrl+Shift+S saves a project copy, Ctrl+S quick-saves to the current path, F11 exports WAV, Ctrl+Shift+W exports just the current pattern, and RESCAN (Ctrl+Shift+R) reconnects MIDI devices.",
+            "F9 opens files; F10 saves a native .ltstudio project, which keeps the Song Arranger matrix, groups, GRID, Sound Lab/Studio/SID recipes and exact stereo PCM non-destructively. Ctrl+Shift+S saves a project copy, Ctrl+S quick-saves to the current path, F11 exports WAV, Ctrl+Shift+W exports just the current pattern, and RESCAN (Ctrl+Shift+R) reconnects MIDI devices.",
             "XM, MOD, S3M, IT and SID are import/playback formats; 1.0.2 saves everything as native .ltstudio (WAV and MIDI are the sharing exports). F11 exports 16-bit stereo WAV on a background thread with a progress bar and safe Cancel (Esc). MIDI export writes SMF type 1 for the song, current pattern or selected block; ANALYZE (Ctrl+Shift+A) shows loudness, spectrum, masking, clipping, stems and arrangement feedback.",
             "Press I for Song Info: name, author/tracker, format, source path, size, engine, counts and duration. Rename Name and Edit Author live there. Click the song title for song actions (Open, Import SID, New, Save, Save As, Project, Export) plus the folder list. XM stores the 20-char author/tracker field; .ltstudio projects keep it too.",
         ],

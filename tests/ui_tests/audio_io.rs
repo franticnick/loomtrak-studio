@@ -659,7 +659,8 @@ fn dropped_song_files_open_like_file_open() {
     };
     assert_eq!(name, build_demo_song().name);
     assert!(!modified);
-    assert_eq!(path, Some(dir.join("a_song.xm")));
+    assert_eq!(path, None, "loaded XM is a converted native project");
+    assert_eq!(app.imported_from, Some(dir.join("a_song.xm")));
     assert_eq!(app.last_dir, dir);
     assert!(app.dialog.is_none(), "{:?}", app.dialog.is_some());
 
@@ -704,7 +705,7 @@ fn dropped_song_files_open_like_file_open() {
     app.handle_dropped_files(vec![wav_path]);
     assert!(app.dialog.is_none());
     let after = app.lock().module.instruments.len();
-    assert!(after == before + 1 || after == 128, "{before} -> {after}");
+    assert!(after == before + 1 || after == 255, "{before} -> {after}");
     assert!(has_tone(&app));
 
     // Several songs at once: the first opens, the others are reported.
@@ -741,7 +742,7 @@ fn interactive_async_io_loads_songs_and_imports_audio_off_the_ui_thread() {
     );
     poll_until(&mut app, "module load");
     assert_eq!(app.lock().module.name, "async song");
-    assert!(app.lock().module.path.is_some());
+    assert!(app.imported_from.is_some());
 
     // A dropped audio file is decoded in the background too.
     let before = app.lock().module.instruments.len();
@@ -752,7 +753,7 @@ fn interactive_async_io_loads_songs_and_imports_audio_off_the_ui_thread() {
     );
     poll_until(&mut app, "audio import");
     let after = app.lock().module.instruments.len();
-    assert!(after > before || after == 128, "{before} -> {after}");
+    assert!(after > before || after == 255, "{before} -> {after}");
     assert!(app
         .lock()
         .module

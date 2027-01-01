@@ -506,7 +506,7 @@ impl ExportStudioState {
         }
     }
 
-    pub fn sfx_target_slots(&self, module: &Module, selected_ins_1based: u8) -> Vec<usize> {
+    pub fn sfx_target_slots(&self, module: &Module, selected_ins_1based: u16) -> Vec<usize> {
         let has_sample = |slot: usize| {
             module
                 .instruments
@@ -549,7 +549,7 @@ impl ExportStudioState {
         &self,
         module: &Module,
         selected_order: usize,
-        selected_ins_1based: u8,
+        selected_ins_1based: u16,
     ) -> Vec<String> {
         let mut out = Vec::new();
         match self.mode {
@@ -680,7 +680,7 @@ impl ExportStudioState {
         &self,
         module: &Module,
         selected_order: usize,
-        selected_ins_1based: u8,
+        selected_ins_1based: u16,
         limiter_enabled: bool,
     ) -> ExportDescription {
         match self.mode {
@@ -1027,7 +1027,7 @@ impl ExportStudioState {
         }
         let (start_o, _) = self.resolved_orders(module, selected_order);
         let will_split = self.split_intro && start_o > 0;
-        let ch_count = module.channels.min(crate::model::MAX_CHANNELS);
+        let ch_count = module.channels;
         let stem_count = match self.stem_mode {
             ExportStemMode::None => 0,
             ExportStemMode::Channels => ch_count,
@@ -1287,7 +1287,7 @@ fn run_music_export_core(
 fn run_variations_export_core(
     st: ExportStudioState,
     module: Option<Module>,
-    selected_instrument: u8,
+    selected_instrument: u16,
     cancel: &AtomicBool,
     on_progress: impl Fn(ExportProgressSnapshot),
 ) -> ExportRunSummary {

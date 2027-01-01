@@ -3,7 +3,7 @@
 use super::dsp::*;
 use crate::engine::MixSnapshot;
 use crate::json::Json;
-use crate::model::{Module, MAX_CHANNELS};
+use crate::model::Module;
 
 // ---------------------------------------------------------------------------
 // Clipping events
@@ -113,13 +113,13 @@ pub(crate) fn clip_events(pcm: &[f32], rate: u32, threshold: f32) -> (usize, Vec
 // ---------------------------------------------------------------------------
 
 pub(crate) fn audible_channels(mix: &MixSnapshot, channels: usize) -> Vec<usize> {
-    let any_solo = (0..channels).any(|ch| mix.solo[ch]);
+    let any_solo = (0..channels).any(|ch| mix.soloed_at(ch));
     (0..channels)
         .filter(|&ch| {
             if any_solo {
-                mix.solo[ch]
+                mix.soloed_at(ch)
             } else {
-                !mix.mute[ch]
+                !mix.muted_at(ch)
             }
         })
         .collect()
@@ -143,7 +143,7 @@ pub(crate) fn channel_note_counts(module: &Module, ch: usize) -> usize {
 }
 
 pub(crate) fn active_channels_with_notes(module: &Module, mix: &MixSnapshot) -> Vec<usize> {
-    let ch_count = module.channels.min(MAX_CHANNELS);
+    let ch_count = module.channels;
     audible_channels(mix, ch_count)
         .into_iter()
         .filter(|&ch| channel_note_counts(module, ch) > 0)
@@ -315,10 +315,10 @@ pub(crate) fn mix_feedback(
     if active_chs.len() >= 2 {
         let spread = active_chs
             .iter()
-            .map(|&ch| (mix.channel_pan[ch] as i32 - 128).abs())
+            .map(|&ch| (mix.pan_at(ch) as i32 - 128).abs())
             .max()
             .unwrap_or(0);
-        let any_width = active_chs.iter().any(|&ch| mix.channel_width[ch] != 100);
+        let any_width = active_chs.iter().any(|&ch| mix.width_at(ch) != 100);
         if corr > 0.995 && spread <= 6 && !any_width {
             out.push(feedback_item(
                 "narrow_stereo",

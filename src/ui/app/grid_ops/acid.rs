@@ -9,11 +9,11 @@ impl App {
     /// `LOOM3 ACID` sequencer (auto-on for 1-column Loom3 GRIDs unless the user
     /// toggled back to vertical `STEP` view).
     pub fn grid_acid_view_active(&self, module: &Module) -> bool {
-        let Some(grid_idx) = Self::active_grid_index(module, self.grid_index) else {
+        let Some(grid_idx) = Self::active_grid_index(module, self.grid.index) else {
             return false;
         };
         let grid = &module.grids[grid_idx];
-        if let Some((idx, forced)) = self.grid_acid_view_override {
+        if let Some((idx, forced)) = self.grid.acid_view_override {
             if idx == grid_idx {
                 return forced && !grid.columns.is_empty() && grid::grid_has_acid(module, grid);
             }
@@ -24,7 +24,7 @@ impl App {
     /// Column index controlled by the `LOOM3 ACID` horizontal view (first
     /// Loom3 column, usually 0).
     pub fn grid_acid_column(&self, module: &Module) -> Option<usize> {
-        let grid_idx = Self::active_grid_index(module, self.grid_index)?;
+        let grid_idx = Self::active_grid_index(module, self.grid.index)?;
         let grid = &module.grids[grid_idx];
         grid.columns
             .iter()
@@ -39,12 +39,15 @@ impl App {
     /// Create a fresh LOOM3 instrument + 1-channel acid GRID from a featured
     /// preset card in `grid::LOOM3_FEATURED_PRESETS`.
     pub fn create_grid_loom3_preset(&mut self, card_idx: usize) {
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         let card = &grid::LOOM3_FEATURED_PRESETS[card_idx % grid::LOOM3_FEATURED_PRESETS.len()];
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.clone();
             let res = grid::create_loom3_acid_featured(&mut eng.module, target, card_idx);
+            if res.is_ok() {
+                eng.ensure_channel_state();
+            }
             (before, res)
         };
         self.finish_create_grid_loom3(before, res, card.preset_name);
@@ -55,12 +58,15 @@ impl App {
         preset_name: &str,
         params: crate::synth::SoundParams,
     ) {
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.clone();
             let res =
                 grid::create_loom3_acid_with_preset(&mut eng.module, target, preset_name, params);
+            if res.is_ok() {
+                eng.ensure_channel_state();
+            }
             (before, res)
         };
         self.finish_create_grid_loom3(before, res, preset_name);
@@ -74,33 +80,34 @@ impl App {
     ) {
         match res {
             Ok(grid_idx) => {
+                self.grid.setup_error = None;
                 self.stop_grid_preview_if_active();
                 self.record_module_undo_labeled(before, "create LOOM3 ACID grid");
                 self.dialog = None;
-                self.grid_index = grid_idx;
-                self.grid_setup_mode = false;
-                self.grid_row = 0;
-                self.grid_col = 0;
-                self.grid_page = 0;
-                self.grid_col_scroll = 0;
-                self.grid_target_channel = None;
-                self.grid_sel = None;
-                self.grid_clip = None;
-                self.grid_drag_active = false;
-                self.grid_drag_moved = false;
-                self.grid_note_latch = false;
-                self.grid_paint = None;
-                self.grid_paint_note = None;
-                self.grid_palette_popup = None;
-                self.grid_note_picker = None;
-                self.grid_last_click = None;
-                self.grid_paint_drag = false;
-                self.grid_paint_last = None;
-                self.grid_paint_before = None;
-                self.grid_acid_view_override = Some((grid_idx, true));
-                self.grid_acid_knob_drag = None;
-                self.grid_acid_note_drag = None;
-                self.grid_acid_lock_before = None;
+                self.grid.index = grid_idx;
+                self.grid.setup_mode = false;
+                self.grid.row = 0;
+                self.grid.col = 0;
+                self.grid.page = 0;
+                self.grid.col_scroll = 0;
+                self.grid.target_channel = None;
+                self.grid.sel = None;
+                self.grid.clip = None;
+                self.grid.drag_active = false;
+                self.grid.drag_moved = false;
+                self.grid.note_latch = false;
+                self.grid.paint = None;
+                self.grid.paint_note = None;
+                self.grid.palette_popup = None;
+                self.grid.note_picker = None;
+                self.grid.last_click = None;
+                self.grid.paint_drag = false;
+                self.grid.paint_last = None;
+                self.grid.paint_before = None;
+                self.grid.acid_view_override = Some((grid_idx, true));
+                self.grid.acid_knob_drag = None;
+                self.grid.acid_note_drag = None;
+                self.grid.acid_lock_before = None;
                 self.selected_group = None;
                 self.selected_instrument_group = None;
                 self.instrument_sel = None;
@@ -119,7 +126,7 @@ impl App {
                     ch, ins
                 ));
             }
-            Err(msg) => self.set_status(msg),
+            Err(msg) => self.grid_creation_failed(msg),
         }
     }
 
@@ -127,7 +134,7 @@ impl App {
     /// 1-channel acid GRID using any built-in or custom preset.
     pub fn open_grid_loom3_preset_picker(&mut self) {
         let user_presets = crate::preset_store::load_presets();
-        self.acid_presets = user_presets.clone();
+        self.grid.acid_presets = user_presets.clone();
         let state = GridAcidPresetState::for_new_grid(user_presets);
         self.dialog = Some(Dialog::GridAcidPreset(state));
     }
@@ -136,7 +143,7 @@ impl App {
     pub fn grid_toggle_acid_view(&mut self) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).map(|gi| {
+            Self::active_grid_index(&eng.module, self.grid.index).map(|gi| {
                 let has_acid = grid::grid_has_acid(&eng.module, &eng.module.grids[gi]);
                 let active = self.grid_acid_view_active(&eng.module);
                 (gi, has_acid, active)
@@ -150,10 +157,10 @@ impl App {
             return;
         }
         let next = !active;
-        self.grid_acid_view_override = Some((gi, next));
-        self.grid_acid_knob_drag = None;
-        self.grid_acid_note_drag = None;
-        self.grid_acid_lock_before = None;
+        self.grid.acid_view_override = Some((gi, next));
+        self.grid.acid_knob_drag = None;
+        self.grid.acid_note_drag = None;
+        self.grid.acid_lock_before = None;
         self.set_status(if next {
             "GRID view: LOOM3 ACID (16 horizontal steps)"
         } else {
@@ -163,18 +170,18 @@ impl App {
 
     fn grid_acid_context(&self) -> Option<(usize, usize, usize, usize, usize)> {
         let eng = self.lock();
-        let gi = Self::active_grid_index(&eng.module, self.grid_index)?;
+        let gi = Self::active_grid_index(&eng.module, self.grid.index)?;
         let col = self.grid_acid_column(&eng.module)?;
         let (pat_idx, rows) =
-            Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+            Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
         let pages = grid::page_count(rows);
-        let page = self.grid_page.min(pages - 1);
+        let page = self.grid.page.min(pages - 1);
         Some((gi, col, pat_idx, page, rows))
     }
 
     pub(crate) fn grid_acid_apply_param(&mut self, param: SoundParam, val: i32) -> bool {
         let mut eng = self.lock();
-        let Some(gi) = Self::active_grid_index(&eng.module, self.grid_index) else {
+        let Some(gi) = Self::active_grid_index(&eng.module, self.grid.index) else {
             return false;
         };
         let Some(col) = self.grid_acid_column(&eng.module) else {
@@ -205,7 +212,7 @@ impl App {
     pub fn grid_acid_wave_toggle(&mut self) {
         let (before, cur) = {
             let eng = self.lock();
-            let Some(gi) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(gi) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 return;
             };
             let Some(col) = self.grid_acid_column(&eng.module) else {
@@ -230,7 +237,7 @@ impl App {
     pub fn grid_acid_tune_step(&mut self, delta: i32) {
         let (before, cur) = {
             let eng = self.lock();
-            let Some(gi) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(gi) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 return;
             };
             let Some(col) = self.grid_acid_column(&eng.module) else {
@@ -252,7 +259,7 @@ impl App {
     /// Current acid patch + layer name of the active LOOM3 GRID instrument.
     fn grid_acid_patch_and_name(&self) -> Option<(crate::model::AcidPatch, String)> {
         let eng = self.lock();
-        let gi = Self::active_grid_index(&eng.module, self.grid_index)?;
+        let gi = Self::active_grid_index(&eng.module, self.grid.index)?;
         let col = self.grid_acid_column(&eng.module)?;
         let ins_num = eng.module.grids.get(gi)?.columns.get(col).copied()?;
         let (smp_idx, patch) = grid::acid_instrument_patch(&eng.module, ins_num)?;
@@ -284,7 +291,7 @@ impl App {
         if let Some(pos) = lookup.position {
             state.select(pos, crate::ui::layout::GRID_ACID_PRESET_VISIBLE);
         }
-        self.acid_presets = user_presets;
+        self.grid.acid_presets = user_presets;
         self.dialog = Some(Dialog::GridAcidPreset(state));
     }
 
@@ -296,7 +303,8 @@ impl App {
             return;
         };
         // Cycle the same cached built-in + custom list the header displays.
-        let lookup = crate::preset_store::acid_preset_lookup(&patch, &fallback, &self.acid_presets);
+        let lookup =
+            crate::preset_store::acid_preset_lookup(&patch, &fallback, &self.grid.acid_presets);
         let total = lookup.entries.len();
         if total == 0 {
             return;
@@ -328,10 +336,10 @@ impl App {
             }
         };
         let user_presets = crate::preset_store::load_presets();
-        self.acid_presets = user_presets.clone();
+        self.grid.acid_presets = user_presets.clone();
         let mut state = GridAcidPresetState::for_new_instrument(user_presets, target);
         if target.is_none() {
-            state.message = "All 128 instruments are in use".into();
+            state.message = "All 255 instruments are in use".into();
         }
         self.dialog = Some(Dialog::GridAcidPreset(state));
     }
@@ -349,7 +357,7 @@ impl App {
         target: Option<usize>,
     ) {
         let Some(slot) = target else {
-            self.set_loom3_picker_error("All 128 instruments are in use");
+            self.set_loom3_picker_error("All 255 instruments are in use");
             return;
         };
         let layer_name: String = name.chars().take(22).collect();
@@ -377,12 +385,12 @@ impl App {
         };
         self.record_module_undo_labeled(before, "Add LOOM3 instrument");
         self.dialog = None;
-        self.apply_instrument_selection((slot + 1) as u8);
+        self.apply_instrument_selection((slot + 1) as u16);
         self.selected_sample = 0;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.set_status(format!("Created LOOM3 '{}' in I{:02X}", name, slot + 1));
     }
 
@@ -401,9 +409,9 @@ impl App {
         };
         let user_presets = match self.dialog.as_ref() {
             Some(Dialog::GridAcidPreset(st)) => st.user_presets.clone(),
-            _ => self.acid_presets.clone(),
+            _ => self.grid.acid_presets.clone(),
         };
-        self.acid_presets = user_presets.clone();
+        self.grid.acid_presets = user_presets.clone();
         let Some((name, params)) = crate::preset_store::resolve_preset(idx, &user_presets) else {
             if let Some(Dialog::GridAcidPreset(st)) = self.dialog.as_mut() {
                 st.message = "Preset not found".into();
@@ -424,7 +432,7 @@ impl App {
         }
         let before = {
             let mut eng = self.lock();
-            let Some(gi) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(gi) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 return;
             };
             let Some(col) = self.grid_acid_column(&eng.module) else {
@@ -461,8 +469,8 @@ impl App {
     }
 
     pub fn grid_acid_toggle_lock_mode(&mut self) {
-        self.grid_acid_lock_mode = !self.grid_acid_lock_mode;
-        self.set_status(if self.grid_acid_lock_mode {
+        self.grid.acid_lock_mode = !self.grid.acid_lock_mode;
+        self.set_status(if self.grid.acid_lock_mode {
             "Acid lock lane: RES (Yxx)"
         } else {
             "Acid lock lane: CUT (Zxx)"
@@ -477,8 +485,8 @@ impl App {
         if grid::step_row(page, step) >= rows {
             return;
         }
-        self.grid_row = step;
-        self.grid_col = col;
+        self.grid.row = step;
+        self.grid.col = col;
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -508,8 +516,8 @@ impl App {
         if grid::step_row(page, step) >= rows {
             return;
         }
-        self.grid_row = step;
-        self.grid_col = col;
+        self.grid.row = step;
+        self.grid.col = col;
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -539,8 +547,8 @@ impl App {
         if grid::step_row(page, step) >= rows {
             return;
         }
-        self.grid_row = step;
-        self.grid_col = col;
+        self.grid.row = step;
+        self.grid.col = col;
         let (before, next_note) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -595,8 +603,8 @@ impl App {
         if grid::step_row(page, step) >= rows {
             return;
         }
-        self.grid_row = step;
-        self.grid_col = col;
+        self.grid.row = step;
+        self.grid.col = col;
         let (before, gate, note) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -651,7 +659,7 @@ impl App {
         if let Some(before) = before {
             self.push_undo_labeled(pat_idx, &before, "acid note");
         }
-        self.grid_row = step;
+        self.grid.row = step;
         self.set_status(format!(
             "Step {:02} -> {}",
             step + 1,
@@ -720,7 +728,7 @@ impl App {
         if grid::step_row(page, step) >= rows {
             return;
         }
-        let is_res = self.grid_acid_lock_mode;
+        let is_res = self.grid.acid_lock_mode;
         let before = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -767,15 +775,15 @@ impl App {
     pub fn grid_acid_toggle_accent_at_selected(&mut self, col: usize, row: usize) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|gi| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|gi| {
                 let grid = &eng.module.grids[gi];
                 let &ins = grid.columns.get(col)?;
                 if !grid::is_acid_instrument(&eng.module, ins) {
                     return None;
                 }
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
-                let page = self.grid_page.min(grid::page_count(rows) - 1);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
+                let page = self.grid.page.min(grid::page_count(rows) - 1);
                 Some((gi, pat_idx, page, rows))
             })
         };
@@ -803,15 +811,15 @@ impl App {
     pub fn grid_acid_toggle_slide_at_selected(&mut self, col: usize, row: usize) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|gi| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|gi| {
                 let grid = &eng.module.grids[gi];
                 let &ins = grid.columns.get(col)?;
                 if !grid::is_acid_instrument(&eng.module, ins) {
                     return None;
                 }
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
-                let page = self.grid_page.min(grid::page_count(rows) - 1);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
+                let page = self.grid.page.min(grid::page_count(rows) - 1);
                 Some((gi, pat_idx, page, rows))
             })
         };
@@ -837,19 +845,19 @@ impl App {
     }
 
     pub fn grid_toggle_selected_accent(&mut self) {
-        self.grid_acid_toggle_accent_at_selected(self.grid_col, self.grid_row);
+        self.grid_acid_toggle_accent_at_selected(self.grid.col, self.grid.row);
     }
 
     pub fn grid_toggle_selected_slide(&mut self) {
-        self.grid_acid_toggle_slide_at_selected(self.grid_col, self.grid_row);
+        self.grid_acid_toggle_slide_at_selected(self.grid.col, self.grid.row);
     }
 
     pub fn grid_acid_rand(&mut self) {
         let Some((gi, _col, pat_idx, page, _)) = self.grid_acid_context() else {
             return;
         };
-        self.grid_acid_seed = self.grid_acid_seed.wrapping_add(1).max(1);
-        let seed = self.grid_acid_seed;
+        self.grid.acid_seed = self.grid.acid_seed.wrapping_add(1).max(1);
+        let seed = self.grid.acid_seed;
         let (before, changed) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -871,8 +879,8 @@ impl App {
         let Some((gi, _col, pat_idx, page, _)) = self.grid_acid_context() else {
             return;
         };
-        self.grid_acid_seed = self.grid_acid_seed.wrapping_add(7).max(1);
-        let seed = self.grid_acid_seed;
+        self.grid.acid_seed = self.grid.acid_seed.wrapping_add(7).max(1);
+        let seed = self.grid.acid_seed;
         let (before, changed) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();

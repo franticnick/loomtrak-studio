@@ -11,8 +11,8 @@ use crate::error::{format_err, Result};
 use crate::model::{
     sanitize_channel_fx_order, AutomationLane, AutomationParam, AutomationPoint, ChannelDucking,
     DelayBus, Macro, MacroTarget, MacroTargetKind, MidiMapping, MidiTarget, Module, ReverbBus,
-    SendBuses, DEFAULT_CHANNEL_FILTER, DEFAULT_CHANNEL_FX_ORDER, FX_STAGE_COUNT,
-    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS, MAX_MIDI_MAPPINGS,
+    SendBuses, DEFAULT_CHANNEL_FILTER, DEFAULT_CHANNEL_FX_ORDER, DUCK_OFF, FX_STAGE_COUNT,
+    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_MACROS, MAX_MIDI_MAPPINGS,
 };
 
 const MIXR_VERSION: u8 = 1;
@@ -28,16 +28,22 @@ const MIXR_FXOR_VERSION: u8 = 1;
 /// True when every routing feature is at its neutral default, so the `MIXR`
 /// chunk can be omitted from saved projects.
 pub fn routing_is_default(m: &Module) -> bool {
-    m.channel_send_a == [0; MAX_CHANNELS]
-        && m.channel_send_b == [0; MAX_CHANNELS]
-        && m.channel_filter == [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS]
-        && m.channel_hpf == [0; MAX_CHANNELS]
-        && m.channel_drive == [0; MAX_CHANNELS]
-        && m.channel_eq_low == [0; MAX_CHANNELS]
-        && m.channel_eq_mid == [0; MAX_CHANNELS]
-        && m.channel_eq_high == [0; MAX_CHANNELS]
-        && m.channel_duck == [ChannelDucking::default(); MAX_CHANNELS]
-        && m.channel_fx_order == [DEFAULT_CHANNEL_FX_ORDER; MAX_CHANNELS]
+    m.channel_send_a.iter().all(|&v| v == 0)
+        && m.channel_send_b.iter().all(|&v| v == 0)
+        && m.channel_filter
+            .iter()
+            .all(|&v| v == DEFAULT_CHANNEL_FILTER)
+        && m.channel_hpf.iter().all(|&v| v == 0)
+        && m.channel_drive.iter().all(|&v| v == 0)
+        && m.channel_eq_low.iter().all(|&v| v == 0)
+        && m.channel_eq_mid.iter().all(|&v| v == 0)
+        && m.channel_eq_high.iter().all(|&v| v == 0)
+        && m.channel_duck
+            .iter()
+            .all(|d| *d == ChannelDucking::default())
+        && m.channel_fx_order
+            .iter()
+            .all(|&o| o == DEFAULT_CHANNEL_FX_ORDER)
         && m.send_buses == SendBuses::default()
         && m.automation.is_empty()
         && m.macros == [Macro::default(); MAX_MACROS]
@@ -54,16 +60,23 @@ fn put_u32(out: &mut Vec<u8>, v: u32) {
 
 /// Encode the routing payload for a trailing `MIXR` chunk.
 pub fn encode_routing(m: &Module) -> Vec<u8> {
-    let channels = m.channels.clamp(1, MAX_CHANNELS);
+    let channels = m.channels.max(1);
     let mut out = Vec::new();
     out.push(MIXR_VERSION);
-    out.push(channels as u8);
+    put_u32(&mut out, channels as u32);
     for i in 0..channels {
         out.push(m.channel_send_a[i].min(100));
         out.push(m.channel_send_b[i].min(100));
         out.push(m.channel_filter[i].min(100));
         let duck = m.channel_duck[i].sanitized();
-        out.push(duck.source);
+        put_u32(
+            &mut out,
+            if duck.source == DUCK_OFF {
+                u32::MAX
+            } else {
+                duck.source as u32
+            },
+        );
         out.push(duck.depth);
         put_u16(&mut out, duck.release_ms);
     }
@@ -85,7 +98,7 @@ pub fn encode_routing(m: &Module) -> Vec<u8> {
         let mac = mac.sanitized();
         out.push(mac.value);
         out.push(mac.target.kind.index() as u8);
-        out.push(mac.target.index);
+        put_u32(&mut out, mac.target.index as u32);
     }
     let lanes: Vec<AutomationLane> = m
         .automation
@@ -97,7 +110,7 @@ pub fn encode_routing(m: &Module) -> Vec<u8> {
         .collect();
     put_u32(&mut out, lanes.len() as u32);
     for lane in &lanes {
-        out.push(lane.channel);
+        put_u32(&mut out, lane.channel as u32);
         out.push(lane.param.index() as u8);
         put_u32(&mut out, lane.points.len() as u32);
         for p in &lane.points {
@@ -227,25 +240,27 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
             "unsupported LoomTrak Studio routing MIXR version {version}"
         ));
     }
-    let channels = r.u8()? as usize;
-    if channels == 0 || channels > MAX_CHANNELS {
+    let channels = r.u32()? as usize;
+    if channels == 0 {
         return format_err("invalid LoomTrak Studio routing channel count");
     }
-    module.channel_send_a = [0; MAX_CHANNELS];
-    module.channel_send_b = [0; MAX_CHANNELS];
-    module.channel_filter = [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS];
-    module.channel_hpf = [0; MAX_CHANNELS];
-    module.channel_drive = [0; MAX_CHANNELS];
-    module.channel_eq_low = [0; MAX_CHANNELS];
-    module.channel_eq_mid = [0; MAX_CHANNELS];
-    module.channel_eq_high = [0; MAX_CHANNELS];
-    module.channel_duck = [ChannelDucking::default(); MAX_CHANNELS];
-    module.channel_fx_order = [DEFAULT_CHANNEL_FX_ORDER; MAX_CHANNELS];
+    let n = channels.max(module.channels.max(1));
+    module.channel_send_a = vec![0; n];
+    module.channel_send_b = vec![0; n];
+    module.channel_filter = vec![DEFAULT_CHANNEL_FILTER; n];
+    module.channel_hpf = vec![0; n];
+    module.channel_drive = vec![0; n];
+    module.channel_eq_low = vec![0; n];
+    module.channel_eq_mid = vec![0; n];
+    module.channel_eq_high = vec![0; n];
+    module.channel_duck = vec![ChannelDucking::default(); n];
+    module.channel_fx_order = vec![DEFAULT_CHANNEL_FX_ORDER; n];
     for i in 0..channels {
         let sa = r.u8()?;
         let sb = r.u8()?;
         let flt = r.u8()?;
-        let source = r.u8()?;
+        let s = r.u32()?;
+        let source = if s == u32::MAX { DUCK_OFF } else { s as usize };
         let depth = r.u8()?;
         let release = r.u16()?;
         module.channel_send_a[i] = sa.min(100);
@@ -282,7 +297,7 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
     for mac in &mut macros {
         let value = r.u8()?;
         let kind = MacroTargetKind::from_index(r.u8()? as usize);
-        let index = r.u8()?;
+        let index = r.u32()? as usize;
         *mac = Macro {
             value,
             target: MacroTarget { kind, index },
@@ -296,7 +311,7 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
     }
     let mut lanes = Vec::with_capacity(lane_count);
     for _ in 0..lane_count {
-        let channel = r.u8()?;
+        let channel = r.u32()? as usize;
         let param = AutomationParam::from_index(r.u8()? as usize);
         let point_count = r.u32()? as usize;
         if point_count > MAX_AUTOMATION_POINTS {
@@ -703,8 +718,8 @@ mod tests {
         let mut decoded_legacy = Module::new(4);
         decode_routing(&legacy_bytes, &mut decoded_legacy).unwrap();
         assert_eq!(decoded_legacy.channel_filter[0], 55);
-        assert_eq!(decoded_legacy.channel_hpf, [0; MAX_CHANNELS]);
-        assert_eq!(decoded_legacy.channel_drive, [0; MAX_CHANNELS]);
+        assert_eq!(decoded_legacy.channel_hpf, vec![0; 4]);
+        assert_eq!(decoded_legacy.channel_drive, vec![0; 4]);
 
         let mut modern = Module::new(4);
         modern.channel_hpf[1] = 48;
@@ -718,7 +733,7 @@ mod tests {
         assert_eq!(decoded.channel_drive[2], 75);
         assert_eq!(decoded.channel_hpf[0], 0);
         assert_eq!(decoded.channel_drive[0], 0);
-        assert_eq!(decoded.channel_eq_low, [0; MAX_CHANNELS]);
+        assert_eq!(decoded.channel_eq_low, vec![0; 4]);
 
         modern.channel_eq_low[0] = -4;
         modern.channel_eq_mid[1] = 2;

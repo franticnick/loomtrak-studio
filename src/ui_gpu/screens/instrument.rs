@@ -404,14 +404,14 @@ pub fn draw_instrument_screen(
     let mut map_paints: Vec<(usize, bool)> = Vec::new();
     let mut scrub_frame: Option<usize> = None;
     let modal_or_popup = app.dialog.is_some()
-        || app.context_help.is_some()
+        || app.help.overlay.is_some()
         || app.theme_menu_open
-        || app.pattern_menu_open
-        || app.chord_type_menu_open
+        || app.pattern.menu_open
+        || app.pattern.chord_type_menu_open
         || app.jam_scale_menu_open
-        || app.arr_slot_menu.is_some()
-        || app.grid_note_picker.is_some()
-        || app.grid_palette_popup.is_some();
+        || app.arranger.slot_menu.is_some()
+        || app.grid.note_picker.is_some()
+        || app.grid.palette_popup.is_some();
 
     let module = &eng.module;
     let ins_num = app.current_instrument_number();
@@ -464,7 +464,7 @@ pub fn draw_instrument_screen(
     top_ui.painter().text(
         idx_rect.center(),
         Align2::CENTER_CENTER,
-        format!("INS {ins_num:02X}/80"),
+        format!("INS {ins_num:02X}/FF"),
         font_mono(mono_fs),
         pal.yellow,
     );
@@ -707,7 +707,7 @@ pub fn draw_instrument_screen(
         // Integrated panel-header tabs (classic FT2/v1.1.3 look).
         let mut tx = head.min.x + 2.0;
         for (i, tab) in InstrumentTab::ALL.iter().enumerate() {
-            let active = app.instrument_tab == *tab;
+            let active = app.instrument.tab == *tab;
             let tw = (if i == 0 { 92.0 } else { 78.0 } * sc).round();
             let tr = snap_rect(
                 Rect::from_min_size(
@@ -759,7 +759,7 @@ pub fn draw_instrument_screen(
         ui.painter().text(
             Pos2::new(head.max.x - 7.0, head.center().y),
             Align2::RIGHT_CENTER,
-            if app.instrument_tab == InstrumentTab::Envelope {
+            if app.instrument.tab == InstrumentTab::Envelope {
                 "PER INS"
             } else {
                 "96 NOTES"
@@ -775,12 +775,12 @@ pub fn draw_instrument_screen(
     )
     .shrink(7.0);
 
-    match app.instrument_tab {
+    match app.instrument.tab {
         InstrumentTab::Envelope => {
             let active_env = app.active_env(ins);
             let flags = active_env.flags;
             let pts_len = active_env.points.len();
-            let env_accent = match app.env_edit {
+            let env_accent = match app.instrument.env_edit {
                 EnvKind::Vol => pal.lgreen,
                 EnvKind::Pan => pal.yellow,
             };
@@ -793,7 +793,7 @@ pub fn draw_instrument_screen(
                 ui,
                 Rect::from_min_size(Pos2::new(linner.min.x, bar_y), Vec2::new(sw_w, pill_h)),
                 "VOL",
-                app.env_edit == EnvKind::Vol,
+                app.instrument.env_edit == EnvKind::Vol,
                 pal.lgreen,
                 pal,
                 fs - 1.0,
@@ -810,7 +810,7 @@ pub fn draw_instrument_screen(
                     Vec2::new(sw_w, pill_h),
                 ),
                 "PAN",
-                app.env_edit == EnvKind::Pan,
+                app.instrument.env_edit == EnvKind::Pan,
                 pal.yellow,
                 pal,
                 fs - 1.0,
@@ -837,7 +837,10 @@ pub fn draw_instrument_screen(
             );
             set_hint_on_hover(&lp_r, app, "Toggle envelope loop flag");
             if lp_r.clicked() {
-                act = Some(Action::EnvToggle(app.env_edit, EnvelopeFlag::Loop as u8));
+                act = Some(Action::EnvToggle(
+                    app.instrument.env_edit,
+                    EnvelopeFlag::Loop as u8,
+                ));
             }
             fx -= fw_sus + 3.0;
             let sus_r = flag_pill(
@@ -852,7 +855,10 @@ pub fn draw_instrument_screen(
             );
             set_hint_on_hover(&sus_r, app, "Toggle envelope sustain flag");
             if sus_r.clicked() {
-                act = Some(Action::EnvToggle(app.env_edit, EnvelopeFlag::Sustain as u8));
+                act = Some(Action::EnvToggle(
+                    app.instrument.env_edit,
+                    EnvelopeFlag::Sustain as u8,
+                ));
             }
             fx -= fw_on + 3.0;
             let on_r = flag_pill(
@@ -867,7 +873,10 @@ pub fn draw_instrument_screen(
             );
             set_hint_on_hover(&on_r, app, "Enable or bypass active envelope");
             if on_r.clicked() {
-                act = Some(Action::EnvToggle(app.env_edit, EnvelopeFlag::On as u8));
+                act = Some(Action::EnvToggle(
+                    app.instrument.env_edit,
+                    EnvelopeFlag::On as u8,
+                ));
             }
 
             // Bottom parameter matrix heights (pinned to bottom of left panel).
@@ -926,7 +935,7 @@ pub fn draw_instrument_screen(
                 }
 
                 // Y-axis micro-labels.
-                let y_lbls = if app.env_edit == EnvKind::Vol {
+                let y_lbls = if app.instrument.env_edit == EnvKind::Vol {
                     ["64", "32", "0"]
                 } else {
                     ["R", "C", "L"]
@@ -940,7 +949,7 @@ pub fn draw_instrument_screen(
                         Align2::RIGHT_CENTER,
                         lbl,
                         font_mono(8.5),
-                        if fy == 0.5 && app.env_edit == EnvKind::Pan {
+                        if fy == 0.5 && app.instrument.env_edit == EnvKind::Pan {
                             pal.lgray
                         } else {
                             pal.dgray
@@ -949,7 +958,7 @@ pub fn draw_instrument_screen(
                 }
 
                 // Draw inactive curve behind, active curve in front.
-                let (bg_env, bg_col, fg_env, fg_col) = match app.env_edit {
+                let (bg_env, bg_col, fg_env, fg_col) = match app.instrument.env_edit {
                     EnvKind::Vol => (&ins.pan_env, pal.yellow, &ins.vol_env, pal.lgreen),
                     EnvKind::Pan => (&ins.vol_env, pal.lgreen, &ins.pan_env, pal.yellow),
                 };
@@ -988,8 +997,8 @@ pub fn draw_instrument_screen(
                     fg_env,
                     fg_col,
                     true,
-                    app.env_edit == EnvKind::Pan,
-                    app.env_point_sel,
+                    app.instrument.env_edit == EnvKind::Pan,
+                    app.instrument.env_point_sel,
                     hovered_pt,
                     pal,
                     ppp,
@@ -1011,13 +1020,13 @@ pub fn draw_instrument_screen(
                     Align2::LEFT_CENTER,
                     format!("PTS {pts_len:02}/12"),
                     font_mono(8.5),
-                    if app.env_point_sel.is_some() {
+                    if app.instrument.env_point_sel.is_some() {
                         pal.yellow
                     } else {
                         pal.lgray
                     },
                 );
-                let active_idx = hovered_pt.or(app.env_point_sel);
+                let active_idx = hovered_pt.or(app.instrument.env_point_sel);
                 if let Some(idx) = active_idx {
                     if let Some(&(tx, v)) = fg_env.points.get(idx) {
                         let txt = format!("P{idx:02}  T:{tx:03}  V:{v:02}");
@@ -1092,7 +1101,7 @@ pub fn draw_instrument_screen(
             }
 
             // Pointer interaction on envelope graph.
-            let fg_env = match app.env_edit {
+            let fg_env = match app.instrument.env_edit {
                 EnvKind::Vol => &ins.vol_env,
                 EnvKind::Pan => &ins.pan_env,
             };
@@ -1121,7 +1130,7 @@ pub fn draw_instrument_screen(
                 (tx as u16, val as u16)
             };
             // Hit-test both VOL and PAN envelopes; active curve wins ties.
-            let active_env_kind = app.env_edit;
+            let active_env_kind = app.instrument.env_edit;
             let nearest_pt_both = |pos: Pos2| -> Option<(EnvKind, usize)> {
                 let mut best: Option<(EnvKind, usize, f32)> = None;
                 for (kind, env) in [(EnvKind::Vol, &ins.vol_env), (EnvKind::Pan, &ins.pan_env)] {
@@ -1153,15 +1162,15 @@ pub fn draw_instrument_screen(
             if g_resp.secondary_clicked() {
                 if let Some(pos) = g_resp.interact_pointer_pos() {
                     if let Some((kind, idx)) = nearest_pt_both(pos) {
-                        app.env_edit = kind;
+                        app.instrument.env_edit = kind;
                         env_mut = Some(EnvOp::Remove(kind, idx));
                     }
                 }
             } else if g_resp.drag_started() || g_resp.clicked() {
                 if let Some(pos) = g_resp.interact_pointer_pos() {
                     if let Some((kind, idx)) = nearest_pt_both(pos) {
-                        app.env_edit = kind;
-                        app.env_point_sel = Some(idx);
+                        app.instrument.env_edit = kind;
+                        app.instrument.env_point_sel = Some(idx);
                         if g_resp.drag_started() {
                             active_drag = Some((kind, idx));
                             ui.ctx().data_mut(|d| {
@@ -1172,7 +1181,7 @@ pub fn draw_instrument_screen(
                         dirty = true;
                     } else if fg_env.points.len() < 12 {
                         let (tx, val) = unmap_pt(pos);
-                        env_mut = Some(EnvOp::Add(app.env_edit, tx, val));
+                        env_mut = Some(EnvOp::Add(app.instrument.env_edit, tx, val));
                     } else {
                         app.set_status("Envelope supports at most 12 points");
                     }
@@ -1210,7 +1219,7 @@ pub fn draw_instrument_screen(
                 pal,
                 (fs - 1.5).max(8.0),
             );
-            let (sus_f, lps_f, lpe_f) = match app.env_edit {
+            let (sus_f, lps_f, lpe_f) = match app.instrument.env_edit {
                 EnvKind::Vol => (
                     NumField::VolSustain,
                     NumField::VolLoopStart,
@@ -2701,7 +2710,7 @@ pub fn draw_instrument_screen(
             );
             let w_resp = ui.interact(wr, ui.id().with("lt_ins_wave"), Sense::click_and_drag());
             hint_on_hover(&w_resp, app, &Action::PreviewScrub);
-            let sel = app.wave_sel.filter(|(a, b)| b > a && *b <= len);
+            let sel = app.sample.wave_sel.filter(|(a, b)| b > a && *b <= len);
             draw_pro_preview_waveform(
                 ui.painter(),
                 wr,
@@ -2814,7 +2823,7 @@ pub fn draw_instrument_screen(
                             .iter()
                             .position(|&(t, v)| t == tx && v == val.min(64))
                         {
-                            app.env_point_sel = Some(pos);
+                            app.instrument.env_point_sel = Some(pos);
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(ui.id().with("lt_ins_env_drag"), (kind, pos))
                             });
@@ -2852,7 +2861,7 @@ pub fn draw_instrument_screen(
                         env.sustain = env.sustain.min(last);
                         env.loop_start = env.loop_start.min(last);
                         env.loop_end = env.loop_end.clamp(env.loop_start, last);
-                        app.env_point_sel = None;
+                        app.instrument.env_point_sel = None;
                         e.module.modified = true;
                         mutated = true;
                     }

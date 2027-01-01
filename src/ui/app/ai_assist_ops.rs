@@ -584,7 +584,7 @@ impl App {
                 let next = args
                     .get("enabled")
                     .and_then(Json::as_bool)
-                    .unwrap_or(!eng.mute[ch]);
+                    .unwrap_or(!eng.channel_muted(ch));
                 eng.set_channel_mute(ch, next);
             }
             "solo" => {
@@ -599,7 +599,7 @@ impl App {
                 let next = args
                     .get("enabled")
                     .and_then(Json::as_bool)
-                    .unwrap_or(!eng.solo[ch]);
+                    .unwrap_or(!eng.channel_soloed(ch));
                 for c in 0..eng.module.channels {
                     eng.set_channel_solo(c, next && c == ch);
                 }
@@ -1224,6 +1224,32 @@ impl App {
                 Vec::new()
             }
         }
+    }
+}
+
+impl App {
+    pub(crate) fn handle_ai_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenAiAssist => self.open_ai_assist(),
+            Action::AiClose => {
+                self.ai_resolve_write(false);
+                self.ai_state.drag = None;
+                self.dialog = None;
+            }
+            Action::AiTab(tab) => self.ai_set_tab(tab),
+            Action::AiFocus(field) => self.ai_focus_field(field),
+            Action::AiSend => self.ai_send_prompt(),
+            Action::AiClear => self.ai_clear_chat(),
+            Action::AiUseStarter(idx) => self.ai_use_starter(idx),
+            Action::AiPreset(idx) => self.ai_apply_preset(idx),
+            Action::AiSaveConfig => self.ai_save_config(),
+            Action::AiScanLocal => self.ai_scan_local(),
+            Action::AiSelectDiscovered(idx) => self.ai_select_discovered(idx),
+            Action::AiWriteAllow => self.ai_resolve_write(true),
+            Action::AiWriteDeny => self.ai_resolve_write(false),
+            other => return Err(other),
+        }
+        Ok(())
     }
 }
 

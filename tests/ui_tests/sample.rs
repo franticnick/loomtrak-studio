@@ -42,7 +42,7 @@ fn import_wav_and_sample_operations() {
     }
 
     // Selection operations: normalize, crop, reverse, loop set/off.
-    app.wave_sel = Some((0, 1000));
+    app.sample.wave_sel = Some((0, 1000));
     app.execute_action(Action::SampleNormalize);
     {
         let eng = app.lock();
@@ -61,9 +61,9 @@ fn import_wav_and_sample_operations() {
         app.lock().module.instruments[1].samples[0].data.frames(),
         1000
     );
-    assert!(app.wave_sel.is_none());
+    assert!(app.sample.wave_sel.is_none());
     app.execute_action(Action::SampleReverse);
-    app.wave_sel = Some((100, 500));
+    app.sample.wave_sel = Some((100, 500));
     app.execute_action(Action::SampleLoopSel);
     {
         let s = &app.lock().module.instruments[1].samples[0];
@@ -220,7 +220,7 @@ fn sample_trim_auto_silence_and_slice_by_transient_keep_stereo() {
     // A selection limits slicing to that region.
     app.selected_instrument = 1;
     app.selected_sample = 0;
-    app.wave_sel = Some((1800, 3800));
+    app.sample.wave_sel = Some((1800, 3800));
     assert!(click_spot(&mut app, Action::OpenSampleSlice));
     match app.dialog.as_ref() {
         Some(Dialog::SampleSlice(st)) => {

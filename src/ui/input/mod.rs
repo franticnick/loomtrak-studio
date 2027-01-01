@@ -242,12 +242,12 @@ impl App {
     }
 
     pub fn handle_keys(&mut self, keys: &[Key], shift: bool, ctrl: bool) {
-        if self.pattern_sel.is_none() {
-            self.pattern_sel_loop = false;
-            self.pattern_row_drag = false;
+        if self.pattern.sel.is_none() {
+            self.pattern.sel_loop = false;
+            self.pattern.row_drag = false;
         }
         for &key in keys {
-            if self.context_help.is_some() {
+            if self.help.overlay.is_some() {
                 self.handle_context_help_key(key);
             } else if self.dialog.is_some() {
                 self.handle_dialog_key(key, shift, ctrl);
@@ -316,7 +316,7 @@ impl App {
     /// `received` is when the input thread saw it; recording moves the note
     /// back by the time since then.
     pub fn handle_midi_input_event_at(&mut self, input: MidiInputEvent, received: Option<Instant>) {
-        if self.context_help.is_some() {
+        if self.help.overlay.is_some() {
             self.drop_midi_key_if_released(input.event);
             return;
         }
@@ -369,7 +369,7 @@ impl App {
 
     /// Apply one MIDI input event, delivered at `received` for recording.
     pub fn handle_midi_event_at(&mut self, event: MidiEvent, received: Option<Instant>) {
-        if self.context_help.is_some() {
+        if self.help.overlay.is_some() {
             return;
         }
         if matches!(self.dialog, Some(Dialog::SoundLab(_))) {
@@ -627,7 +627,7 @@ impl App {
             match self.launchkey_ssm_mode {
                 0 => {
                     let len = self.lock().module.orders.len();
-                    let order = self.jam_page * JAM_PER_PAGE + ch;
+                    let order = self.jam.page * JAM_PER_PAGE + ch;
                     if order < len {
                         self.jam_clip(order, false);
                     } else {
@@ -719,7 +719,7 @@ impl App {
             }
             5 => {
                 let ins = 1 + (v * (MAX_INSTRUMENTS as u32 - 1) + 63) / 127;
-                self.select_instrument(ins as u8);
+                self.select_instrument(ins as u16);
                 self.set_status(format!("Instrument {:02X}", ins));
             }
             6 => {

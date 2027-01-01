@@ -21,6 +21,8 @@ const XM_INSTRUMENT_HEADER_SIZE: u32 = 263;
 #[cfg(test)]
 const XM_SAMPLE_HEADER_SIZE: u32 = 40;
 const XM_MAX_SAMPLE_BYTES: usize = 64 * 1024 * 1024;
+const XM_MAX_CHANNELS: u16 = 32;
+const XM_MAX_INSTRUMENTS: usize = 128;
 
 struct Reader<'a> {
     data: &'a [u8],
@@ -174,14 +176,14 @@ fn parse_xm_inner(data: &[u8], notes: &mut Vec<String>) -> Result<Module> {
     let speed = r.u16()?;
     let bpm = r.u16()?;
 
-    if num_channels_raw == 0 || num_channels_raw > MAX_CHANNELS as u16 {
+    if num_channels_raw == 0 || num_channels_raw > XM_MAX_CHANNELS {
         return format_err(format!(
-            "unsupported channel count {num_channels_raw} (1..32 supported)"
+            "unsupported channel count {num_channels_raw} (1..{XM_MAX_CHANNELS} supported)"
         ));
     }
     let channels = num_channels_raw as usize;
     let num_patterns = (num_patterns_raw as usize).min(MAX_PATTERNS);
-    let num_instruments = (num_instruments_raw as usize).min(MAX_INSTRUMENTS);
+    let num_instruments = (num_instruments_raw as usize).min(XM_MAX_INSTRUMENTS);
 
     // Order table lives at fixed offset 80 and is 256 bytes long.
     let mut orders: Vec<u16> = Vec::with_capacity(256);
@@ -275,7 +277,7 @@ fn parse_xm_inner(data: &[u8], notes: &mut Vec<String>) -> Result<Module> {
     }
 
     // ---- Instruments ----------------------------------------------------
-    let mut instruments: Vec<Instrument> = Vec::with_capacity(MAX_INSTRUMENTS);
+    let mut instruments: Vec<Instrument> = Vec::with_capacity(XM_MAX_INSTRUMENTS);
     for ins_idx in 0..num_instruments {
         if r.remaining() < 4 {
             break;
@@ -525,16 +527,16 @@ fn parse_xm_inner(data: &[u8], notes: &mut Vec<String>) -> Result<Module> {
         grids: Vec::new(),
         master_fx: crate::model::MasterFx::default(),
         mixer: crate::model::MixerState::default(),
-        channel_send_a: [0; crate::model::MAX_CHANNELS],
-        channel_send_b: [0; crate::model::MAX_CHANNELS],
-        channel_filter: [crate::model::DEFAULT_CHANNEL_FILTER; crate::model::MAX_CHANNELS],
-        channel_hpf: [0; crate::model::MAX_CHANNELS],
-        channel_drive: [0; crate::model::MAX_CHANNELS],
-        channel_eq_low: [0; crate::model::MAX_CHANNELS],
-        channel_eq_mid: [0; crate::model::MAX_CHANNELS],
-        channel_eq_high: [0; crate::model::MAX_CHANNELS],
-        channel_duck: [crate::model::ChannelDucking::default(); crate::model::MAX_CHANNELS],
-        channel_fx_order: [crate::model::DEFAULT_CHANNEL_FX_ORDER; crate::model::MAX_CHANNELS],
+        channel_send_a: vec![0; channels],
+        channel_send_b: vec![0; channels],
+        channel_filter: vec![crate::model::DEFAULT_CHANNEL_FILTER; channels],
+        channel_hpf: vec![0; channels],
+        channel_drive: vec![0; channels],
+        channel_eq_low: vec![0; channels],
+        channel_eq_mid: vec![0; channels],
+        channel_eq_high: vec![0; channels],
+        channel_duck: vec![crate::model::ChannelDucking::default(); channels],
+        channel_fx_order: vec![crate::model::DEFAULT_CHANNEL_FX_ORDER; channels],
         send_buses: crate::model::SendBuses::default(),
         automation: Vec::new(),
         macros: [crate::model::Macro::default(); crate::model::MAX_MACROS],
@@ -620,7 +622,7 @@ fn unpack_pattern(packed: &[u8], pattern: &mut Pattern, channels: usize) {
                     if p >= len {
                         break 'outer;
                     }
-                    cell.instrument = packed[p];
+                    cell.instrument = packed[p] as u16;
                     p += 1;
                 }
                 if b & 0x04 != 0 {
@@ -649,7 +651,7 @@ fn unpack_pattern(packed: &[u8], pattern: &mut Pattern, channels: usize) {
                     break 'outer;
                 }
                 cell.note = b;
-                cell.instrument = packed[p];
+                cell.instrument = packed[p] as u16;
                 cell.volume = packed[p + 1];
                 cell.effect = packed[p + 2];
                 cell.param = packed[p + 3];
@@ -659,7 +661,7 @@ fn unpack_pattern(packed: &[u8], pattern: &mut Pattern, channels: usize) {
             if cell.note > NOTE_OFF {
                 cell.note = 0;
             }
-            if cell.instrument > MAX_INSTRUMENTS as u8 {
+            if cell.instrument > XM_MAX_INSTRUMENTS as u16 {
                 cell.instrument = 0;
             }
             pattern.set(row, ch, channels, cell);
@@ -726,7 +728,7 @@ mod tests {
         sh[18..18 + sample_name.len()].copy_from_slice(sample_name);
         out.extend_from_slice(&sh);
         out.extend_from_slice(data);
-        for _ in 1..MAX_INSTRUMENTS {
+        for _ in 1..XM_MAX_INSTRUMENTS {
             out.extend_from_slice(&29u32.to_le_bytes());
             out.extend_from_slice(&[0u8; 25]);
         }

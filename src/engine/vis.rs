@@ -7,9 +7,11 @@ use super::*;
 /// All buffers share one write cursor (`pos`): channel taps are written by
 /// `mix_frame` and the cursor advances after the stereo output is stored, so a
 /// given index holds the same instant across every buffer.
+static ZERO_RING: [f32; VIS_LEN] = [0.0; VIS_LEN];
+
 #[derive(Clone)]
 pub struct VisTap {
-    pub(super) channels: Box<[[f32; VIS_LEN]; MAX_CHANNELS]>,
+    pub(super) channels: Vec<[f32; VIS_LEN]>,
     pub left: Box<[f32; VIS_LEN]>,
     pub right: Box<[f32; VIS_LEN]>,
     /// Next write index (the oldest sample in every ring).
@@ -18,11 +20,22 @@ pub struct VisTap {
 
 impl VisTap {
     pub fn new() -> Self {
+        Self::for_channels(0)
+    }
+
+    pub fn for_channels(channels: usize) -> Self {
         VisTap {
-            channels: Box::new([[0.0; VIS_LEN]; MAX_CHANNELS]),
+            channels: vec![[0.0; VIS_LEN]; channels],
             left: Box::new([0.0; VIS_LEN]),
             right: Box::new([0.0; VIS_LEN]),
             pos: 0,
+        }
+    }
+
+    /// Grow the per-channel ring buffers to at least `channels` entries.
+    pub fn ensure_channels(&mut self, channels: usize) {
+        if self.channels.len() < channels {
+            self.channels.resize_with(channels, || [0.0; VIS_LEN]);
         }
     }
 
@@ -35,22 +48,29 @@ impl VisTap {
         self.pos = 0;
     }
 
-    /// Copy ring contents in place without allocating new heap buffers.
+    /// Copy ring contents in place without allocating new heap buffers unless
+    /// the source has more channels than this tap.
     pub(super) fn copy_from(&mut self, src: &VisTap) {
-        *self.channels = *src.channels;
-        *self.left = *src.left;
-        *self.right = *src.right;
+        self.channels
+            .resize_with(src.channels.len(), || [0.0; VIS_LEN]);
+        for (dst, s) in self.channels.iter_mut().zip(src.channels.iter()) {
+            dst.copy_from_slice(s);
+        }
+        self.left.copy_from_slice(src.left.as_ref());
+        self.right.copy_from_slice(src.right.as_ref());
         self.pos = src.pos;
     }
 
     /// Ring buffer of one channel's post-volume mono signal.
     pub fn channel(&self, ch: usize) -> &[f32; VIS_LEN] {
-        &self.channels[ch.min(MAX_CHANNELS - 1)]
+        self.channels.get(ch).unwrap_or(&ZERO_RING)
     }
 
     #[inline]
     pub(super) fn set_channel(&mut self, ch: usize, v: f32) {
-        self.channels[ch][self.pos] = v;
+        if let Some(ring) = self.channels.get_mut(ch) {
+            ring[self.pos] = v;
+        }
     }
 
     #[inline]

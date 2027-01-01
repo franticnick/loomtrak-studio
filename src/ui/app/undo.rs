@@ -194,20 +194,20 @@ impl App {
     }
 
     fn clear_module_transient_state(&mut self) {
-        self.env_point_sel = None;
-        self.wave_sel = None;
-        self.num_edit = None;
-        self.selected_field = None;
-        self.num_edit_undo_pushed = false;
+        self.instrument.env_point_sel = None;
+        self.sample.wave_sel = None;
+        self.instrument.num_edit = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit_undo_pushed = false;
         self.drag = DragState::None;
         self.drag_undo_pushed = false;
-        self.map_drag_before = None;
-        self.grid_paint_before = None;
-        self.grid_paint_drag = false;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.pattern_edit = None;
-        self.pattern_menu_marks.clear();
+        self.sample.map_drag_before = None;
+        self.grid.paint_before = None;
+        self.grid.paint_drag = false;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.pattern.edit = None;
+        self.pattern.menu_marks.clear();
         self.selected_group = None;
     }
 

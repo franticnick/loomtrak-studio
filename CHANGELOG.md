@@ -4,6 +4,65 @@ Release notes published on GitHub are built from the matching `## vX.Y.Z`
 section below, combined with `.github/release-notes-template.md` (Downloads,
 Highlights and license footer).
 
+## v1.0.4 (2027-01-01)
+
+Dynamic channel architecture, automatic conversion of legacy formats into native
+projects, the streamlined version-1 `.ltstudio` container, and revised song
+limits (512 rows/pattern, 512 patterns, 255 instruments), plus internal App/agent
+API restructuring.
+
+- **Dynamic channels (`src/model.rs`, `src/model/module.rs`, `src/model/mixer.rs`, `src/engine/*`, `src/routing.rs`, `src/mix_state.rs`, `src/ui/**`, `src/agent_api/**`):**
+  - Removed the fixed `MAX_CHANNELS` cap and made `Module`, `MixerState`,
+    `Engine` channel/DSP/VU/duck/vis state, telemetry, and
+    routing/automation/macro targets `Vec`-backed; channels grow dynamically via
+    `Module::sync_channel_storage()` / `set_channels` and
+    `Engine::ensure_channel_state()`.
+  - Native channels have no hard cap: Song Settings channel editing, GRID
+    auto-append, and MCP `new_song`/`set_song_meta` can grow past 32/64/128
+    channels. XM/MOD/S3M/IT import retains source-format limits only at import
+    time; IT import now keeps every used channel up to its 64 channel slots
+    instead of truncating at 32.
+  - Fixed GRID **DEFAULT DRUM KITS** / auto-target attach on loaded 32-channel
+    XM songs by growing channels dynamically instead of failing, with inline
+    GRID setup error feedback for overlapping channel ranges.
+- **Legacy loads become native projects (`src/ui/app/files.rs`, `src/ui_gpu/dialogs/basic.rs`, `src/ui/shared.rs`):**
+  - Opening XM, MOD, S3M, IT or SID now immediately converts the module into an
+    unsaved native `.ltstudio` project: `module.path` is cleared, the source
+    path is kept on `imported_from` for folder navigation / Song Info, and the
+    first save (F10/Ctrl+S) opens Save As `.ltstudio` with `<stem>.ltstudio`
+    suggested. Edits are no longer constrained by the imported format.
+- **`.ltstudio` native format v1 only (`src/project.rs`, `src/routing.rs`, `src/mix_state.rs`, `src/model/**`, `demos/*.ltstudio`):**
+  - Reset the project container and chunk versions to **version 1** and removed
+    legacy v1/v2/v3 decoders and writers; "there are no legacy versions we need
+    to support".
+  - `HEAD` carries a `u32` channel count, `MIXR`/`MIXS` use the wide `u32`-count
+    layout at version 1, and `PATT` cells / `GRDS` column instruments store
+    instrument IDs as `u16`.
+  - Regenerated tracked demos (`firebreather`, `midnight_acid`,
+    `neon_circuit`) to the version-1 wide layout and cleaned stale chunk docs.
+- **New caps and instrument column (`src/model.rs`, `src/model/cell.rs`, `src/project.rs`, `src/ui/**`, `src/agent_api/**`):**
+  - Hard caps: **512 rows per pattern**, **512 patterns**, **255 instruments**
+    (orders remain capped at 256; channels stay dynamic).
+  - Instrument numbers are `u16` internally with 1-based slots; the Pattern
+    instrument column is the classic **2-digit hex `01`–`FF`** field (`..` =
+    empty), with keyboard cursor/hit-testing, UI headers (`INS xx/FF`), and
+    agent slot labels/parsing aligned to `1..=255`. Project and importer bounds
+    reject/clamp values above 255; XM keeps its 128-instrument format limit.
+  - Added boundary tests for max row/pattern/instrument round-trips, >cap
+    rejection, slot-255 entry and agent hex labels.
+- **Internal refactors (no user-facing behavior change):**
+  - Folded all agent tools/schemas under the single `src/agent_api/` module
+    (`tools/` and `schemas/` submodules).
+  - Shrunk `App` and moved per-screen state/action handlers into
+    `src/ui/app/screens/` plus feature-owned modal handlers.
+- **Docs & tests:** updated README, REFERENCE, USER_GUIDE, AI_AND_MCP,
+  MIDI_AND_LAUNCHKEY, BUILDING_AND_CLI, context help and release template for
+  dynamic channels, version-1 format, new caps and the 255-instrument field.
+  Suite: **546 tests (423 library unit + 123 UI integration: 90 workflow + 31
+  GPU/headless + 2 LFO)**; `cargo fmt --all -- --check`,
+  `cargo clippy --all-targets --locked -- -D warnings` and
+  `cargo test --locked` pass.
+
 ## v1.0.3 (2026-12-31)
 
 Shared Pattern/Arranger channel headers, compact-only Arranger with an anchored

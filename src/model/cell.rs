@@ -99,8 +99,8 @@ pub fn effect_from_char(c: char) -> Option<u8> {
 pub struct Cell {
     /// 0 = empty, 1..=96 = C-0..B-7, 97 = key off.
     pub note: u8,
-    /// 0 = empty, 1..=128 = instrument number.
-    pub instrument: u8,
+    /// 0 = empty, 1..=255 = instrument number.
+    pub instrument: u16,
     /// XM volume-column byte (0x10..=0x50 set volume, 0x60.. groups, 0 = empty).
     pub volume: u8,
     /// XM effect number (0..=0x23, including LoomTrak Studio SID 0x22/0x23).
@@ -208,17 +208,13 @@ impl Cell {
         }
     }
 
-    /// Instrument text: two hex digits, or `..` when empty.
+    /// Instrument text: two hex digits (`01`..`FF`), or `..` when empty.
     pub fn instrument_label(&self) -> [char; 2] {
         if self.instrument == 0 {
             ['.', '.']
-        } else if self.instrument <= 0x7F {
-            [
-                hex_digit(self.instrument >> 4),
-                hex_digit(self.instrument & 0xF),
-            ]
         } else {
-            ['8', '0']
+            let n = self.instrument.min(0xFF) as u8;
+            [hex_digit(n >> 4), hex_digit(n & 0x0F)]
         }
     }
 

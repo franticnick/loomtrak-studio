@@ -14,7 +14,7 @@ impl App {
             let pat_idx = self.current_pattern_index(&eng.module);
             let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
             let channels = eng.module.channels.max(1);
-            let row = self.cursor_row.min(rows.saturating_sub(1));
+            let row = self.pattern.cursor_row.min(rows.saturating_sub(1));
             let ch = self.cursor_channel.min(channels - 1);
             let cell = eng
                 .module
@@ -40,7 +40,7 @@ impl App {
         };
         let def_index = def_index.min(fx_assist::defs().len() - 1);
         self.fx_assist_last_def = Some(def_index);
-        let row = self.cursor_row.min(rows.saturating_sub(1));
+        let row = self.pattern.cursor_row.min(rows.saturating_sub(1));
         let ch = self.cursor_channel.min(channels.saturating_sub(1));
         self.dialog = Some(Dialog::FxAssist(FxAssistState {
             def_index,
@@ -62,7 +62,7 @@ impl App {
         let info = {
             let eng = self.lock();
             let module = &eng.module;
-            let Some(grid_idx) = Self::active_grid_index(module, self.grid_index) else {
+            let Some(grid_idx) = Self::active_grid_index(module, self.grid.index) else {
                 drop(eng);
                 self.set_status("Create a GRID instrument first");
                 return;
@@ -73,18 +73,18 @@ impl App {
                 drop(eng);
                 return;
             }
-            let col = self.grid_col.min(total_cols - 1);
+            let col = self.grid.col.min(total_cols - 1);
             let pat_idx = self.current_pattern_index(module);
             let rows = module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
             let pages = crate::grid::page_count(rows);
-            let page = self.grid_page.min(pages.saturating_sub(1));
+            let page = self.grid.page.min(pages.saturating_sub(1));
             let page_start = page * crate::grid::GRID_STEPS;
             let valid_steps = rows.saturating_sub(page_start).min(crate::grid::GRID_STEPS);
             if valid_steps == 0 {
                 drop(eng);
                 return;
             }
-            let step = self.grid_row.min(valid_steps - 1);
+            let step = self.grid.row.min(valid_steps - 1);
             let row = crate::grid::step_row(page, step);
             let ch = grid.channel_for_column(col);
             if ch >= module.channels {
@@ -115,10 +115,10 @@ impl App {
         };
         let def_index = def_index.min(fx_assist::defs().len() - 1);
         self.fx_assist_last_def = Some(def_index);
-        self.grid_index = grid_idx;
-        self.grid_page = page;
-        self.grid_col = col;
-        self.grid_row = step;
+        self.grid.index = grid_idx;
+        self.grid.page = page;
+        self.grid.col = col;
+        self.grid.row = step;
         let total = {
             let eng = self.lock();
             eng.module
@@ -128,12 +128,12 @@ impl App {
                 .unwrap_or(col + 1)
         };
         self.grid_ensure_col_scroll(col, total);
-        if self.grid_palette_popup.is_some() || self.grid_note_picker.is_some() {
+        if self.grid.palette_popup.is_some() || self.grid.note_picker.is_some() {
             self.stop_preview_if_active();
         }
-        self.grid_last_click = None;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
+        self.grid.last_click = None;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
         self.dialog = Some(Dialog::FxAssist(FxAssistState {
             def_index,
             param,
@@ -209,7 +209,7 @@ impl App {
         });
         let (note, instrument, volume) = if base.note != 0 && base.note != NOTE_OFF {
             let fallback = fallback_grid_inst
-                .unwrap_or_else(|| self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8));
+                .unwrap_or_else(|| self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16));
             let ins = if base.instrument != 0 {
                 base.instrument
             } else {
@@ -227,7 +227,7 @@ impl App {
         } else {
             (
                 49,
-                self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8),
+                self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16),
                 0,
             )
         };
@@ -438,10 +438,10 @@ impl App {
             let next_row = (row + 1) % total_rows;
             let next_page = next_row / crate::grid::GRID_STEPS;
             let next_step = next_row % crate::grid::GRID_STEPS;
-            self.grid_index = ctx.grid;
-            self.grid_page = next_page;
-            self.grid_row = next_step;
-            self.grid_col = ctx.col;
+            self.grid.index = ctx.grid;
+            self.grid.page = next_page;
+            self.grid.row = next_step;
+            self.grid.col = ctx.col;
             let total_cols = {
                 let eng = self.lock();
                 eng.module
@@ -461,10 +461,10 @@ impl App {
                 }),
             )
         } else {
-            let next_row = (row + self.edit_step.max(1)) % rows.max(1);
+            let next_row = (row + self.pattern.edit_step.max(1)) % rows.max(1);
             self.cursor_channel = ch;
-            self.cursor_row = row;
-            self.cursor_row = next_row;
+            self.pattern.cursor_row = row;
+            self.pattern.cursor_row = next_row;
             self.ensure_cursor_visible();
             (next_row, None)
         };
@@ -569,5 +569,52 @@ impl App {
             st.set_control(c, value);
         }
         self.fx_assist_refresh_preview();
+    }
+}
+
+impl App {
+    pub(crate) fn handle_fx_assist_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::FxAssistSelect(idx) => {
+                if let Some(Dialog::FxAssist(st)) = self.dialog.as_mut() {
+                    st.select_def(idx);
+                }
+                if idx < fx_assist::defs().len() {
+                    self.fx_assist_last_def = Some(idx);
+                }
+                self.fx_assist_refresh_preview();
+            }
+            Action::FxAssistSetControl(control, value) => {
+                if let Some(Dialog::FxAssist(st)) = self.dialog.as_mut() {
+                    st.set_control(control, value);
+                }
+                self.fx_assist_refresh_preview();
+            }
+            Action::FxAssistStep(control, delta) => {
+                if let Some(Dialog::FxAssist(st)) = self.dialog.as_mut() {
+                    st.step_control(control, delta);
+                }
+                self.fx_assist_refresh_preview();
+            }
+            Action::FxAssistSetParam(value) => {
+                if let Some(Dialog::FxAssist(st)) = self.dialog.as_mut() {
+                    st.set_param_raw(value);
+                }
+                self.fx_assist_refresh_preview();
+            }
+            Action::FxAssistPreview => self.fx_assist_toggle_preview(),
+            Action::FxAssistAutoPreview => self.fx_assist_toggle_auto_preview(),
+            Action::FxAssistApply => self.fx_assist_apply(),
+            Action::FxAssistApplyNext => self.fx_assist_apply_next(),
+            Action::FxAssistClear => self.fx_assist_clear(),
+            Action::FxAssistCancel => {
+                self.fx_assist_stop_preview();
+                self.dialog = None;
+                self.fx_drag = None;
+                self.set_status("FX Assist closed");
+            }
+            other => return Err(other),
+        }
+        Ok(())
     }
 }

@@ -1,4 +1,7 @@
 //! Application state, editing operations, file workflows and action dispatch.
+//!
+//! `App` holds shared services and cross-screen state; per-screen interaction
+//! state and the handlers for that screen's actions live in `screens`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -48,14 +51,16 @@ mod fx_assist_ops;
 pub(crate) mod grid_ops;
 mod groups;
 mod instrument_groups;
-mod instrument_view;
 mod layers;
+mod master_fx_ops;
+mod mixer_ops;
 mod pattern_tools_ops;
 mod playback;
 mod record_render;
 mod routing_ops;
 mod sample_view;
 mod samples;
+mod screens;
 mod slice;
 pub use slice::SLICE_GRID_DIVS;
 mod scale_editor;
@@ -63,6 +68,9 @@ mod welcome;
 pub use welcome::{UpdateEvent, UpdateStatus, MAX_RECENT_PROJECTS, PROJECT_TEMPLATES};
 mod sound_lab_ops;
 mod undo;
+pub use screens::{
+    ArrangerState, GridState, HelpState, InstrumentState, JamState, PatternState, SampleEditorState,
+};
 
 mod types;
 pub use types::*;
@@ -93,44 +101,10 @@ pub struct App {
     pub theme_menu_hover: Option<usize>,
 
     // Pattern editor
-    pub cursor_row: usize,
+    pub pattern: PatternState,
+    /// Active channel cursor (shared by Pattern, Arranger, Sample and mixer).
     pub cursor_channel: usize,
-    /// Column position inside a pattern cell (0..=7):
-    /// 0=note, 1..=2=instrument, 3..=4=volume, 5..=7=effect command/param hi/lo.
-    pub cursor_pos: usize,
-    pub scroll_row: usize,
-    /// Sub-row pixel offset (0..PAT_ROW_H-1) for smooth follow scrolling.
-    pub pattern_scroll_offset_px: i32,
-    /// True while the pattern view is centered on the playing row (smooth
-    /// follow with neighbouring pattern context).
-    pub pattern_centered_follow: bool,
-    /// Signed top row index of the centered follow viewport (may be negative
-    /// to show the tail of the previous order/pattern above row 0).
-    pub pattern_view_top: i32,
     pub scroll_channel: usize,
-    pub edit_mode: bool,
-    /// Rows to advance after step-entering a note or note-off (0 = stay).
-    pub edit_step: usize,
-    /// When stepping past the last row, continue into the next order/pattern.
-    pub pattern_wrap_next: bool,
-    /// Spread entered notes into chords across the current and following channels.
-    pub chord_mode: bool,
-    /// Index into `CHORD_TYPES`.
-    pub chord_type: usize,
-    /// Pattern chord-type drop-up menu state.
-    pub chord_type_menu_open: bool,
-    pub chord_type_menu_hover: Option<usize>,
-    /// Direct pattern-editing target when chosen in the header pattern picker
-    /// and not referenced by any order (None = selected order's pattern).
-    pub pattern_edit: Option<usize>,
-    /// Header Pattern selector drop-down state.
-    pub pattern_menu_open: bool,
-    pub pattern_menu_hover: Option<usize>,
-    pub pattern_menu_scroll: usize,
-    /// Pattern indices marked for batch deletion in the picker menu.
-    pub pattern_menu_marks: Vec<usize>,
-    /// Remember the last Pattern Tools selection.
-    pub last_pattern_tool: usize,
     /// Remember the last Sound Lab preset selection.
     pub last_sound_lab_preset: usize,
     /// Arm live recording of MIDI/computer-keyboard notes during playback.
@@ -143,14 +117,6 @@ pub struct App {
     pub deck_ch_scroll: usize,
     /// Independent viewport offset for the persistent sidebar Instruments list.
     pub side_instr_scroll: usize,
-    /// When true the pattern editor follows the playing order and row.
-    pub follow_playback: bool,
-    /// Pattern block selection and clipboard.
-    pub pattern_sel: Option<PatternSelection>,
-    /// Loop? checkbox on the selection frame: when checked, F5 loop-previews
-    /// the selected rows/channels (unselected channels stay silent).
-    pub pattern_sel_loop: bool,
-    pub pattern_clip: Option<PatternClip>,
     /// Selected channel-group header in the Pattern editor, if any.
     pub selected_group: Option<usize>,
     /// Selected instrument-group header in the INSTRUMENTS sidebar, if any.
@@ -162,112 +128,29 @@ pub struct App {
     pub instrument_multi: Vec<usize>,
     /// Active drag-and-drop of an instrument row in the sidebar list.
     pub instrument_drag: Option<InstrumentDrag>,
-    /// Field filter used by block and whole-track copy/cut/paste.
-    pub copy_scope: CopyScope,
-    /// Live Jam clip launcher state.
-    pub jam_page: usize,
-    pub jam_quantize: crate::engine::JamQuantize,
-    pub jam_auto_chain: bool,
-    pub jam_stems_mode: bool,
-    pub jam_stems_scroll: usize,
-    pub jam_capture: bool,
-    pub jam_captured: Vec<usize>,
-    pub jam_last_launch_seq: u32,
-    pub jam_last_note: Option<u8>,
+    // Live Jam
+    pub jam: JamState,
     /// Unified scale popup dropdown state (shared by Pattern, Jam, Song, Grid).
     pub scale_menu_anchor: Option<ScaleMenuAnchor>,
     pub jam_scale_menu_open: bool,
     pub jam_scale_menu_hover: Option<usize>,
     pub scale_menu_scroll: usize,
-    pub selected_instrument: u8,
+    pub selected_instrument: u16,
     pub selected_sample: usize,
     pub inst_list_scroll: usize,
-    /// GRID screen interaction state (view-only; GRID instruments live in Module).
-    /// `grid_index` selects the active GRID instrument; `grid_row` is the
-    /// selected time-row within the page; `grid_col` is the selected column
-    /// within the active GRID instrument.
-    pub grid_index: usize,
-    pub grid_row: usize,
-    pub grid_col: usize,
-    pub grid_page: usize,
-    pub grid_col_scroll: usize,
-    /// True while the GRID setup chooser is shown even though GRID devices exist.
-    pub grid_setup_mode: bool,
-    /// Active Record Audio launch was started from GRID setup: the completed
-    /// take must open Slice with Instrument Group + Create GRID defaults and
-    /// return to the GRID editor/setup rather than the Sample screen.
-    pub grid_record_intent: bool,
-    /// GRID setup target start channel (0-based); `None` appends at the end.
-    /// Choosing existing channels overwrites them when the GRID is created.
-    pub grid_target_channel: Option<usize>,
-    /// GRID beat-block selection and clipboard (page-local columns/steps).
-    pub grid_sel: Option<GridSelection>,
-    pub grid_clip: Option<GridClip>,
-    pub grid_drag_active: bool,
-    pub grid_drag_moved: bool,
-    /// True while the GRID column root-note latch waits for a piano key.
-    pub grid_note_latch: bool,
-    /// Selected GRID paint color (instrument slot, 1-based). `None` falls back
-    /// to the selected column's default instrument.
-    pub grid_paint: Option<u8>,
-    /// Explicit GRID pencil pitch selected from the note picker; `None` uses the
-    /// selected column's root note.
-    pub grid_paint_note: Option<u8>,
-    /// Velocity level (1..=8) written into newly painted GRID steps.
-    pub grid_paint_velocity: u8,
-    /// Right-click GRID sound palette popup (floating over the grid).
-    pub grid_palette_popup: Option<GridPalettePopup>,
-    /// Floating GRID note & scale picker popup.
-    pub grid_note_picker: Option<GridNotePicker>,
-    /// Timestamp/position of the last plain GRID cell click, used to detect a
-    /// double-click that clears the cell (a single click only selects/paints).
-    /// `(col, step, page, time)` of the last plain GRID cell click.
-    pub grid_last_click: Option<(usize, usize, usize, Instant)>,
-    /// Active GRID paint stroke (plain left drag) state and its pre-stroke
-    /// pattern snapshot for one-step undo.
-    pub grid_paint_drag: bool,
-    /// Last painted GRID cell `(page, col, step)` in the active stroke.
-    pub grid_paint_last: Option<(usize, usize, usize)>,
-    pub grid_paint_before: Option<(usize, Pattern)>,
-    /// Optional per-grid override forcing horizontal `ACID` (`true`) or
-    /// vertical `STEP` (`false`) view.
-    pub grid_acid_view_override: Option<(usize, bool)>,
-    /// Acid lock lane mode: `false` = cutoff (`Zxx`), `true` = resonance (`Yxx`).
-    pub grid_acid_lock_mode: bool,
-    /// Active vertical drag on an inline `LOOM3 ACID` rotary knob:
-    /// `(param_idx, start_y, start_val, undo_before)`.
-    pub grid_acid_knob_drag: Option<(usize, i32, i32, Option<Module>)>,
-    /// Active vertical drag on a `LOOM3 ACID` note cell:
-    /// `(step, start_y, start_note, undo_before)`.
-    pub grid_acid_note_drag: Option<(usize, i32, u8, Option<Pattern>)>,
-    /// Active drag across the 16 `CUT`/`RES` lock bars with pre-drag undo snapshot.
-    pub grid_acid_lock_before: Option<(usize, Pattern)>,
-    /// Rolling seed for `RAND` / `MUT` acid line generators.
-    pub grid_acid_seed: u32,
-    /// Cached user-created Sound Lab presets for GRID LOOM3 header cycling.
-    pub acid_presets: Vec<crate::preset_store::UserPreset>,
+    // GRID screen
+    pub grid: GridState,
     /// First channel shown in the sidebar mixer panel (page of 10).
     pub ch_page: usize,
     /// Sidebar mixer strip mode: volume, pan/balance, or stereo width.
     pub mixer_mode: MixerMode,
 
     // Instrument editor
-    /// Active tab in the left instrument-level panel (envelope vs sample map).
-    pub instrument_tab: InstrumentTab,
-    pub env_edit: EnvKind,
-    pub env_point_sel: Option<usize>,
-    pub selected_field: Option<NumField>,
-    pub num_edit: Option<NumEditState>,
+    pub instrument: InstrumentState,
 
     // Sample editor
-    pub wave_sel: Option<(usize, usize)>,
+    pub sample: SampleEditorState,
     pub drag: DragState,
-    /// Active inspector tab in the Sample editor.
-    pub sample_tab: SampleTab,
-    /// Waveform zoom factor (1 = whole sample; see SAMPLE_ZOOM_STEPS).
-    pub sample_zoom: usize,
-    /// First visible frame of a zoomed waveform view.
-    pub sample_view_start: usize,
 
     // Sidebar mixer fader drag (master or a channel), scrollbars and channel bar
     pub mixer_drag: Option<MixerTarget>,
@@ -306,38 +189,20 @@ pub struct App {
     /// Last MIDI export options chosen in the scope dialog.
     pub midi_export: MidiExportState,
 
-    // Song Arranger viewport (vertical slot scroll; channels reuse scroll_channel)
-    pub arr_scroll: usize,
-    pub arranger_clip: Option<ArrangerSlotClip>,
-    pub arr_slot_menu: Option<(usize, i32, i32)>,
-    pub arr_slot_menu_hover: Option<usize>,
-    /// Last guided-tutorial lesson index (persists across Ctrl+T toggles).
-    pub tutorial_step: usize,
+    // Song Arranger viewport (channels reuse the shared scroll_channel)
+    pub arranger: ArrangerState,
+    // Contextual help overlay and guided tutorial state
+    pub help: HelpState,
 
     // Undo / redo (global module history; pattern edits use cheap snapshots)
     pub undo: Vec<UndoEntry>,
     pub redo: Vec<UndoEntry>,
-    /// One module snapshot per numeric-field editing session.
-    pub num_edit_undo_pushed: bool,
     /// One module snapshot per envelope/sample-loop mouse drag.
     pub drag_undo_pushed: bool,
 
     // Input state
     pub mouse_prev_down: bool,
     pub mouse_prev_right_down: bool,
-    /// Active left-button drag selecting a rectangular pattern block.
-    pub pattern_drag_active: bool,
-    pub pattern_drag_moved: bool,
-    /// True while the drag started on the row-number gutter and selects whole
-    /// lines across every channel.
-    pub pattern_row_drag: bool,
-    /// SAMPLE MAP mouse gesture (click cycles one cell; drag paints selected sample).
-    pub map_drag_active: bool,
-    pub map_drag_start: usize,
-    pub map_drag_last: usize,
-    pub map_drag_moved: bool,
-    pub map_drag_changed: bool,
-    pub map_drag_before: Option<Module>,
     /// Set by Action::RescanMidi; the UI loop owns the MIDI handles.
     pub midi_rescan_requested: bool,
     pub preview_active: bool,
@@ -429,9 +294,6 @@ pub struct App {
     autosave_write: Option<std::thread::JoinHandle<Result<(), String>>>,
     autosave_clear_when_done: bool,
 
-    /// Contextual help overlay (F1 / dialog `?`); sits above dialog and screen.
-    pub context_help: Option<ContextHelpState>,
-
     /// Spectrum analyzer / correlation state for the VIS screen and deck.
     pub vis: VisState,
     /// State for the unified EXPORT Studio screen.
@@ -446,6 +308,10 @@ pub struct App {
     /// Stays set when that file fails to load so the next step moves on from
     /// it instead of retrying the same unreadable song forever.
     pub folder_nav_anchor: Option<PathBuf>,
+    /// Legacy source file (XM/MOD/S3M/IT/SID) the current native project was
+    /// converted from on load. Session-only: drives folder navigation, format
+    /// info and the suggested `<stem>.ltstudio` first-save name.
+    pub imported_from: Option<PathBuf>,
 
     /// Start time of the top-bar title marquee animation (reset when a new
     /// module is loaded so long titles start scrolling from the beginning).
@@ -520,27 +386,9 @@ impl App {
             input_audio_device: None,
             theme_menu_open: false,
             theme_menu_hover: None,
-            cursor_row: 0,
+            pattern: PatternState::default(),
             cursor_channel: 0,
-            cursor_pos: 0,
-            scroll_row: 0,
-            pattern_scroll_offset_px: 0,
-            pattern_centered_follow: false,
-            pattern_view_top: 0,
             scroll_channel: 0,
-            edit_mode: false,
-            edit_step: 1,
-            pattern_wrap_next: false,
-            chord_mode: false,
-            chord_type: 0,
-            chord_type_menu_open: false,
-            chord_type_menu_hover: None,
-            pattern_edit: None,
-            pattern_menu_open: false,
-            pattern_menu_hover: None,
-            pattern_menu_scroll: 0,
-            pattern_menu_marks: Vec::new(),
-            last_pattern_tool: 0,
             last_sound_lab_preset: 0,
             live_record: false,
             octave: 4,
@@ -549,25 +397,12 @@ impl App {
             deck_order_scroll: 0,
             deck_ch_scroll: 0,
             side_instr_scroll: 0,
-            follow_playback: true,
-            pattern_sel: None,
-            pattern_sel_loop: false,
-            pattern_clip: None,
             selected_group: None,
             selected_instrument_group: None,
             instrument_sel: None,
             instrument_multi: Vec::new(),
             instrument_drag: None,
-            copy_scope: CopyScope::All,
-            jam_page: 0,
-            jam_quantize: crate::engine::JamQuantize::Pattern,
-            jam_auto_chain: false,
-            jam_stems_mode: false,
-            jam_stems_scroll: 0,
-            jam_capture: false,
-            jam_captured: Vec::new(),
-            jam_last_launch_seq: 0,
-            jam_last_note: None,
+            jam: JamState::default(),
             scale_menu_anchor: None,
             jam_scale_menu_open: false,
             jam_scale_menu_hover: None,
@@ -575,47 +410,12 @@ impl App {
             selected_instrument: 1,
             selected_sample: 0,
             inst_list_scroll: 0,
-            grid_index: 0,
-            grid_row: 0,
-            grid_col: 0,
-            grid_page: 0,
-            grid_col_scroll: 0,
-            grid_setup_mode: false,
-            grid_record_intent: false,
-            grid_target_channel: None,
-            grid_sel: None,
-            grid_clip: None,
-            grid_drag_active: false,
-            grid_drag_moved: false,
-            grid_note_latch: false,
-            grid_paint: None,
-            grid_paint_note: None,
-            grid_paint_velocity: 8,
-            grid_palette_popup: None,
-            grid_note_picker: None,
-            grid_last_click: None,
-            grid_paint_drag: false,
-            grid_paint_last: None,
-            grid_paint_before: None,
-            grid_acid_view_override: None,
-            grid_acid_lock_mode: false,
-            grid_acid_knob_drag: None,
-            grid_acid_note_drag: None,
-            grid_acid_lock_before: None,
-            grid_acid_seed: 1,
-            acid_presets: crate::preset_store::load_presets(),
+            grid: GridState::default(),
             ch_page: 0,
             mixer_mode: MixerMode::Volume,
-            instrument_tab: InstrumentTab::Envelope,
-            env_edit: EnvKind::Vol,
-            env_point_sel: None,
-            selected_field: None,
-            num_edit: None,
-            wave_sel: None,
+            instrument: InstrumentState::default(),
+            sample: SampleEditorState::default(),
             drag: DragState::None,
-            sample_tab: SampleTab::Edit,
-            sample_zoom: 1,
-            sample_view_start: 0,
             mixer_drag: None,
             scroll_drag: None,
             pat_ch_drag: None,
@@ -635,26 +435,13 @@ impl App {
             fx_assist_preview_deadline: None,
             wav_export: None,
             midi_export: MidiExportState::default(),
-            arr_scroll: 0,
-            arranger_clip: None,
-            arr_slot_menu: None,
-            arr_slot_menu_hover: None,
-            tutorial_step: 0,
+            arranger: ArrangerState::default(),
+            help: HelpState::default(),
             undo: Vec::new(),
             redo: Vec::new(),
-            num_edit_undo_pushed: false,
             drag_undo_pushed: false,
             mouse_prev_down: false,
             mouse_prev_right_down: false,
-            pattern_drag_active: false,
-            pattern_drag_moved: false,
-            pattern_row_drag: false,
-            map_drag_active: false,
-            map_drag_start: 0,
-            map_drag_last: 0,
-            map_drag_moved: false,
-            map_drag_changed: false,
-            map_drag_before: None,
             midi_rescan_requested: false,
             preview_active: false,
             sample_preview_active: false,
@@ -675,7 +462,6 @@ impl App {
             launchkey_knob_last: [0xFF; 8],
             launchkey_led_cache: [0xFF; 16],
             launchkey_led_mode: 0xFF,
-            context_help: None,
             status: None,
             last_dir,
             audio_ok,
@@ -711,6 +497,7 @@ impl App {
             deck_spectrum: false,
             song_folder_nav: None,
             folder_nav_anchor: None,
+            imported_from: None,
             title_scroll_epoch: Instant::now(),
             integer_scale: false,
             reduced_motion: false,
@@ -772,7 +559,7 @@ impl App {
             Action::PlaySong => {
                 if self.screen == Screen::Grid {
                     "Play GRID page preview (F5/Space); Shift+Space restarts the page"
-                } else if self.screen == Screen::Pattern && self.pattern_sel_loop {
+                } else if self.screen == Screen::Pattern && self.pattern.sel_loop {
                     "Loop selected pattern block (F5/Space); Shift+Space restarts it"
                 } else {
                     "Play song from start (F5); Space toggles, Shift+Space restarts pattern"
@@ -1075,6 +862,30 @@ impl App {
             Action::Tab(Screen::Help) => "Full manual & shortcut reference",
             Action::Tab(Screen::Tutorial) => "Guided tutorial (Ctrl+T)",
             Action::DeckScopeToggle => "Toggle deck oscilloscope / spectrum view",
+            Action::OpenWelcome => "Open LoomTrak Studio welcome / quick-start dialog",
+            Action::RescanMidi => "Rescan MIDI input devices",
+            Action::ExportPatternWav => "Export current pattern to WAV",
+            Action::OpenAiAssist => "Open AI Assist",
+            Action::OpenAddInstrument => "Add a new instrument or sample",
+            Action::InstrumentGroupSelect(_) => {
+                "Select instrument group (2x click=rename; drag onto header=append)"
+            }
+            Action::InstrumentGroupToggle(_) => "Collapse or expand this instrument group",
+            Action::MixerMasterStep(d) if *d < 0 => "Decrease master volume (-5%)",
+            Action::MixerMasterStep(_) => "Increase master volume (+5%)",
+            Action::MixerMasterReset => "Reset master volume to 100%",
+            Action::MixerMute(_) => "Mute or unmute this channel",
+            Action::MixerSolo(_) => "Solo or unsolo this channel",
+            Action::InstrPrev => "Select previous instrument",
+            Action::InstrNext => "Select next instrument",
+            Action::SamplePrev => "Select previous sample layer",
+            Action::SampleNext => "Select next sample layer",
+            Action::OrderAdd => "Add order slot",
+            Action::OrderRemove => "Remove selected order slot",
+            Action::NewPattern => "Create a new empty pattern",
+            Action::OrderPatternDec => "Decrement pattern number for selected order",
+            Action::OrderPatternInc => "Increment pattern number for selected order",
+            Action::OrderSelect(_) => "Select order slot",
             _ => return None,
         };
         Some(s.to_string())
@@ -1177,7 +988,7 @@ impl App {
 
     /// Open the contextual visual help overlay for the current screen/dialog.
     pub fn open_context_help(&mut self) {
-        if self.context_help.is_some() {
+        if self.help.overlay.is_some() {
             return;
         }
         let target = self.current_help_target();
@@ -1191,49 +1002,49 @@ impl App {
         self.scale_menu_anchor = None;
         self.jam_scale_menu_open = false;
         self.jam_scale_menu_hover = None;
-        self.chord_type_menu_open = false;
-        self.chord_type_menu_hover = None;
+        self.pattern.chord_type_menu_open = false;
+        self.pattern.chord_type_menu_hover = None;
         self.theme_menu_open = false;
         self.theme_menu_hover = None;
         // Always remember the active tab, even when a dialog supplies the
         // initial help topic. That keeps F1 aware of the currently open tab.
         let mut state = ContextHelpState::new(target);
         state.origin_topic = HelpTarget::for_screen(self.screen);
-        self.context_help = Some(state);
+        self.help.overlay = Some(state);
     }
 
     pub fn close_context_help(&mut self) {
-        self.context_help = None;
+        self.help.overlay = None;
     }
 
     pub fn cycle_context_help(&mut self, delta: i32) {
-        if let Some(state) = self.context_help.as_mut() {
+        if let Some(state) = self.help.overlay.as_mut() {
             state.step(delta);
         }
     }
 
     pub fn open_context_help_item(&mut self, idx: usize) {
-        if let Some(state) = self.context_help.as_mut() {
+        if let Some(state) = self.help.overlay.as_mut() {
             state.open_item(idx);
         }
     }
 
     pub fn context_help_back(&mut self) {
-        if let Some(state) = self.context_help.as_mut() {
+        if let Some(state) = self.help.overlay.as_mut() {
             if !state.back() {
-                self.context_help = None;
+                self.help.overlay = None;
             }
         }
     }
 
     pub fn context_help_step_item(&mut self, delta: i32) {
-        if let Some(state) = self.context_help.as_mut() {
+        if let Some(state) = self.help.overlay.as_mut() {
             state.step_item(delta);
         }
     }
 
     pub fn context_help_jump_to_origin(&mut self) {
-        if let Some(state) = self.context_help.as_mut() {
+        if let Some(state) = self.help.overlay.as_mut() {
             state.jump_to_origin();
         }
     }
@@ -1245,17 +1056,17 @@ impl App {
         }
     }
 
-    pub fn current_instrument_number(&self) -> u8 {
-        self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8)
+    pub fn current_instrument_number(&self) -> u16 {
+        self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16)
     }
 
     pub fn clamp_selection(&mut self) {
         let __engine_arc = Arc::clone(&self.engine);
         let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         let ch = eng.module.channels.max(1);
-        if let Some(idx) = self.pattern_edit {
+        if let Some(idx) = self.pattern.edit {
             if idx >= eng.module.patterns.len() {
-                self.pattern_edit = None;
+                self.pattern.edit = None;
             }
         }
         if let Some(idx) = self.selected_group {
@@ -1285,48 +1096,48 @@ impl App {
         }
         let pat_idx = self.current_pattern_index(&eng.module);
         let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
-        if self.cursor_row >= rows {
-            self.cursor_row = rows.saturating_sub(1);
+        if self.pattern.cursor_row >= rows {
+            self.pattern.cursor_row = rows.saturating_sub(1);
         }
         if eng.module.grids.is_empty() {
-            self.grid_index = 0;
-            self.grid_row = 0;
-            self.grid_col = 0;
-            self.grid_page = 0;
-            self.grid_col_scroll = 0;
-            self.grid_sel = None;
-            self.grid_drag_active = false;
-            self.grid_drag_moved = false;
-            self.grid_note_latch = false;
-            self.grid_paint = None;
-            self.grid_paint_note = None;
-            self.grid_palette_popup = None;
-            self.grid_note_picker = None;
-            self.grid_last_click = None;
-            self.grid_paint_drag = false;
-            self.grid_paint_last = None;
-            self.grid_paint_before = None;
+            self.grid.index = 0;
+            self.grid.row = 0;
+            self.grid.col = 0;
+            self.grid.page = 0;
+            self.grid.col_scroll = 0;
+            self.grid.sel = None;
+            self.grid.drag_active = false;
+            self.grid.drag_moved = false;
+            self.grid.note_latch = false;
+            self.grid.paint = None;
+            self.grid.paint_note = None;
+            self.grid.palette_popup = None;
+            self.grid.note_picker = None;
+            self.grid.last_click = None;
+            self.grid.paint_drag = false;
+            self.grid.paint_last = None;
+            self.grid.paint_before = None;
         } else {
-            if self.grid_index >= eng.module.grids.len() {
-                self.grid_index = eng.module.grids.len() - 1;
+            if self.grid.index >= eng.module.grids.len() {
+                self.grid.index = eng.module.grids.len() - 1;
             }
-            let cols = eng.module.grids[self.grid_index].columns.len();
-            if self.grid_col >= cols {
-                self.grid_col = cols.saturating_sub(1);
+            let cols = eng.module.grids[self.grid.index].columns.len();
+            if self.grid.col >= cols {
+                self.grid.col = cols.saturating_sub(1);
             }
             let pages = crate::grid::page_count(rows);
-            if self.grid_page >= pages {
-                self.grid_page = pages.saturating_sub(1);
+            if self.grid.page >= pages {
+                self.grid.page = pages.saturating_sub(1);
             }
-            self.grid_row = self.grid_row.min(crate::grid::GRID_STEPS.saturating_sub(1));
-            if self.grid_col < self.grid_col_scroll {
-                self.grid_col_scroll = self.grid_col;
-            } else if self.grid_col >= self.grid_col_scroll + crate::grid::GRID_VISIBLE_COLS {
-                self.grid_col_scroll = self.grid_col + 1 - crate::grid::GRID_VISIBLE_COLS;
+            self.grid.row = self.grid.row.min(crate::grid::GRID_STEPS.saturating_sub(1));
+            if self.grid.col < self.grid.col_scroll {
+                self.grid.col_scroll = self.grid.col;
+            } else if self.grid.col >= self.grid.col_scroll + crate::grid::GRID_VISIBLE_COLS {
+                self.grid.col_scroll = self.grid.col + 1 - crate::grid::GRID_VISIBLE_COLS;
             }
             let max_scroll = cols.saturating_sub(crate::grid::GRID_VISIBLE_COLS);
-            self.grid_col_scroll = self.grid_col_scroll.min(max_scroll);
-            if let Some(sel) = self.grid_sel {
+            self.grid.col_scroll = self.grid.col_scroll.min(max_scroll);
+            if let Some(sel) = self.grid.sel {
                 let steps = crate::grid::GRID_STEPS;
                 if cols == 0
                     || sel.anchor_col >= cols
@@ -1334,7 +1145,7 @@ impl App {
                     || sel.anchor_row >= steps
                     || sel.row >= steps
                 {
-                    self.grid_sel = None;
+                    self.grid.sel = None;
                 }
             }
         }
@@ -1382,10 +1193,10 @@ impl App {
                 self.scroll_channel = self.cursor_channel + 1 - PAT_VISIBLE_CHANNELS;
             }
         }
-        if self.cursor_row < self.scroll_row {
-            self.scroll_row = self.cursor_row;
-        } else if self.cursor_row >= self.scroll_row + PAT_VISIBLE_ROWS {
-            self.scroll_row = self.cursor_row + 1 - PAT_VISIBLE_ROWS;
+        if self.pattern.cursor_row < self.pattern.scroll_row {
+            self.pattern.scroll_row = self.pattern.cursor_row;
+        } else if self.pattern.cursor_row >= self.pattern.scroll_row + PAT_VISIBLE_ROWS {
+            self.pattern.scroll_row = self.pattern.cursor_row + 1 - PAT_VISIBLE_ROWS;
         }
         if self.selected_order >= eng.module.orders.len() {
             self.selected_order = eng.module.orders.len().saturating_sub(1);
@@ -1400,7 +1211,7 @@ impl App {
         } else if self.selected_sample >= n_samples {
             self.selected_sample = n_samples - 1;
         }
-        self.selected_instrument = self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8);
+        self.selected_instrument = self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16);
         let pages = ch.div_ceil(SIDEBAR_MIX_CHANNELS).max(1);
         if self.ch_page >= pages {
             self.ch_page = pages - 1;
@@ -1424,8 +1235,8 @@ impl App {
     /// Active sub-row pixel offset for the pattern grid (zero when follow is
     /// off or the pattern screen is not showing).
     pub fn pattern_scroll_offset(&self) -> i32 {
-        if self.follow_playback && self.screen == Screen::Pattern {
-            self.pattern_scroll_offset_px
+        if self.pattern.follow_playback && self.screen == Screen::Pattern {
+            self.pattern.scroll_offset_px
         } else {
             0
         }
@@ -1433,15 +1244,18 @@ impl App {
 
     /// Signed top row index of the pattern grid currently drawn on screen.
     pub fn pattern_view_top_row(&self) -> i32 {
-        if self.follow_playback && self.screen == Screen::Pattern && self.pattern_centered_follow {
-            self.pattern_view_top
+        if self.pattern.follow_playback
+            && self.screen == Screen::Pattern
+            && self.pattern.centered_follow
+        {
+            self.pattern.view_top
         } else {
-            self.scroll_row as i32
+            self.pattern.scroll_row as i32
         }
     }
 
     pub fn current_pattern_index(&self, module: &Module) -> usize {
-        if let Some(idx) = self.pattern_edit {
+        if let Some(idx) = self.pattern.edit {
             if idx < module.patterns.len() {
                 return idx;
             }
@@ -1481,7 +1295,7 @@ impl App {
         if self.screen != Screen::Pattern {
             return None;
         }
-        let sel = self.pattern_sel?;
+        let sel = self.pattern.sel?;
         let pat_idx = self.current_pattern_index(module);
         let rows = module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(0);
         if rows == 0 {

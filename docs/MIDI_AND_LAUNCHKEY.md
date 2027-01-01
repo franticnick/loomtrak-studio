@@ -332,7 +332,7 @@ the new value in the status bar. All ranges scale the incoming 0–127 value.
 | 4 | 24 | **Global volume** | 0–64 XM global volume (`round(v*64/127)`); live, refreshed channel gains. |
 | 4 + Shift | 24 | **Master volume** | 0–200% master output gain (`round(v*200/127)`); default 100% = unity. |
 | 5 | 25 | **Edit step** | 0–64 rows (`round(v*64/127)`). |
-| 6 | 26 | **Instrument** | 1–128 (`1 + round(v*127/127)`); selects active instrument. |
+| 6 | 26 | **Instrument** | 1–255 (`1 + round(v*254/127)`); selects active instrument. |
 | 7 | 27 | **Channel** | 1–channels (`floor(v*channels/128)`); moves the pattern cursor channel. |
 | 7 + Shift | 27 | **Channel mixer volume** | 0–200% (`round(v*200/127)`) applied to the active cursor channel; also sets the mixer bank page to show that channel. |
 | 8 | 28 | **Order** | 0..order count-1 (`floor(v*orders/128)`); selects a song order. |

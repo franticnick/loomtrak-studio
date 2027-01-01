@@ -9,8 +9,6 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::model::MAX_CHANNELS;
-
 use super::{ActivePreview, Engine, PlayMode, PreviewState, VisTap, SCOPE_LEN};
 
 const DIRTY: u8 = 0x04;
@@ -120,11 +118,11 @@ pub(super) struct AudioSnapshot {
     pub(super) global_volume: u8,
     pub(super) swing: u8,
     pub(super) master_volume: u8,
-    pub(super) channel_volume: [u8; MAX_CHANNELS],
-    pub(super) channel_pan: [u8; MAX_CHANNELS],
-    pub(super) channel_width: [u8; MAX_CHANNELS],
-    pub(super) mute: [bool; MAX_CHANNELS],
-    pub(super) solo: [bool; MAX_CHANNELS],
+    pub(super) channel_volume: Vec<u8>,
+    pub(super) channel_pan: Vec<u8>,
+    pub(super) channel_width: Vec<u8>,
+    pub(super) mute: Vec<bool>,
+    pub(super) solo: Vec<bool>,
     pub(super) frames_left: f64,
     pub(super) elapsed_seconds: f64,
     pub(super) total_ticks: u64,
@@ -135,13 +133,13 @@ pub(super) struct AudioSnapshot {
     pub(super) acid_preview_active: bool,
     pub(super) studio_preview_active: bool,
     pub(super) raw_preview_active: bool,
-    pub(super) ch_active: [bool; MAX_CHANNELS],
-    pub(super) ch_note: [u8; MAX_CHANNELS],
-    pub(super) ch_instrument: [u8; MAX_CHANNELS],
-    pub(super) ch_voice_instrument: [u8; MAX_CHANNELS],
-    pub(super) vu_l: [f32; MAX_CHANNELS],
-    pub(super) vu_r: [f32; MAX_CHANNELS],
-    pub(super) duck_env: [f32; MAX_CHANNELS],
+    pub(super) ch_active: Vec<bool>,
+    pub(super) ch_note: Vec<u8>,
+    pub(super) ch_instrument: Vec<u16>,
+    pub(super) ch_voice_instrument: Vec<u16>,
+    pub(super) vu_l: Vec<f32>,
+    pub(super) vu_r: Vec<f32>,
+    pub(super) duck_env: Vec<f32>,
     pub(super) scope: [f32; SCOPE_LEN],
     pub(super) scope_pos: usize,
     pub(super) dsp_load: f32,
@@ -187,11 +185,11 @@ impl AudioSnapshot {
             global_volume: eng.global_volume,
             swing: eng.swing,
             master_volume: eng.master_volume,
-            channel_volume: eng.channel_volume,
-            channel_pan: eng.channel_pan,
-            channel_width: eng.channel_width,
-            mute: eng.mute,
-            solo: eng.solo,
+            channel_volume: eng.channel_volume.clone(),
+            channel_pan: eng.channel_pan.clone(),
+            channel_width: eng.channel_width.clone(),
+            mute: eng.mute.clone(),
+            solo: eng.solo.clone(),
             frames_left: eng.frames_left,
             elapsed_seconds: eng.elapsed_seconds,
             total_ticks: eng.total_ticks,
@@ -202,13 +200,13 @@ impl AudioSnapshot {
             acid_preview_active,
             studio_preview_active,
             raw_preview_active,
-            ch_active: [false; MAX_CHANNELS],
-            ch_note: [0; MAX_CHANNELS],
-            ch_instrument: [0; MAX_CHANNELS],
-            ch_voice_instrument: [0; MAX_CHANNELS],
-            vu_l: eng.vu_l,
-            vu_r: eng.vu_r,
-            duck_env: eng.duck_env,
+            ch_active: vec![false; eng.channels.len()],
+            ch_note: vec![0; eng.channels.len()],
+            ch_instrument: vec![0; eng.channels.len()],
+            ch_voice_instrument: vec![0; eng.channels.len()],
+            vu_l: eng.vu_l.clone(),
+            vu_r: eng.vu_r.clone(),
+            duck_env: eng.duck_env.clone(),
             scope: eng.scope,
             scope_pos: eng.scope_pos,
             dsp_load: eng.dsp_load,
@@ -248,11 +246,11 @@ impl AudioSnapshot {
         self.global_volume = eng.global_volume;
         self.swing = eng.swing;
         self.master_volume = eng.master_volume;
-        self.channel_volume = eng.channel_volume;
-        self.channel_pan = eng.channel_pan;
-        self.channel_width = eng.channel_width;
-        self.mute = eng.mute;
-        self.solo = eng.solo;
+        self.channel_volume.clone_from(&eng.channel_volume);
+        self.channel_pan.clone_from(&eng.channel_pan);
+        self.channel_width.clone_from(&eng.channel_width);
+        self.mute.clone_from(&eng.mute);
+        self.solo.clone_from(&eng.solo);
         self.frames_left = eng.frames_left;
         self.elapsed_seconds = eng.elapsed_seconds;
         self.total_ticks = eng.total_ticks;
@@ -267,9 +265,9 @@ impl AudioSnapshot {
         self.studio_preview_active = matches!(eng.active_preview, Some(ActivePreview::Studio(_)));
         self.raw_preview_active = matches!(eng.active_preview, Some(ActivePreview::Raw(_)));
         self.write_channels_from(eng);
-        self.vu_l = eng.vu_l;
-        self.vu_r = eng.vu_r;
-        self.duck_env = eng.duck_env;
+        self.vu_l.clone_from(&eng.vu_l);
+        self.vu_r.clone_from(&eng.vu_r);
+        self.duck_env.clone_from(&eng.duck_env);
         self.scope = eng.scope;
         self.scope_pos = eng.scope_pos;
         self.dsp_load = eng.dsp_load;
@@ -286,8 +284,12 @@ impl AudioSnapshot {
 
     #[inline]
     fn write_channels_from(&mut self, eng: &Engine) {
-        for i in 0..MAX_CHANNELS {
-            let ch = &eng.channels[i];
+        let n = eng.channels.len();
+        self.ch_active.resize(n, false);
+        self.ch_note.resize(n, 0);
+        self.ch_instrument.resize(n, 0);
+        self.ch_voice_instrument.resize(n, 0);
+        for (i, ch) in eng.channels.iter().enumerate() {
             self.ch_active[i] = ch.active;
             self.ch_note[i] = ch.note;
             self.ch_instrument[i] = ch.instrument;

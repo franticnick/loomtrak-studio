@@ -4,8 +4,8 @@ use super::*;
 
 impl App {
     pub fn reset_sample_view(&mut self) {
-        self.sample_zoom = 1;
-        self.sample_view_start = 0;
+        self.sample.zoom = 1;
+        self.sample.view_start = 0;
     }
 
     fn sample_current_len(&self) -> usize {
@@ -24,9 +24,9 @@ impl App {
         if len == 0 {
             return (0, 0);
         }
-        let zoom = self.sample_zoom.max(1);
+        let zoom = self.sample.zoom.max(1);
         let span = sample_zoom_span(len, zoom);
-        let start = self.sample_view_start.min(len - span);
+        let start = self.sample.view_start.min(len - span);
         (start, start + span)
     }
 
@@ -40,15 +40,15 @@ impl App {
         let center = if ve > vs { (vs + ve) / 2 } else { 0 };
         let cur_idx = SAMPLE_ZOOM_STEPS
             .iter()
-            .position(|&z| z == self.sample_zoom.max(1))
+            .position(|&z| z == self.sample.zoom.max(1))
             .unwrap_or(0);
         let next_idx =
             (cur_idx as i32 + delta).clamp(0, SAMPLE_ZOOM_STEPS.len() as i32 - 1) as usize;
         let zoom = SAMPLE_ZOOM_STEPS[next_idx];
         let span = sample_zoom_span(len, zoom);
         let max_start = len.saturating_sub(span);
-        self.sample_zoom = zoom;
-        self.sample_view_start = center.saturating_sub(span / 2).min(max_start);
+        self.sample.zoom = zoom;
+        self.sample.view_start = center.saturating_sub(span / 2).min(max_start);
         let (s, e) = self.sample_view_range(len);
         self.set_status(format!(
             "Waveform zoom {}x - frames {}..{} ({} visible)",
@@ -78,18 +78,18 @@ impl App {
         let span = ve.saturating_sub(vs).max(1);
         let max_start = len.saturating_sub(span);
         if max_start == 0 {
-            self.sample_view_start = 0;
+            self.sample.view_start = 0;
             return;
         }
         let next = (vs as i64 + delta as i64).clamp(0, max_start as i64) as usize;
-        if next != self.sample_view_start {
-            self.sample_view_start = next;
+        if next != self.sample.view_start {
+            self.sample.view_start = next;
             let (s, e) = self.sample_view_range(len);
             self.set_status(format!(
                 "Waveform view: frames {}..{} (zoom {}x)",
                 s,
                 e,
-                self.sample_zoom.max(1)
+                self.sample.zoom.max(1)
             ));
         }
     }
@@ -106,8 +106,8 @@ impl App {
     }
 
     pub fn sample_set_tab(&mut self, idx: usize) {
-        self.sample_tab = SampleTab::from_index(idx);
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.tab = SampleTab::from_index(idx);
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
     }
 }

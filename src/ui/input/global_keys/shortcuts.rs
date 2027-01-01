@@ -88,8 +88,8 @@ impl App {
                 if self.screen == Screen::Grid {
                     self.execute_action(Action::PlaySong);
                 } else if self.screen == Screen::Pattern
-                    && self.pattern_sel_loop
-                    && self.pattern_sel.is_some_and(|sel| !sel.is_single_cell())
+                    && self.pattern.sel_loop
+                    && self.pattern.sel.is_some_and(|sel| !sel.is_single_cell())
                 {
                     self.play_selection_preview();
                 } else {
@@ -112,7 +112,7 @@ impl App {
                 )
             };
             let start_grid_instead_of_resume = self.screen == Screen::Grid
-                && !self.grid_setup_mode
+                && !self.grid.setup_mode
                 && has_grids
                 && paused
                 && !grid_only;
@@ -437,8 +437,8 @@ impl App {
                 }
                 Key::I => {
                     self.screen = Screen::Instrument;
-                    self.grid_palette_popup = None;
-                    self.grid_note_picker = None;
+                    self.grid.palette_popup = None;
+                    self.grid.note_picker = None;
                     self.open_file_browser(FileMode::ImportSample);
                     return true;
                 }
@@ -479,11 +479,11 @@ impl App {
     /// Handle Escape cancellation/selection clearing.
     pub(super) fn handle_escape_shortcut(&mut self, key: Key) -> bool {
         if key == Key::Escape {
-            if self.grid_note_picker.is_some() {
+            if self.grid.note_picker.is_some() {
                 self.grid_close_note_picker();
                 return true;
             }
-            if self.grid_palette_popup.is_some() {
+            if self.grid.palette_popup.is_some() {
                 self.grid_close_palette_popup();
                 return true;
             }
@@ -503,31 +503,31 @@ impl App {
                 self.set_status("Group selection cleared");
                 return true;
             }
-            if self.num_edit.is_some() || self.selected_field.is_some() {
-                self.num_edit = None;
-                self.selected_field = None;
+            if self.instrument.num_edit.is_some() || self.instrument.selected_field.is_some() {
+                self.instrument.num_edit = None;
+                self.instrument.selected_field = None;
                 return true;
             }
             if self.screen == Screen::Grid
-                && self.grid_setup_mode
+                && self.grid.setup_mode
                 && !self.lock().module.grids.is_empty()
             {
                 self.grid_close_setup();
                 return true;
             }
-            if self.screen == Screen::Grid && self.grid_note_latch {
-                self.grid_note_latch = false;
+            if self.screen == Screen::Grid && self.grid.note_latch {
+                self.grid.note_latch = false;
                 self.set_status("GRID root note edit cancelled");
                 return true;
             }
-            if self.screen == Screen::Grid && (self.grid_sel.is_some() || self.grid_drag_active) {
-                self.grid_sel = None;
-                self.grid_drag_active = false;
-                self.grid_drag_moved = false;
+            if self.screen == Screen::Grid && (self.grid.sel.is_some() || self.grid.drag_active) {
+                self.grid.sel = None;
+                self.grid.drag_active = false;
+                self.grid.drag_moved = false;
                 self.set_status("GRID selection cleared");
                 return true;
             }
-            if self.pattern_sel.is_some() {
+            if self.pattern.sel.is_some() {
                 self.clear_pattern_selection();
                 return true;
             }
@@ -539,8 +539,8 @@ impl App {
                 self.screen = Screen::Pattern;
                 return true;
             }
-            if self.edit_mode {
-                self.edit_mode = false;
+            if self.pattern.edit_mode {
+                self.pattern.edit_mode = false;
                 self.set_status("EDIT OFF (JAZZ) - keys audition only; press REC to record");
             }
             return true;

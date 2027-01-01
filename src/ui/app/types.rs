@@ -339,7 +339,7 @@ pub enum Action {
     /// Detach the last GRID column; channel data is kept.
     GridColumnRemove,
     /// Select GRID paint instrument `ins` (1-based) and audition it.
-    GridPalette(u8),
+    GridPalette(u16),
     /// Select the GRID palette OFF entry to paint key-off cells.
     GridPaletteOff,
     /// Open the GRID note & scale picker popup.
@@ -1072,8 +1072,8 @@ pub enum ConfirmAction {
 pub enum PromptAction {
     RenameModule,
     RenameTracker,
-    RenameInstrument(u8),
-    RenameSample(u8, usize),
+    RenameInstrument(u16),
+    RenameSample(u16, usize),
     RenameGroup(usize),
     RenameInstrumentGroup(usize),
 }
@@ -1755,7 +1755,7 @@ pub struct GridPalettePopup {
     pub y: i32,
     /// Instrument slot currently under the pointer (auditioned on hover);
     /// `Some(0)` means the OFF key-off tile, `None` means no tile.
-    pub hover: Option<u8>,
+    pub hover: Option<u16>,
 }
 
 /// Floating GRID note & scale picker opened from the NOTE button.
@@ -1991,7 +1991,7 @@ pub struct ModuleSnapshot {
     /// Instrument/sample selection that was active when this state was
     /// captured, so undo/redo returns to where the edit happened (for example
     /// undoing Slice selects the source recording, not the removed slice slot).
-    pub selected_instrument: u8,
+    pub selected_instrument: u16,
     pub selected_sample: usize,
 }
 
@@ -2000,7 +2000,11 @@ impl ModuleSnapshot {
         Self::with_selection(module, 1, 0)
     }
 
-    pub fn with_selection(module: Module, selected_instrument: u8, selected_sample: usize) -> Self {
+    pub fn with_selection(
+        module: Module,
+        selected_instrument: u16,
+        selected_sample: usize,
+    ) -> Self {
         let bytes = module_memory_cost(&module);
         Self {
             module: Box::new(module),
@@ -2254,7 +2258,7 @@ pub enum DragState {
 /// the selection never revives a stale position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreviewCursor {
-    pub instrument: u8,
+    pub instrument: u16,
     pub sample: usize,
     pub frame: usize,
 }

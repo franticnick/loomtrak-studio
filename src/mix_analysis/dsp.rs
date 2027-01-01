@@ -3,7 +3,7 @@
 
 use crate::engine::{Engine, MixSnapshot};
 use crate::json::Json;
-use crate::model::{Module, MAX_CHANNELS};
+use crate::model::Module;
 use crate::ui::visualizer::fft_in_place;
 
 pub(crate) const FFT_N: usize = 4096;
@@ -128,8 +128,9 @@ pub(crate) fn render_with(
     let mut eng = Engine::new(module_ref.clone(), rate);
     eng.apply_mix_snapshot(mix);
     if let Some(ch) = solo_channel {
-        eng.mute = [false; MAX_CHANNELS];
-        eng.solo = [false; MAX_CHANNELS];
+        eng.ensure_channel_state();
+        eng.mute.fill(false);
+        eng.solo.fill(false);
         eng.solo[ch] = true;
     }
     eng.set_limiter_enabled(opts.limiter_enabled);

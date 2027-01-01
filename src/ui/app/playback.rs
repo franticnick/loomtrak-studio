@@ -6,15 +6,15 @@ impl App {
     /// Keep the pattern editor's order/pattern and row viewport on the
     /// currently playing position. Called once per UI frame while playing.
     pub fn update_playback_follow(&mut self) {
-        if !self.follow_playback || self.dialog.is_some() {
-            self.pattern_centered_follow = false;
-            self.pattern_view_top = self.scroll_row as i32;
-            self.pattern_scroll_offset_px = 0;
+        if !self.pattern.follow_playback || self.dialog.is_some() {
+            self.pattern.centered_follow = false;
+            self.pattern.view_top = self.pattern.scroll_row as i32;
+            self.pattern.scroll_offset_px = 0;
             return;
         }
         if self.screen == Screen::Jam {
-            self.pattern_centered_follow = false;
-            self.pattern_view_top = self.scroll_row as i32;
+            self.pattern.centered_follow = false;
+            self.pattern.view_top = self.pattern.scroll_row as i32;
             let info = {
                 let a = Arc::clone(&self.engine);
                 let eng = a.lock().unwrap_or_else(|p| p.into_inner());
@@ -26,14 +26,14 @@ impl App {
             };
             if let Some((song_pos, len)) = info {
                 let pages = self.jam_page_count(len);
-                self.jam_page = (song_pos / JAM_PER_PAGE).min(pages - 1);
+                self.jam.page = (song_pos / JAM_PER_PAGE).min(pages - 1);
             }
             return;
         }
         if self.screen != Screen::Pattern {
-            self.pattern_centered_follow = false;
-            self.pattern_view_top = self.scroll_row as i32;
-            self.pattern_scroll_offset_px = 0;
+            self.pattern.centered_follow = false;
+            self.pattern.view_top = self.pattern.scroll_row as i32;
+            self.pattern.scroll_offset_px = 0;
             return;
         }
         let info = {
@@ -60,9 +60,9 @@ impl App {
         };
         let Some((mode, song_pos, played_pat, played_row, progress, played_rows, orders)) = info
         else {
-            self.pattern_centered_follow = false;
-            self.pattern_view_top = self.scroll_row as i32;
-            self.pattern_scroll_offset_px = 0;
+            self.pattern.centered_follow = false;
+            self.pattern.view_top = self.pattern.scroll_row as i32;
+            self.pattern.scroll_offset_px = 0;
             return;
         };
         if orders.is_empty() {
@@ -96,21 +96,21 @@ impl App {
         // are rendered above and below so pattern/order wraps stay seamless.
         let rows = played_rows.max(1);
         let (top, offset) = crate::ui::layout::centered_scroll_origin(played_row, progress);
-        self.pattern_centered_follow = true;
-        self.pattern_view_top = top;
-        self.pattern_scroll_offset_px = offset.clamp(0, crate::ui::layout::PAT_ROW_H - 1);
+        self.pattern.centered_follow = true;
+        self.pattern.view_top = top;
+        self.pattern.scroll_offset_px = offset.clamp(0, crate::ui::layout::PAT_ROW_H - 1);
         let max_scroll = rows.saturating_sub(PAT_VISIBLE_ROWS) as i32;
-        self.scroll_row = top.clamp(0, max_scroll.max(0)) as usize;
+        self.pattern.scroll_row = top.clamp(0, max_scroll.max(0)) as usize;
     }
 
     pub fn toggle_follow_playback(&mut self) {
-        self.follow_playback = !self.follow_playback;
-        if !self.follow_playback {
-            self.pattern_scroll_offset_px = 0;
-            self.pattern_centered_follow = false;
-            self.pattern_view_top = self.scroll_row as i32;
+        self.pattern.follow_playback = !self.pattern.follow_playback;
+        if !self.pattern.follow_playback {
+            self.pattern.scroll_offset_px = 0;
+            self.pattern.centered_follow = false;
+            self.pattern.view_top = self.pattern.scroll_row as i32;
         }
-        let msg = if self.follow_playback {
+        let msg = if self.pattern.follow_playback {
             "Playback follow ON"
         } else {
             "Playback follow OFF (Ctrl+F to resume)"
@@ -118,17 +118,17 @@ impl App {
         self.set_status(msg);
     }
 
-    pub(super) fn apply_instrument_selection(&mut self, number: u8) {
-        let n = number.clamp(1, MAX_INSTRUMENTS as u8);
+    pub(super) fn apply_instrument_selection(&mut self, number: u16) {
+        let n = number.clamp(1, MAX_INSTRUMENTS as u16);
         self.preview_cursor = None;
         self.preview_scrub_active = false;
         if n != self.selected_instrument {
             self.selected_instrument = n;
             self.selected_sample = 0;
-            self.env_point_sel = None;
-            self.wave_sel = None;
-            self.selected_field = None;
-            self.num_edit = None;
+            self.instrument.env_point_sel = None;
+            self.sample.wave_sel = None;
+            self.instrument.selected_field = None;
+            self.instrument.num_edit = None;
             self.preview_cursor = None;
             self.preview_scrub_active = false;
             self.reset_sample_view();
@@ -160,7 +160,7 @@ impl App {
         );
     }
 
-    pub fn select_instrument(&mut self, number: u8) {
+    pub fn select_instrument(&mut self, number: u16) {
         self.selected_instrument_group = None;
         self.instrument_sel = None;
         self.instrument_multi.clear();
@@ -182,10 +182,10 @@ impl App {
         } else {
             self.selected_sample = idx.min(n_samples - 1);
         }
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.reset_sample_view();
         self.preview_cursor = None;
         self.preview_scrub_active = false;
@@ -196,7 +196,7 @@ impl App {
     /// order's pattern, and Jam launches the slot.
     pub fn jump_to_order(&mut self, order: usize) {
         self.clear_live_record_state();
-        self.follow_playback = true;
+        self.pattern.follow_playback = true;
         let (order, msg) = {
             let arc = Arc::clone(&self.engine);
             let mut eng = arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -221,7 +221,7 @@ impl App {
     }
 
     pub fn select_order(&mut self, order: usize) {
-        self.pattern_edit = None;
+        self.pattern.edit = None;
         self.close_pattern_menu();
         let len = self.lock().module.orders.len();
         if len == 0 {
@@ -239,8 +239,8 @@ impl App {
             let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
             eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64)
         };
-        if self.cursor_row >= rows {
-            self.cursor_row = rows.saturating_sub(1);
+        if self.pattern.cursor_row >= rows {
+            self.pattern.cursor_row = rows.saturating_sub(1);
         }
         let max_scroll = len.saturating_sub(ORDERS_VISIBLE);
         if self.order_scroll > max_scroll {
@@ -283,8 +283,8 @@ impl App {
             ScrollTarget::DeckOrders => DECK_ORDER_VISIBLE,
             _ => return,
         };
-        if self.lock().transport_playing() && self.follow_playback {
-            self.follow_playback = false;
+        if self.lock().transport_playing() && self.pattern.follow_playback {
+            self.pattern.follow_playback = false;
             self.set_status(FOLLOW_PAUSED_HINT);
         }
         let s = offset.min(len.saturating_sub(visible));
@@ -299,7 +299,7 @@ impl App {
         };
         match target {
             ScrollTarget::OrdersMain => self.order_scroll = s,
-            ScrollTarget::ArrangerRows => self.arr_scroll = s,
+            ScrollTarget::ArrangerRows => self.arranger.scroll = s,
             ScrollTarget::DeckOrders => self.deck_order_scroll = s,
             _ => {}
         }
@@ -359,7 +359,7 @@ impl App {
                 window_instruments.last().copied()
             };
             if let Some(i) = picked {
-                target = (i + 1) as u8;
+                target = (i + 1) as u16;
             }
         }
         self.side_instr_scroll = s;
@@ -378,15 +378,15 @@ impl App {
         if rows == 0 {
             return;
         }
-        if self.lock().transport_playing() && self.follow_playback {
-            self.follow_playback = false;
+        if self.lock().transport_playing() && self.pattern.follow_playback {
+            self.pattern.follow_playback = false;
             self.set_status(FOLLOW_PAUSED_HINT);
         }
         let s = offset.min(rows.saturating_sub(PAT_VISIBLE_ROWS));
-        self.scroll_row = s;
+        self.pattern.scroll_row = s;
         let last = (s + PAT_VISIBLE_ROWS - 1).min(rows - 1);
-        let row = self.cursor_row.min(rows - 1);
-        self.cursor_row = if row < s {
+        let row = self.pattern.cursor_row.min(rows - 1);
+        self.pattern.cursor_row = if row < s {
             s
         } else if row > last {
             last
@@ -425,7 +425,7 @@ impl App {
                 continue;
             }
             // Top row: channel mute state (blue = active, yellow = muted).
-            out[col] = if eng.mute[col] {
+            out[col] = if eng.channel_muted(col) {
                 Self::LK_YELLOW
             } else {
                 Self::LK_BLUE
@@ -433,7 +433,7 @@ impl App {
             // Bottom row: current Stop/Solo/Mute/Clips pad mode.
             out[8 + col] = match self.launchkey_ssm_mode {
                 0 => {
-                    let order = self.jam_page * JAM_PER_PAGE + col;
+                    let order = self.jam.page * JAM_PER_PAGE + col;
                     if order < orders_len {
                         if playing_jam && eng.song_pos == order {
                             Self::LK_GREEN
@@ -450,14 +450,14 @@ impl App {
                 }
                 1 => Self::LK_RED,
                 2 => {
-                    if eng.solo[col] {
+                    if eng.channel_soloed(col) {
                         Self::LK_BLUE
                     } else {
                         Self::LK_OFF
                     }
                 }
                 _ => {
-                    if eng.mute[col] {
+                    if eng.channel_muted(col) {
                         Self::LK_YELLOW
                     } else {
                         Self::LK_BLUE
@@ -471,7 +471,7 @@ impl App {
     pub(super) fn launchkey_drum_pad_colors(&self) -> [u8; 16] {
         let idle = if self.live_record {
             Self::LK_RED
-        } else if self.edit_mode {
+        } else if self.pattern.edit_mode {
             Self::LK_ORANGE
         } else {
             Self::LK_BLUE
@@ -540,7 +540,7 @@ impl App {
     pub fn set_channel_mix_volume(&mut self, ch: usize, volume: u8) {
         let channels = {
             let mut eng = self.lock();
-            if ch >= eng.module.channels.min(MAX_CHANNELS) {
+            if ch >= eng.module.channels {
                 return;
             }
             let v = volume.min(MAX_CHANNEL_VOLUME);
@@ -554,7 +554,7 @@ impl App {
     pub fn set_channel_mix_pan(&mut self, ch: usize, pan: u8) {
         let pan = {
             let mut eng = self.lock();
-            if ch >= eng.module.channels.min(MAX_CHANNELS) {
+            if ch >= eng.module.channels {
                 return;
             }
             eng.set_channel_pan(ch, pan);
@@ -574,7 +574,7 @@ impl App {
     pub fn set_channel_mix_width(&mut self, ch: usize, width: u8) {
         let width = {
             let mut eng = self.lock();
-            if ch >= eng.module.channels.min(MAX_CHANNELS) {
+            if ch >= eng.module.channels {
                 return;
             }
             let v = width.min(MAX_CHANNEL_WIDTH);
@@ -689,8 +689,9 @@ impl App {
         let (previewing_note, resumable, start_sel_loop) = {
             let eng = self.lock();
             let start_sel_loop =
-                if eng.paused && self.screen == Screen::Pattern && self.pattern_sel_loop {
-                    self.pattern_sel
+                if eng.paused && self.screen == Screen::Pattern && self.pattern.sel_loop {
+                    self.pattern
+                        .sel
                         .filter(|sel| !sel.is_single_cell())
                         .is_some_and(|sel| {
                             let pat_idx = self.current_pattern_index(&eng.module);

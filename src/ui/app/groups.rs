@@ -9,7 +9,7 @@ impl App {
         let result = {
             let mut eng = self.lock();
             let channels = eng.module.channels.max(1);
-            let (c0, c1) = if let Some(sel) = self.pattern_sel {
+            let (c0, c1) = if let Some(sel) = self.pattern.sel {
                 let (_, _, a, b) = sel.bounds();
                 (a.min(channels - 1), b.min(channels - 1))
             } else {
@@ -88,7 +88,7 @@ impl App {
                 .map(|g| (g.name.clone(), g.start, g.count, g.collapsed))
                 .map(|(name, start, count, collapsed)| {
                     let solo_status = if eng.transport_playing() {
-                        let ch_count = eng.module.channels.min(MAX_CHANNELS);
+                        let ch_count = eng.module.channels;
                         let end = start.saturating_add(count).min(ch_count);
                         let start_c = start.min(ch_count);
                         if start_c < end {
@@ -148,13 +148,13 @@ impl App {
                 return;
             };
             let (name, start, count) = (group.name.clone(), group.start, group.count);
-            let ch_count = eng.module.channels.min(MAX_CHANNELS);
+            let ch_count = eng.module.channels;
             let start_c = start.min(ch_count);
             let end = start.saturating_add(count).min(ch_count);
             if start_c >= end {
                 return;
             }
-            let all_muted = (start_c..end).all(|ch| eng.mute[ch]);
+            let all_muted = (start_c..end).all(|ch| eng.channel_muted(ch));
             let mute = !all_muted;
             for ch in start_c..end {
                 eng.set_channel_mute(ch, mute);
@@ -195,7 +195,7 @@ impl App {
                     self.cursor_channel = ch;
                 }
             }
-            if let Some(sel) = self.pattern_sel {
+            if let Some(sel) = self.pattern.sel {
                 let (_, _, c0, c1) = sel.bounds();
                 if c0 < start + count && c1 >= start {
                     self.clear_pattern_block();
@@ -315,8 +315,8 @@ impl App {
         };
         self.record_module_undo_labeled(before, "ungroup channels");
         self.selected_group = None;
-        self.pattern_drag_active = false;
-        self.pattern_drag_moved = false;
+        self.pattern.drag_active = false;
+        self.pattern.drag_moved = false;
         self.ensure_cursor_visible();
         self.set_status(format!(
             "Ungrouped '{}' (CH{:02}-CH{:02} kept)",

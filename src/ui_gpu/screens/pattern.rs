@@ -10,8 +10,8 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use crate::engine::Engine;
 use crate::model::{
     note_label, AutomationLane, AutomationParam, Module, Pattern, PatternLane, FX_SET_VOLUME,
-    FX_SID_CUTOFF, JAM_ROOT_NAMES, MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_CHANNELS,
-    MAX_MACROS, NOTE_OFF,
+    FX_SID_CUTOFF, JAM_ROOT_NAMES, MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_MACROS,
+    NOTE_OFF,
 };
 use crate::synth::{param_def, SoundModel, SoundParam};
 use crate::ui::app::{Action, App, CopyScope, PatternSelection, Screen, FOLLOW_PAUSED_HINT};
@@ -108,7 +108,7 @@ impl Default for GhostAutoDrag {
 /// Convert discrete `Cxx` (volume) or `Zxx` (cutoff) FX inside the active pattern
 /// selection into smooth curved automation lanes (clearing those cells' FX in one undo step).
 fn convert_selection_fx_to_automation(app: &mut App, effect: u8, param: AutomationParam) -> bool {
-    let Some(sel) = app.pattern_sel else {
+    let Some(sel) = app.pattern.sel else {
         return false;
     };
     let (r0, r1, c0, c1) = sel.bounds();
@@ -125,7 +125,7 @@ fn convert_selection_fx_to_automation(app: &mut App, effect: u8, param: Automati
             .selected_order
             .min(eng.module.orders.len().saturating_sub(1));
         let song_offset = eng.module.rows_before_order(order).min(u32::MAX as u64) as u32;
-        let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+        let channels = eng.module.channels.max(1);
         let mut per_ch: Vec<(usize, Vec<(u32, u8)>)> = Vec::new();
         if let Some(pat) = eng.module.patterns.get(pat_idx) {
             let max_r = r1.min(pat.rows.saturating_sub(1));
@@ -163,12 +163,12 @@ fn convert_selection_fx_to_automation(app: &mut App, effect: u8, param: Automati
                 .module
                 .automation
                 .iter()
-                .position(|l| l.channel == ch as u8 && l.param == param)
+                .position(|l| l.channel == ch && l.param == param)
             {
                 pos
             } else if eng.module.automation.len() < MAX_AUTOMATION_LANES {
                 eng.module.automation.push(AutomationLane {
-                    channel: ch as u8,
+                    channel: ch,
                     param,
                     points: Vec::new(),
                 });
@@ -224,7 +224,7 @@ fn selection_automatable_fx(
 ) -> Option<(u8, AutomationParam, &'static str)> {
     let pat = pat_opt?;
     let (r0, r1, c0, c1) = sel.bounds();
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let channels = module.channels.max(1);
     let max_r = r1.min(pat.rows.saturating_sub(1));
     let max_c = c1.min(channels.saturating_sub(1));
     let mut has_cxx = false;
@@ -403,7 +403,7 @@ fn draw_macro_strip(
             e.module.macros[i].target
         };
         if tgt.kind == crate::model::MacroTargetKind::ChannelFilter {
-            app.record_live_automation(tgt.index as usize, AutomationParam::Filter, nv);
+            app.record_live_automation(tgt.index, AutomationParam::Filter, nv);
         }
         dirty = true;
     }
@@ -484,14 +484,15 @@ fn cycle_live_synth_wave(app: &mut App, ins_idx: usize, model: SoundModel) -> bo
 fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
     use crate::json::Json;
     let now = ctx.input(|i| i.time);
-    let seed = ((now * 1000.0) as u64 ^ (app.cursor_row as u64).wrapping_mul(2654435761)) & 0xFFFF;
+    let seed =
+        ((now * 1000.0) as u64 ^ (app.pattern.cursor_row as u64).wrapping_mul(2654435761)) & 0xFFFF;
     let (pat_idx, before_pat, new_pat, changed_cells, msg) = {
         let mut eng = app.lock();
         let pat_idx = app.current_pattern_index(&eng.module);
         let Some(before_pat) = eng.module.pattern_at(pat_idx).cloned() else {
             return false;
         };
-        let (r0, r1, c0, c1) = if let Some(sel) = app.pattern_sel {
+        let (r0, r1, c0, c1) = if let Some(sel) = app.pattern.sel {
             if !sel.is_single_cell() {
                 sel.bounds()
             } else {
@@ -908,10 +909,7 @@ fn group_mix_state(
     module: &Module,
     group: &crate::model::ChannelGroup,
 ) -> GroupMixState {
-    let end = group
-        .start
-        .saturating_add(group.count)
-        .min(module.channels.min(MAX_CHANNELS));
+    let end = group.start.saturating_add(group.count).min(module.channels);
     let start = group.start.min(end);
     let total = end.saturating_sub(start);
     if total == 0 {
@@ -967,7 +965,7 @@ fn compute_group_levels(eng: &Engine, module: &Module) -> Vec<f32> {
             if eng.is_muted_by_user(ch) {
                 continue;
             }
-            level = level.max(eng.vu_l[ch].max(eng.vu_r[ch]));
+            level = level.max(eng.channel_vu(ch));
         }
         levels[gi] = level.clamp(0.0, 1.0);
     }
@@ -997,16 +995,16 @@ fn ensure_channel_visible_gpu(
     app.scroll_channel = scroll.min(max_scroll);
 }
 
-/// Adjust `app.scroll_row` so `row` is visible within `vis_rows`.
+/// Adjust `app.pattern.scroll_row` so `row` is visible within `vis_rows`.
 fn ensure_row_visible_gpu(app: &mut App, row: usize, rows: usize, vis_rows: usize) {
     let max_scroll = rows.saturating_sub(vis_rows);
-    let mut scroll = app.scroll_row.min(max_scroll);
+    let mut scroll = app.pattern.scroll_row.min(max_scroll);
     if row < scroll {
         scroll = row;
     } else if row >= scroll + vis_rows {
         scroll = row + 1 - vis_rows;
     }
-    app.scroll_row = scroll.min(max_scroll);
+    app.pattern.scroll_row = scroll.min(max_scroll);
 }
 
 /// Draw the native Pattern editor + channel scrollbar + bottom tools bar into `rect`.
@@ -1513,20 +1511,20 @@ fn draw_pattern_grid(
                     ensure_channel_visible_gpu(app, &lanes, clicked_ch, max_vis_cols);
                     if rows > 0 {
                         let last_row = rows.saturating_sub(1);
-                        app.pattern_sel = Some(PatternSelection {
+                        app.pattern.sel = Some(PatternSelection {
                             anchor_row: 0,
                             anchor_ch: clicked_ch,
                             row: last_row,
                             ch: clicked_ch,
                         });
-                        app.pattern_drag_active = false;
-                        app.pattern_drag_moved = false;
-                        app.pattern_row_drag = false;
+                        app.pattern.drag_active = false;
+                        app.pattern.drag_moved = false;
+                        app.pattern.row_drag = false;
                         let solo_status = {
                             let mut e = app.lock();
                             if e.transport_playing() {
-                                let ch_count = e.module.channels.min(MAX_CHANNELS);
-                                let already_sole = e.solo[clicked_ch]
+                                let ch_count = e.module.channels;
+                                let already_sole = e.channel_soloed(clicked_ch)
                                     && e.solo
                                         .iter()
                                         .take(ch_count)
@@ -1811,11 +1809,11 @@ fn draw_pattern_grid(
             let steps = scroll_wheel_steps(ui, "pat_grid_y", -scroll_y);
             if steps != 0 {
                 let max_sr = rows.saturating_sub(vis_rows) as i32;
-                let next = (app.scroll_row as i32 + steps * 2).clamp(0, max_sr) as usize;
-                if next != app.scroll_row {
-                    app.scroll_row = next;
-                    if eng.transport_playing() && app.follow_playback {
-                        app.follow_playback = false;
+                let next = (app.pattern.scroll_row as i32 + steps * 2).clamp(0, max_sr) as usize;
+                if next != app.pattern.scroll_row {
+                    app.pattern.scroll_row = next;
+                    if eng.transport_playing() && app.pattern.follow_playback {
+                        app.pattern.follow_playback = false;
                         app.set_status(FOLLOW_PAUSED_HINT);
                     }
                     dirty = true;
@@ -1827,7 +1825,7 @@ fn draw_pattern_grid(
     // ── Pattern rows (continuous centered smooth-follow like v1.1.3) ────
     let playing_here = eng.transport_playing() && eng.pattern_index == pat_idx;
     let center_slot = vis_rows / 2;
-    let centered_follow = playing_here && app.follow_playback;
+    let centered_follow = playing_here && app.pattern.follow_playback;
     let progress = if !playing_here || eng.paused {
         0.0
     } else {
@@ -1836,7 +1834,7 @@ fn draw_pattern_grid(
     let scroll_f: f32 = if centered_follow {
         eng.row as f32 + progress - center_slot as f32
     } else {
-        app.scroll_row.min(rows.saturating_sub(1)) as f32
+        app.pattern.scroll_row.min(rows.saturating_sub(1)) as f32
     };
     let view_top = scroll_f.floor() as i32;
     let sub_px = (scroll_f - view_top as f32) * row_h;
@@ -1907,7 +1905,7 @@ fn draw_pattern_grid(
         }
         let x0 = gx0 + slot as f32 * ch_w;
         let rel_c = (pos.x - (x0 + 5.0)) / char_step;
-        // Exact sub-column hit-test matching CHAR_OFFS = [0, 1, 2, 3.25, 4.25, 5.5, 6.5, 7.75, 8.75, 9.75].
+        // Exact sub-column hit-test matching CHAR_OFFS.
         let cursor_pos = if rel_c < 3.125 {
             0
         } else if rel_c < 4.25 {
@@ -1930,7 +1928,8 @@ fn draw_pattern_grid(
 
     let bar_w_base = (94.0 * sc).round();
     let fx_conv_opt = app
-        .pattern_sel
+        .pattern
+        .sel
         .filter(|s| !s.is_single_cell())
         .and_then(|s| selection_automatable_fx(module, pat_opt, s));
     let conv_w = if fx_conv_opt.is_some() {
@@ -1964,7 +1963,8 @@ fn draw_pattern_grid(
     };
 
     let cur_sel_bar = app
-        .pattern_sel
+        .pattern
+        .sel
         .filter(|s| !s.is_single_cell())
         .and_then(|sel| {
             let (r0, r1, c0, c1) = sel.bounds();
@@ -1992,10 +1992,10 @@ fn draw_pattern_grid(
             .interact_pointer_pos()
             .is_some_and(|pos| cell_at_pos(pos).is_some());
         if on_cell {
-            if app.pattern_sel.is_some() {
+            if app.pattern.sel.is_some() {
                 app.play_selection_preview();
             } else {
-                app.pattern_sel_loop = false;
+                app.pattern.sel_loop = false;
                 app.set_status(
                     "Drag-select a pattern block, then right-click or PLAY SEL to loop it",
                 );
@@ -2014,9 +2014,9 @@ fn draw_pattern_grid(
     });
     let drag_origin_id = egui::Id::new("lt_pat_drag_origin");
     const DRAG_DEADZONE_PX: f32 = 6.0;
-    if app.pattern_sel.is_none() {
-        app.pattern_sel_loop = false;
-        app.pattern_row_drag = false;
+    if app.pattern.sel.is_none() {
+        app.pattern.sel_loop = false;
+        app.pattern.row_drag = false;
     }
     let fx_pop_open = ui
         .ctx()
@@ -2027,16 +2027,16 @@ fn draw_pattern_grid(
         .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_root_piano_open")))
         .unwrap_or(false);
     let interactive = app.dialog.is_none()
-        && app.context_help.is_none()
-        && !app.chord_type_menu_open
+        && app.help.overlay.is_none()
+        && !app.pattern.chord_type_menu_open
         && !app.jam_scale_menu_open
-        && !app.pattern_menu_open
+        && !app.pattern.menu_open
         && !root_piano_open
         && !fx_pop_open;
-    if !interactive && !primary_down && app.pattern_drag_active {
-        app.pattern_drag_active = false;
-        app.pattern_drag_moved = false;
-        app.pattern_row_drag = false;
+    if !interactive && !primary_down && app.pattern.drag_active {
+        app.pattern.drag_active = false;
+        app.pattern.drag_moved = false;
+        app.pattern.row_drag = false;
         ui.ctx().data_mut(|d| d.remove::<Pos2>(drag_origin_id));
     }
     if primary_pressed && interactive {
@@ -2049,30 +2049,30 @@ fn draw_pattern_grid(
                     if let Some(row) = row_at_y(pos.y) {
                         app.selected_group = None;
                         let anchor_row = if shift_down {
-                            app.pattern_sel.map(|s| s.anchor_row).unwrap_or(row)
+                            app.pattern.sel.map(|s| s.anchor_row).unwrap_or(row)
                         } else {
                             row
                         };
-                        app.cursor_row = row;
+                        app.pattern.cursor_row = row;
                         if !centered_follow {
                             ensure_row_visible_gpu(app, row, rows, vis_rows);
                         }
                         app.retarget_paused_resume_row(row);
-                        app.pattern_sel = Some(PatternSelection {
+                        app.pattern.sel = Some(PatternSelection {
                             anchor_row,
                             anchor_ch: 0,
                             row,
                             ch: module.channels.saturating_sub(1),
                         });
-                        app.pattern_drag_active = true;
-                        app.pattern_drag_moved = anchor_row != row;
-                        app.pattern_row_drag = true;
+                        app.pattern.drag_active = true;
+                        app.pattern.drag_moved = anchor_row != row;
+                        app.pattern.row_drag = true;
                         dirty = true;
                     }
                 } else if let Some((row, ch, cursor_pos)) = cell_at_pos(pos) {
                     app.selected_group = None;
                     let (anchor_row, anchor_ch, extend) = if shift_down {
-                        if let Some(sel) = app.pattern_sel {
+                        if let Some(sel) = app.pattern.sel {
                             (sel.anchor_row, sel.anchor_ch, true)
                         } else {
                             (row, ch, false)
@@ -2081,21 +2081,21 @@ fn draw_pattern_grid(
                         (row, ch, false)
                     };
                     app.cursor_channel = ch;
-                    app.cursor_row = row;
-                    app.cursor_pos = cursor_pos;
+                    app.pattern.cursor_row = row;
+                    app.pattern.cursor_pos = cursor_pos;
                     ensure_channel_visible_gpu(app, &lanes, ch, max_vis_cols);
                     if !centered_follow {
                         ensure_row_visible_gpu(app, row, rows, vis_rows);
                     }
-                    app.pattern_sel = Some(PatternSelection {
+                    app.pattern.sel = Some(PatternSelection {
                         anchor_row,
                         anchor_ch,
                         row,
                         ch,
                     });
-                    app.pattern_drag_active = true;
-                    app.pattern_drag_moved = extend && (anchor_row != row || anchor_ch != ch);
-                    app.pattern_row_drag = false;
+                    app.pattern.drag_active = true;
+                    app.pattern.drag_moved = extend && (anchor_row != row || anchor_ch != ch);
+                    app.pattern.row_drag = false;
                     if !shift_down && cursor_pos < 3 {
                         app.preview_pattern_cell(pat_idx, row, ch);
                     }
@@ -2103,7 +2103,7 @@ fn draw_pattern_grid(
                 }
             }
         }
-    } else if app.pattern_drag_active {
+    } else if app.pattern.drag_active {
         if primary_down {
             if let Some(pos) = ptr_pos {
                 let past_deadzone = ui
@@ -2111,73 +2111,74 @@ fn draw_pattern_grid(
                     .data(|d| d.get_temp::<Pos2>(drag_origin_id))
                     .is_none_or(|orig| orig.distance(pos) >= DRAG_DEADZONE_PX);
                 let max_sr = rows.saturating_sub(vis_rows);
-                if app.pattern_row_drag {
-                    if !past_deadzone && !app.pattern_drag_moved {
+                if app.pattern.row_drag {
+                    if !past_deadzone && !app.pattern.drag_moved {
                         // Ignore micro-jitter during a plain row-gutter click.
                     } else {
                         let mut drag_row = row_at_y(pos.y);
                         if drag_row.is_none() {
                             if pos.y < rows_top {
-                                if app.scroll_row > 0 {
-                                    app.scroll_row -= 1;
-                                    if eng.transport_playing() && app.follow_playback {
-                                        app.follow_playback = false;
+                                if app.pattern.scroll_row > 0 {
+                                    app.pattern.scroll_row -= 1;
+                                    if eng.transport_playing() && app.pattern.follow_playback {
+                                        app.pattern.follow_playback = false;
                                         app.set_status(FOLLOW_PAUSED_HINT);
                                     }
                                 }
-                                drag_row = Some(app.scroll_row.min(rows - 1));
+                                drag_row = Some(app.pattern.scroll_row.min(rows - 1));
                             } else if pos.y >= rows_bottom {
-                                if app.scroll_row < max_sr {
-                                    app.scroll_row += 1;
-                                    if eng.transport_playing() && app.follow_playback {
-                                        app.follow_playback = false;
+                                if app.pattern.scroll_row < max_sr {
+                                    app.pattern.scroll_row += 1;
+                                    if eng.transport_playing() && app.pattern.follow_playback {
+                                        app.pattern.follow_playback = false;
                                         app.set_status(FOLLOW_PAUSED_HINT);
                                     }
                                 }
-                                drag_row = Some((app.scroll_row + vis_rows - 1).min(rows - 1));
+                                drag_row =
+                                    Some((app.pattern.scroll_row + vis_rows - 1).min(rows - 1));
                             }
                         }
                         if let Some(row) = drag_row {
-                            if let Some(sel) = app.pattern_sel.as_mut() {
+                            if let Some(sel) = app.pattern.sel.as_mut() {
                                 if sel.row != row {
                                     sel.row = row;
-                                    app.pattern_drag_moved = true;
+                                    app.pattern.drag_moved = true;
                                 }
                                 sel.anchor_ch = 0;
                                 sel.ch = module.channels.saturating_sub(1);
                             }
-                            app.cursor_row = row;
+                            app.pattern.cursor_row = row;
                             if !centered_follow {
                                 ensure_row_visible_gpu(app, row, rows, vis_rows);
                             }
                             dirty = true;
                         }
                     }
-                } else if !past_deadzone && !app.pattern_drag_moved {
+                } else if !past_deadzone && !app.pattern.drag_moved {
                     // Require real mouse movement before turning a plain click into a block
                     // selection (prevents accidental boxes from micro-jitter or scrolling playback).
                 } else {
                     let mut target = cell_at_pos(pos).map(|(r, c, _)| (r, c));
                     if target.is_none() && pos.x >= rect.min.x && pos.x <= rect.max.x {
-                        if pos.y < rows_top && app.scroll_row > 0 {
-                            app.scroll_row -= 1;
-                            if eng.transport_playing() && app.follow_playback {
-                                app.follow_playback = false;
+                        if pos.y < rows_top && app.pattern.scroll_row > 0 {
+                            app.pattern.scroll_row -= 1;
+                            if eng.transport_playing() && app.pattern.follow_playback {
+                                app.pattern.follow_playback = false;
                                 app.set_status(FOLLOW_PAUSED_HINT);
                             }
-                        } else if pos.y >= rows_bottom && app.scroll_row < max_sr {
-                            app.scroll_row += 1;
-                            if eng.transport_playing() && app.follow_playback {
-                                app.follow_playback = false;
+                        } else if pos.y >= rows_bottom && app.pattern.scroll_row < max_sr {
+                            app.pattern.scroll_row += 1;
+                            if eng.transport_playing() && app.pattern.follow_playback {
+                                app.pattern.follow_playback = false;
                                 app.set_status(FOLLOW_PAUSED_HINT);
                             }
                         }
                         let row = if pos.y < rows_top {
-                            app.scroll_row.min(rows - 1)
+                            app.pattern.scroll_row.min(rows - 1)
                         } else if pos.y >= rows_bottom {
-                            (app.scroll_row + vis_rows - 1).min(rows - 1)
+                            (app.pattern.scroll_row + vis_rows - 1).min(rows - 1)
                         } else {
-                            row_at_y(pos.y).unwrap_or(app.cursor_row)
+                            row_at_y(pos.y).unwrap_or(app.pattern.cursor_row)
                         };
                         let rel_x = (pos.x - (rect.min.x + gutter_w))
                             .clamp(0.0, (vis_cols as f32 * ch_w) - 1.0);
@@ -2188,17 +2189,17 @@ fn draw_pattern_grid(
                         }
                     }
                     if let Some((row, ch)) = target {
-                        if let Some(sel) = app.pattern_sel.as_mut() {
+                        if let Some(sel) = app.pattern.sel.as_mut() {
                             if sel.row != row || sel.ch != ch {
                                 sel.row = row;
                                 sel.ch = ch;
                                 dirty = true;
                             }
                             if sel.row != sel.anchor_row || sel.ch != sel.anchor_ch {
-                                app.pattern_drag_moved = true;
+                                app.pattern.drag_moved = true;
                             }
                         }
-                        app.cursor_row = row;
+                        app.pattern.cursor_row = row;
                         app.cursor_channel = ch;
                         ensure_channel_visible_gpu(app, &lanes, ch, max_vis_cols);
                         if !centered_follow {
@@ -2208,10 +2209,10 @@ fn draw_pattern_grid(
                 }
             }
         } else {
-            if app.pattern_row_drag {
-                if let Some(sel) = app.pattern_sel {
+            if app.pattern.row_drag {
+                if let Some(sel) = app.pattern.sel {
                     let (r0, r1, _, _) = sel.bounds();
-                    if r0 == r1 && !app.pattern_drag_moved {
+                    if r0 == r1 && !app.pattern.drag_moved {
                         // A plain click on a row number auditions every
                         // channel's note on that line unless real playback is
                         // already running.
@@ -2244,8 +2245,8 @@ fn draw_pattern_grid(
                         ));
                     }
                 }
-            } else if app.pattern_drag_moved {
-                if let Some(sel) = app.pattern_sel {
+            } else if app.pattern.drag_moved {
+                if let Some(sel) = app.pattern.sel {
                     let (r0, r1, c0, c1) = sel.bounds();
                     app.set_status(format!(
                         "Selected {}x{} block (Ctrl+C copy, Ctrl+X cut)",
@@ -2298,9 +2299,9 @@ fn draw_pattern_grid(
                                     });
                                 }
                                 5 => {
-                                    app.cursor_row = row;
+                                    app.pattern.cursor_row = row;
                                     app.cursor_channel = ch;
-                                    app.cursor_pos = cursor_pos;
+                                    app.pattern.cursor_pos = cursor_pos;
                                     app.open_fx_assist();
                                 }
                                 6 | 7 if cell.has_effect() => {
@@ -2332,9 +2333,9 @@ fn draw_pattern_grid(
                                     });
                                 }
                                 6 | 7 => {
-                                    app.cursor_row = row;
+                                    app.pattern.cursor_row = row;
                                     app.cursor_channel = ch;
-                                    app.cursor_pos = 5;
+                                    app.pattern.cursor_pos = 5;
                                     app.open_fx_assist();
                                 }
                                 _ => {}
@@ -2343,15 +2344,15 @@ fn draw_pattern_grid(
                     }
                 }
             }
-            app.pattern_drag_active = false;
-            app.pattern_drag_moved = false;
-            app.pattern_row_drag = false;
+            app.pattern.drag_active = false;
+            app.pattern.drag_moved = false;
+            app.pattern.row_drag = false;
             ui.ctx().data_mut(|d| d.remove::<Pos2>(drag_origin_id));
             dirty = true;
         }
     }
 
-    let sel_bounds = app.pattern_sel.map(|s| s.bounds());
+    let sel_bounds = app.pattern.sel.map(|s| s.bounds());
     let mut sel_rect: Option<Rect> = None;
     let rp = p.with_clip_rect(rows_clip);
 
@@ -2459,7 +2460,7 @@ fn draw_pattern_grid(
             Pos2::new(rows_clip.min.x, ry),
             Vec2::new(rows_clip.width(), row_h),
         );
-        let is_cur = !adjacent && row == app.cursor_row;
+        let is_cur = !adjacent && row == app.pattern.cursor_row;
         let row_bg = if is_cur {
             pal.cursor_row_bg
         } else if adjacent {
@@ -2524,7 +2525,8 @@ fn draw_pattern_grid(
             pal.dgray
         };
         let paused_line = playing_here && eng.paused && !adjacent && row == eng.row;
-        let stopped_selected = !eng.transport_playing() && !adjacent && row == app.cursor_row;
+        let stopped_selected =
+            !eng.transport_playing() && !adjacent && row == app.pattern.cursor_row;
         let r_col = if paused_line || stopped_selected {
             pal.yellow
         } else if row_glow > 0.0 {
@@ -2720,7 +2722,7 @@ fn draw_pattern_grid(
             }
 
             let cursor_col = if is_cur && ch == app.cursor_channel {
-                Some(match app.cursor_pos {
+                Some(match app.pattern.cursor_pos {
                     0 => 0,
                     1 => 3,
                     2 => 4,
@@ -2793,7 +2795,7 @@ fn draw_pattern_grid(
             let quiet_dot_col = mix(pal.dgray, pal.black, 0.42);
             for c in 0..10 {
                 let highlighted = match cursor_col {
-                    Some(0) if app.cursor_pos == 0 => c < 3,
+                    Some(0) if app.pattern.cursor_pos == 0 => c < 3,
                     Some(cc) => c == cc,
                     None => false,
                 };
@@ -2926,7 +2928,7 @@ fn draw_pattern_grid(
                 .automation
                 .iter()
                 .enumerate()
-                .filter(|(_, l)| l.channel == ch as u8 && !l.points.is_empty())
+                .filter(|(_, l)| l.channel == ch && !l.points.is_empty())
                 .collect();
             if ch_lanes.is_empty() {
                 continue;
@@ -3114,7 +3116,7 @@ fn draw_pattern_grid(
     // Classic edit / live-record border around the pattern rows area.
     let border_col = if app.live_record {
         Some(pal.lred)
-    } else if app.edit_mode {
+    } else if app.pattern.edit_mode {
         Some(mapped(app.theme, 0xCC8800))
     } else {
         None
@@ -3124,9 +3126,9 @@ fn draw_pattern_grid(
     }
 
     // ── Block selection border + Loop? / Transpose mini-bar ─────────────
-    if let (Some(sel), Some(sr)) = (app.pattern_sel, sel_rect) {
+    if let (Some(sel), Some(sr)) = (app.pattern.sel, sel_rect) {
         if !sel.is_single_cell() {
-            let armed = app.pattern_sel_loop;
+            let armed = app.pattern.sel_loop;
             let col = if armed { pal.yellow } else { pal.white };
             p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, col));
             let bar_r = sel_bar_rect_for(sr);
@@ -3299,7 +3301,7 @@ fn draw_pattern_grid(
             let cur_sr = if centered_follow {
                 eng.row.min(max_sr)
             } else {
-                app.scroll_row.min(max_sr)
+                app.pattern.scroll_row.min(max_sr)
             };
             let thumb_frac = (vis_rows as f32 / rows as f32).clamp(0.06, 1.0);
             let thumb_h = (track_r.height() * thumb_frac).max(16.0);
@@ -3344,10 +3346,10 @@ fn draw_pattern_grid(
                         .unwrap_or(thumb_h * 0.5);
                     let f = ((pos.y - track_r.min.y - offset) / travel.max(1.0)).clamp(0.0, 1.0);
                     let next = (f * max_sr as f32).round() as usize;
-                    if next != app.scroll_row || tr.clicked() {
-                        app.scroll_row = next;
-                        if eng.transport_playing() && app.follow_playback {
-                            app.follow_playback = false;
+                    if next != app.pattern.scroll_row || tr.clicked() {
+                        app.pattern.scroll_row = next;
+                        if eng.transport_playing() && app.pattern.follow_playback {
+                            app.pattern.follow_playback = false;
                             app.set_status(FOLLOW_PAUSED_HINT);
                         }
                         dirty = true;
@@ -3693,7 +3695,7 @@ fn draw_tools_bar(
         ui.painter().text(
             step_r.center(),
             Align2::CENTER_CENTER,
-            format!("{:>2}", app.edit_step),
+            format!("{:>2}", app.pattern.edit_step),
             font_mono(fs),
             pal.yellow,
         );
@@ -3715,7 +3717,7 @@ fn draw_tools_bar(
             ui,
             "WRAP",
             pal,
-            app.pattern_wrap_next,
+            app.pattern.wrap_next,
             None,
             None,
             Vec2::new(42.0 * sc, bh),
@@ -3727,9 +3729,9 @@ fn draw_tools_bar(
         }
         if bevel_button(
             ui,
-            &format!("CP:{}", app.copy_scope.short_label()),
+            &format!("CP:{}", app.pattern.copy_scope.short_label()),
             pal,
-            app.copy_scope != CopyScope::All,
+            app.pattern.copy_scope != CopyScope::All,
             None,
             None,
             Vec2::new(48.0 * sc, bh),
@@ -3743,7 +3745,7 @@ fn draw_tools_bar(
             ui,
             "CHORD",
             pal,
-            app.chord_mode,
+            app.pattern.chord_mode,
             None,
             None,
             Vec2::new(46.0 * sc, bh),
@@ -3757,7 +3759,7 @@ fn draw_tools_bar(
             ui,
             app.chord_name(),
             pal,
-            app.chord_mode || app.chord_type_menu_open,
+            app.pattern.chord_mode || app.pattern.chord_type_menu_open,
             Some(pal.lcyan),
             None,
             Vec2::new(46.0 * sc, bh),
@@ -3808,10 +3810,14 @@ fn draw_tools_bar(
             }
         }
         // Amber EDIT ON matching classic (0x553300 bg, 0xCC8800 border, pal.yellow fg).
-        let edit_label = if app.edit_mode { "EDIT ON" } else { "EDIT OFF" };
+        let edit_label = if app.pattern.edit_mode {
+            "EDIT ON"
+        } else {
+            "EDIT OFF"
+        };
         let edit_w = (62.0 * sc).round();
         let (edit_r, edit_resp) = ui.allocate_exact_size(Vec2::new(edit_w, bh), Sense::click());
-        let (e_bg, e_border, e_fg) = if app.edit_mode {
+        let (e_bg, e_border, e_fg) = if app.pattern.edit_mode {
             (
                 mapped(app.theme, 0x553300),
                 mapped(app.theme, 0xCC8800),
@@ -3824,7 +3830,7 @@ fn draw_tools_bar(
         };
         let ep = ui.painter();
         ep.rect_filled(edit_r, 0.0, e_bg);
-        if app.edit_mode {
+        if app.pattern.edit_mode {
             ep.rect_stroke(edit_r, 0.0, Stroke::new(1.0_f32, e_border));
         } else {
             draw_bevel(ep, edit_r, e_border, pal.btn_lo);
@@ -3836,12 +3842,12 @@ fn draw_tools_bar(
             font_ui_bold(fs),
             e_fg,
         );
-        draw_led_slit(ep, edit_r, pal.yellow, app.edit_mode, pal);
+        draw_led_slit(ep, edit_r, pal.yellow, app.pattern.edit_mode, pal);
         if edit_resp.clicked() {
             *act = Some(Action::ToggleEditMode);
         }
         // PLAY SEL style aligned to classic (dimmed when no multi-cell selection).
-        let has_sel = app.pattern_sel.is_some_and(|sel| !sel.is_single_cell());
+        let has_sel = app.pattern.sel.is_some_and(|sel| !sel.is_single_cell());
         let ps_resp = bevel_button(
             ui,
             "PLAY SEL",
@@ -3863,7 +3869,7 @@ fn draw_tools_bar(
         if ps_resp.clicked() {
             *act = Some(Action::PlaySelection);
         }
-        let sel_txt = match app.pattern_sel {
+        let sel_txt = match app.pattern.sel {
             Some(sel) => {
                 let (r0, r1, c0, c1) = sel.bounds();
                 format!("SEL {}x{}", r1 - r0 + 1, c1 - c0 + 1)
@@ -4097,7 +4103,7 @@ fn draw_tools_bar(
     let root_open_id = egui::Id::new("lt_pat_root_piano_open");
     let root_anchor_id = egui::Id::new(("lt_anchor_rect", "root_piano_pattern"));
     if let Some(ar) = ui.ctx().data(|d| d.get_temp::<Rect>(root_anchor_id)) {
-        if ui.rect_contains_pointer(ar) && app.dialog.is_none() && app.context_help.is_none() {
+        if ui.rect_contains_pointer(ar) && app.dialog.is_none() && app.help.overlay.is_none() {
             let sy = ui.input(|i| i.smooth_scroll_delta.y);
             let steps = scroll_wheel_steps(ui, "lt_pat_root_wheel", -sy);
             if steps != 0 {
@@ -4109,7 +4115,7 @@ fn draw_tools_bar(
         .ctx()
         .data(|d| d.get_temp::<bool>(root_open_id))
         .unwrap_or(false);
-    if root_open && (app.dialog.is_some() || app.context_help.is_some() || app.jam_scale_menu_open)
+    if root_open && (app.dialog.is_some() || app.help.overlay.is_some() || app.jam_scale_menu_open)
     {
         ui.ctx().data_mut(|d| d.remove::<bool>(root_open_id));
     } else if root_open {
@@ -4380,10 +4386,10 @@ fn draw_tools_bar(
             CellPopover::QuickMix(_) => None,
         };
         let invalid = app.dialog.is_some()
-            || app.context_help.is_some()
+            || app.help.overlay.is_some()
             || app.jam_scale_menu_open
-            || app.chord_type_menu_open
-            || app.pattern_menu_open
+            || app.pattern.chord_type_menu_open
+            || app.pattern.menu_open
             || root_open
             || app.screen != Screen::Pattern
             || pop_pat.is_some_and(|pi| pi != app.current_pattern_index(&eng.module));

@@ -876,7 +876,7 @@ pub(super) fn draw_audio_record(
     let fs = (10.5 * sc).clamp(9.0, 12.5);
     let mono_fs = (10.0 * sc).clamp(8.5, 12.0);
     let bh = (21.0 * sc).round();
-    let grid_mode = app.grid_record_intent;
+    let grid_mode = app.grid.record_intent;
     let recorder = app.recorder.as_ref();
     let ready = recorder.is_some();
     let opening = app.recorder_opening();
@@ -1528,7 +1528,7 @@ pub(super) fn draw_sample_slice(
         .instruments
         .get(state.slot)
         .and_then(|i| i.samples.get(state.sample));
-    let preview_pos = eng.preview_sample_pos((state.slot + 1) as u8, state.sample);
+    let preview_pos = eng.preview_sample_pos((state.slot + 1) as u16, state.sample);
     let playing_slice = if preview_pos.is_some() {
         app.slice_preview.map(|p| p.slice)
     } else {
@@ -2377,7 +2377,7 @@ pub(super) fn draw_midi_export(
                     pal.lcyan,
                 ),
                 MidiExportScopeUi::Selection => {
-                    match app.pattern_sel {
+                    match app.pattern.sel {
                         Some(sel) => {
                             let (r0, r1, c0, c1) = sel.bounds();
                             let valid = r1 < pat_rows && c1 < ch_count;
@@ -2467,7 +2467,7 @@ pub(super) fn draw_midi_export(
                     *act = Some(Action::MidiExportToggleChannel);
                 }
                 let ch_note = if selection {
-                    if let Some(sel) = app.pattern_sel {
+                    if let Some(sel) = app.pattern.sel {
                         let (_, _, c0, c1) = sel.bounds();
                         format!("Selection channels CH{:02X}-CH{:02X}", c0 + 1, c1 + 1)
                     } else {

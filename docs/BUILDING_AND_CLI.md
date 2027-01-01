@@ -242,7 +242,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
 - **File formats:** XM 1.04, ProTracker MOD, S3M, IT and C64 PSID (SID)
   import/playback (XM/MOD/S3M/IT/SID convert to the internal engine with import
   notes; SID captures live voices via the built-in 6502 player), native
-  `.ltstudio` v3 projects (typed chunks, exact `f32` stereo PCM, atomic writes),
+  `.ltstudio` projects (typed chunks, exact `f32` stereo PCM, atomic writes),
   WAV/MP3/FLAC audio import and streaming WAV render. Details and limits are in
   the [Reference](REFERENCE.md).
 
@@ -251,7 +251,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
 ## Testing
 
 ```bash
-cargo test --locked      # 524 tests: 409 library unit + 115 UI integration
+cargo test --locked      # 546 tests: 423 library unit + 123 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -259,7 +259,7 @@ cargo build --release
 CI runs `cargo test --locked` on Linux, macOS and Windows on every push and
 pull request to `main` (`.github/workflows/ci.yml`).
 
-The suite covers XM/MOD/WAV parsers, native `.ltstudio` v3 round-trips, WAV/MP3/FLAC audio decode and drop/import-browser flows (multi-select/grouped imports, multi-file drop grouped/separately prompt), S3M/IT/SID import (synthetic S3M/IT plus PSID player capture and native project persistence;
+The suite covers XM/MOD/WAV parsers, native `.ltstudio` v1 round-trips, WAV/MP3/FLAC audio decode and drop/import-browser flows (multi-select/grouped imports, multi-file drop grouped/separately prompt), S3M/IT/SID import (synthetic S3M/IT plus PSID player capture and native project persistence;
 modules, IT2.14/2.15 decompression and corrupt-file robustness), pattern
 machinery (loops/delays/breaks/jumps), envelopes and volume/panning behavior, ping-pong
 playback, pattern editing/block operations, Pattern cell click audition with full FX/envelope processing and stopped/paused gating, and the Pattern chord-type drop-up menu, playback follow, dual-engine

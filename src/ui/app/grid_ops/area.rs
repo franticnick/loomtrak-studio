@@ -77,7 +77,7 @@ impl App {
     pub fn grid_toggle_root_latch(&mut self) {
         let cols = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
                 .map(|idx| eng.module.grids[idx].columns.len())
                 .unwrap_or(0)
         };
@@ -85,10 +85,10 @@ impl App {
             self.set_status("Create a GRID instrument first");
             return;
         }
-        self.grid_note_latch = !self.grid_note_latch;
-        if self.grid_note_latch {
-            let col = self.grid_col.min(cols - 1);
-            self.grid_col = col;
+        self.grid.note_latch = !self.grid.note_latch;
+        if self.grid.note_latch {
+            let col = self.grid.col.min(cols - 1);
+            self.grid.col = col;
             self.set_status(format!(
                 "GRID column {} root note: press a piano key (octave {}) - [ ] changes octave, Esc cancels",
                 col + 1,
@@ -101,13 +101,13 @@ impl App {
 
     /// Apply a piano-key note as the selected GRID column's root/default note.
     pub fn grid_apply_root_note(&mut self, note: u8) {
-        if !self.grid_note_latch {
+        if !self.grid.note_latch {
             return;
         }
-        let col = self.grid_col;
+        let col = self.grid.col;
         let (before, old, res, applied) = {
             let mut eng = self.lock();
-            let grid_idx = Self::active_grid_index(&eng.module, self.grid_index);
+            let grid_idx = Self::active_grid_index(&eng.module, self.grid.index);
             let old = grid_idx.and_then(|idx| {
                 let g = &eng.module.grids[idx];
                 g.columns.get(col).map(|_| g.root_note(col))
@@ -129,7 +129,7 @@ impl App {
         };
         match res {
             Ok(()) => {
-                self.grid_note_latch = false;
+                self.grid.note_latch = false;
                 if old != Some(applied) {
                     self.record_module_undo_labeled(before, "GRID root note");
                 }
@@ -147,22 +147,22 @@ impl App {
     pub fn grid_set_step_note(&mut self, note: u8) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|grid_idx| {
                 let total_cols = eng.module.grids[grid_idx].columns.len();
                 if total_cols == 0 {
                     return None;
                 }
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages.saturating_sub(1));
+                let page = self.grid.page.min(pages.saturating_sub(1));
                 let page_start = page * crate::grid::GRID_STEPS;
                 let valid_steps = rows.saturating_sub(page_start).min(crate::grid::GRID_STEPS);
                 if valid_steps == 0 {
                     return None;
                 }
-                let col = self.grid_col.min(total_cols - 1);
-                let paint = Self::resolve_grid_paint(&eng.module, grid_idx, self.grid_paint, col)
+                let col = self.grid.col.min(total_cols - 1);
+                let paint = Self::resolve_grid_paint(&eng.module, grid_idx, self.grid.paint, col)
                     .unwrap_or(1);
                 let snapped = eng.module.grid_snap_note(&eng.module.grids[grid_idx], note);
                 Some((
@@ -170,7 +170,7 @@ impl App {
                     pat_idx,
                     page,
                     col,
-                    self.grid_row.min(valid_steps - 1),
+                    self.grid.row.min(valid_steps - 1),
                     paint,
                     snapped,
                 ))
@@ -180,8 +180,8 @@ impl App {
             self.set_status("Create a GRID instrument first (or that step is outside the pattern)");
             return;
         };
-        self.grid_col = col;
-        self.grid_row = row;
+        self.grid.col = col;
+        self.grid.row = row;
         let (before, changed) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -194,7 +194,7 @@ impl App {
                 row,
                 note,
                 paint,
-                self.grid_paint_velocity,
+                self.grid.paint_velocity,
             );
             let changed = wrote
                 && before
@@ -225,13 +225,13 @@ impl App {
             let eng = self.lock();
             Self::grid_area_target(
                 &eng.module,
-                self.grid_index,
+                self.grid.index,
                 self.selected_order,
-                self.pattern_edit,
-                self.grid_page,
-                self.grid_col,
-                self.grid_row,
-                self.grid_sel,
+                self.pattern.edit,
+                self.grid.page,
+                self.grid.col,
+                self.grid.row,
+                self.grid.sel,
                 true,
             )
             .is_some_and(|t| {
@@ -260,11 +260,11 @@ impl App {
 
     /// Change the velocity level (1..=8) used when painting new GRID steps.
     pub fn grid_step_paint_velocity(&mut self, delta: i32) {
-        let next = (self.grid_paint_velocity as i32 + delta).clamp(1, 8) as u8;
-        if next == self.grid_paint_velocity {
+        let next = (self.grid.paint_velocity as i32 + delta).clamp(1, 8) as u8;
+        if next == self.grid.paint_velocity {
             self.set_status(format!("GRID paint velocity already {}/8", next));
         } else {
-            self.grid_paint_velocity = next;
+            self.grid.paint_velocity = next;
             self.set_status(format!("GRID paint velocity {}/8 for new steps", next));
         }
     }
@@ -276,13 +276,13 @@ impl App {
             let eng = self.lock();
             Self::grid_area_target(
                 &eng.module,
-                self.grid_index,
+                self.grid.index,
                 self.selected_order,
-                self.pattern_edit,
-                self.grid_page,
-                self.grid_col,
-                self.grid_row,
-                self.grid_sel,
+                self.pattern.edit,
+                self.grid.page,
+                self.grid.col,
+                self.grid.row,
+                self.grid.sel,
                 true,
             )
         };
@@ -380,13 +380,13 @@ impl App {
         let eng = self.lock();
         let target = Self::grid_area_target(
             &eng.module,
-            self.grid_index,
+            self.grid.index,
             self.selected_order,
-            self.pattern_edit,
-            self.grid_page,
-            self.grid_col,
-            self.grid_row,
-            self.grid_sel,
+            self.pattern.edit,
+            self.grid.page,
+            self.grid.col,
+            self.grid.row,
+            self.grid.sel,
             false,
         )?;
         drop(eng);
@@ -496,13 +496,13 @@ impl App {
             let eng = self.lock();
             Self::grid_area_target(
                 &eng.module,
-                self.grid_index,
+                self.grid.index,
                 self.selected_order,
-                self.pattern_edit,
-                self.grid_page,
-                self.grid_col,
-                self.grid_row,
-                self.grid_sel,
+                self.pattern.edit,
+                self.grid.page,
+                self.grid.col,
+                self.grid.row,
+                self.grid.sel,
                 false,
             )
         };
@@ -551,17 +551,17 @@ impl App {
             self.push_undo_labeled(t.pat_idx, &before, "GRID duplicate");
         }
         let end_step = t.step1.min(dst_valid - 1);
-        self.grid_page = dst_page;
-        self.grid_sel = Some(GridSelection {
+        self.grid.page = dst_page;
+        self.grid.sel = Some(GridSelection {
             anchor_col: t.col0,
             anchor_row: t.step0,
             col: t.col1,
             row: end_step,
         });
-        self.grid_col = t.col0;
-        self.grid_row = t.step0;
+        self.grid.col = t.col0;
+        self.grid.row = t.step0;
         self.grid_ensure_col_scroll(t.col0, t.total_cols);
-        self.grid_note_latch = false;
+        self.grid.note_latch = false;
         self.set_status(format!(
             "Duplicated GRID block to page {} ({} col x {} steps)",
             dst_page + 1,
@@ -580,13 +580,13 @@ impl App {
             let eng = self.lock();
             Self::grid_area_target(
                 &eng.module,
-                self.grid_index,
+                self.grid.index,
                 self.selected_order,
-                self.pattern_edit,
-                self.grid_page,
-                self.grid_col,
-                self.grid_row,
-                self.grid_sel,
+                self.pattern.edit,
+                self.grid.page,
+                self.grid.col,
+                self.grid.row,
+                self.grid.sel,
                 false,
             )
         };
@@ -612,7 +612,7 @@ impl App {
             active: 0,
             message: String::new(),
         }));
-        self.grid_note_latch = false;
+        self.grid.note_latch = false;
         self.set_status(
             "GRID Generator: Up/Down field  Left/Right adjust  Enter apply  Esc cancel",
         );
@@ -732,10 +732,10 @@ impl App {
         let pages = {
             let eng = self.lock();
             let (_, rows) =
-                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
             crate::grid::page_count(rows)
         };
-        self.grid_page = page.min(pages.saturating_sub(1));
+        self.grid.page = page.min(pages.saturating_sub(1));
         self.play_grid_preview_inner(true);
     }
 
@@ -744,12 +744,12 @@ impl App {
         self.clear_live_record_state();
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).map(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).map(|grid_idx| {
                 let grid = &eng.module.grids[grid_idx];
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages.saturating_sub(1));
+                let page = self.grid.page.min(pages.saturating_sub(1));
                 let multipage = !page_only && self.grid_multipage_step_active(&eng.module);
                 let (start, end) = if multipage {
                     // STEP multi-page overview plays page columns one after
@@ -784,7 +784,7 @@ impl App {
         eng.stop();
         eng.play_grid_preview(pat_idx, start, end, base, end_ch);
         drop(eng);
-        self.grid_page = page;
+        self.grid.page = page;
         if multipage {
             self.set_status(format!(
                 "GRID '{}' preview: all {} pages (rows {:02X}-{:02X}), CH{:02}-CH{:02} only",

@@ -120,26 +120,26 @@ fn new_module_and_folder_navigation_reset_popups_and_skip_unreadable_songs() {
 
     // Ctrl+N on a song with an open GRID palette popup and pattern menu.
     let mut app = make_app(build_demo_song());
-    app.grid_palette_popup = Some(GridPalettePopup {
+    app.grid.palette_popup = Some(GridPalettePopup {
         x: 10,
         y: 10,
         hover: None,
     });
-    app.pattern_menu_open = true;
-    app.pattern_menu_marks.push(0);
-    app.num_edit = None;
-    app.selected_field = Some(NumField::SmpVolume);
+    app.pattern.menu_open = true;
+    app.pattern.menu_marks.push(0);
+    app.instrument.num_edit = None;
+    app.instrument.selected_field = Some(NumField::SmpVolume);
     app.push_module_undo("edit");
     assert!(app.can_undo());
     app.new_module();
     assert!(
-        app.grid_palette_popup.is_none(),
+        app.grid.palette_popup.is_none(),
         "Ctrl+N must close the GRID palette popup"
     );
-    assert!(app.grid_note_picker.is_none());
-    assert!(!app.pattern_menu_open, "Ctrl+N must close the pattern menu");
-    assert!(app.pattern_menu_marks.is_empty());
-    assert!(app.selected_field.is_none());
+    assert!(app.grid.note_picker.is_none());
+    assert!(!app.pattern.menu_open, "Ctrl+N must close the pattern menu");
+    assert!(app.pattern.menu_marks.is_empty());
+    assert!(app.instrument.selected_field.is_none());
     assert!(!app.can_undo());
     assert!(app.dialog.is_none());
 
@@ -225,10 +225,19 @@ fn open_dialog_lists_and_loads_s3m_and_it() {
         assert_eq!(eng.module.channels, 2);
         assert_eq!(eng.module.patterns[0].get(0, 0, 2).note, 49);
         assert_eq!(eng.module.instruments[0].samples[0].data.frames(), 32);
-        assert_eq!(eng.module.path.as_deref(), Some(path.as_path()));
+        assert_eq!(
+            eng.module.path, None,
+            "imported songs are promoted to an unsaved native project"
+        );
     }
+    assert_eq!(app.imported_from.as_deref(), Some(path.as_path()));
     // Song Info shows the source format.
-    assert!(render::source_format_label(&app.engine.lock().unwrap().module).contains("S3M"));
+    {
+        let eng = app.engine.lock().unwrap();
+        assert!(
+            render::source_format_label(&eng.module, app.imported_from.as_deref()).contains("S3M")
+        );
+    }
 
     // A corrupt IT shows an error dialog instead of loading.
     app.load_module_from(&dir.join("other.IT"));

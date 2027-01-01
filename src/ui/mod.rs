@@ -301,7 +301,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             }
             "sidkit" | "sid-kit" | "grid-sid" | "gridsid" => {
                 app.screen = Screen::Grid;
-                app.grid_setup_mode = true;
+                app.grid.setup_mode = true;
                 app.open_grid_sid_picker();
             }
             "midi" | "midiexport" | "midi-export" => {

@@ -529,7 +529,7 @@ pub(crate) fn build_pattern(
             let fx = convert_effect(flavor, src.cmd, src.param, mem, notes);
             let mut cell = Cell {
                 note: src.note,
-                instrument: src.instrument,
+                instrument: src.instrument as u16,
                 volume: src.volume,
                 effect: fx.effect,
                 param: fx.param,
@@ -655,8 +655,8 @@ pub(crate) fn read_orders(raw: &[u8]) -> Vec<u16> {
 
 /// XM-friendly channel count: at least 2 and even (FT2 only edits even counts).
 pub(crate) fn xm_channel_count(used: usize) -> usize {
-    let c = used.clamp(2, MAX_CHANNELS);
-    (c + (c & 1)).min(MAX_CHANNELS)
+    let c = used.max(2);
+    c + (c & 1)
 }
 
 // ---------------------------------------------------------------------------
@@ -866,7 +866,7 @@ pub fn parse_s3m_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
     let master_vol = data[0x33];
     let pan_flag = data[0x35];
     let chan_settings: [u8; 32] = data[0x40..0x60].try_into().expect("32 bytes");
-    if ins_num > 255 || pat_num > 256 || ord_num > 256 {
+    if ins_num > 255 || pat_num > MAX_PATTERNS || ord_num > 256 {
         return format_err("S3M header counts out of range");
     }
     let signed = ffi == 1;
@@ -993,7 +993,7 @@ pub fn parse_s3m_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
     let mut module = Module::new(channels);
     module.playback_profile = PlaybackProfile::S3m;
     if ins_num > MAX_INSTRUMENTS {
-        notes.add("instruments beyond 128 were dropped");
+        notes.add("instruments beyond 255 were dropped");
     }
     for (i, &ptr) in ins_ptrs.iter().enumerate().take(MAX_INSTRUMENTS) {
         if ptr == 0 {

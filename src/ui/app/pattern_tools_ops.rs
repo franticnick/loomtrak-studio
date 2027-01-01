@@ -12,7 +12,8 @@ impl App {
             let pat_idx = self.current_pattern_index(&eng.module);
             let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
             let sel_h = self
-                .pattern_sel
+                .pattern
+                .sel
                 .map(|s| {
                     let (r0, r1, _, _) = s.bounds();
                     r1.saturating_sub(r0) + 1
@@ -21,7 +22,7 @@ impl App {
             (rows, sel_h)
         };
         let echo_offset = selection_height.max(1).min(rows.saturating_sub(1).max(1));
-        let mut state = PatternToolsState::new(rows, echo_offset, self.last_pattern_tool);
+        let mut state = PatternToolsState::new(rows, echo_offset, self.pattern.last_tool);
         state.echo_offset = echo_offset;
         self.dialog = Some(Dialog::PatternTools(state));
         self.set_status("Pattern Tools: Up/Down tool  Tab control  Left/Right adjust  Enter apply");
@@ -32,7 +33,7 @@ impl App {
             st.select_tool(idx);
         }
         if let Some(Dialog::PatternTools(st)) = self.dialog.as_ref() {
-            self.last_pattern_tool = st.tool_index;
+            self.pattern.last_tool = st.tool_index;
         }
     }
 
@@ -84,7 +85,7 @@ impl App {
         if kind == ToolKind::LogInterpolate {
             return self.interpolate_selection_result(true);
         }
-        let Some(sel) = self.pattern_sel else {
+        let Some(sel) = self.pattern.sel else {
             return Err("Select a block first (Shift+Arrows), then apply".into());
         };
         let (r0, r1, c0, c1) = sel.bounds();
@@ -322,5 +323,22 @@ impl App {
             }
             ToolKind::LogInterpolate => unreachable!(),
         }
+    }
+}
+
+impl App {
+    pub(crate) fn handle_pattern_tools_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenPatternTools => self.open_pattern_tools(),
+            Action::PatternToolSelect(idx) => self.pattern_tools_select(idx),
+            Action::PatternToolStep(param, delta) => self.pattern_tools_step(param, delta),
+            Action::PatternToolApply => self.pattern_tools_apply(),
+            Action::PatternToolCancel => {
+                self.dialog = None;
+                self.set_status("Pattern Tools closed");
+            }
+            other => return Err(other),
+        }
+        Ok(())
     }
 }

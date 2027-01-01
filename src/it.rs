@@ -36,9 +36,9 @@
 //!   stereo PCM. Sustain loops are used as the normal loop when there is no
 //!   normal loop (they then loop after key-off as well).
 //! * **Channels.** Only channels that carry pattern data are kept, compacted
-//!   in order; more than 32 used channels keeps the first 32. Disabled
-//!   (muted) channels are dropped. Channel panning is applied as described in
-//!   `s3m.rs`; surround becomes centre.
+//!   in order (up to IT's 64 channel slots); disabled (muted) channels are
+//!   dropped. Channel panning is applied as described in `s3m.rs`; surround
+//!   becomes centre.
 //! * **Volume column.** Volume, fine/normal volume slides, panning and
 //!   vibrato depth map to XM volume-column commands; pitch slides and tone
 //!   portamento move to the effect column when it is free (tone portamento
@@ -940,7 +940,7 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
     let pat_ptrs = read_ptrs(pat_num, "pattern pointers")?;
 
     // ---- Instruments & referenced samples ----------------------------------
-    // Only decode samples that can actually survive MAX_INSTRUMENTS (128) and
+    // Only decode samples that can actually survive MAX_INSTRUMENTS (255) and
     // MAX_SAMPLES_PER_INSTRUMENT (16) truncation, avoiding OOM bombs on files
     // that declare up to 4000 long/compressed samples.
     let mut instruments: Vec<(Instrument, bool)> = Vec::new();
@@ -959,7 +959,7 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
         };
     if use_instruments {
         if ins_num > MAX_INSTRUMENTS {
-            notes.add("instruments beyond 128 were dropped");
+            notes.add("instruments beyond 255 were dropped");
         }
         let mut parsed_ins: Vec<Option<ItInstrument>> =
             Vec::with_capacity(ins_num.min(MAX_INSTRUMENTS));
@@ -1006,7 +1006,7 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
         }
     } else {
         if smp_num > MAX_INSTRUMENTS {
-            notes.add("instruments beyond 128 were dropped");
+            notes.add("instruments beyond 255 were dropped");
         }
         for idx in 0..smp_num.min(MAX_INSTRUMENTS) {
             ensure_sample(idx, &mut decoded_samples, &mut notes)?;
@@ -1029,7 +1029,7 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
     let max_order_pat = orders.iter().map(|&o| o as usize + 1).max().unwrap_or(0);
     let pattern_count = pat_num.max(max_order_pat).clamp(1, MAX_PATTERNS);
     if pat_num > MAX_PATTERNS {
-        notes.add("patterns beyond 256 were dropped");
+        notes.add("patterns beyond 512 were dropped");
     }
 
     // ---- Channel usage (first pass) ----------------------------------------
@@ -1047,10 +1047,6 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
         if chan_pan[ch] & 0x80 != 0 {
             notes.add("pattern data on disabled (muted) channels was dropped");
             continue;
-        }
-        if src_channels.len() == MAX_CHANNELS {
-            notes.add("more than 32 used channels: only the first 32 were kept");
-            break;
         }
         src_channels.push(ch);
     }
@@ -1092,7 +1088,7 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
             let instrument = match c.instrument {
                 Some(i) if (i as usize) <= MAX_INSTRUMENTS => i,
                 Some(_) => {
-                    notes.add("instrument numbers above 128 were dropped");
+                    notes.add("instrument numbers above 255 were dropped");
                     0
                 }
                 None => 0,

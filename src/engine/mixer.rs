@@ -6,6 +6,7 @@ impl Engine {
     /// Mix the active channels and previews into un-limited stereo samples
     /// (already multiplied by the user master gain).
     pub(super) fn mix_frame(&mut self) -> (f32, f32) {
+        self.ensure_channel_state();
         let preview_grid_only = self.preview_grid_only;
         let preview_range = if preview_grid_only {
             self.preview_grid_channels
@@ -40,9 +41,16 @@ impl Engine {
                 chan_eq,
                 bus_send_l,
                 bus_send_r,
+                mix_duck_mul: duck_mul,
+                mix_auto_vals: auto_vals,
+                mix_filter_cut: filter_cut,
+                mix_hpf_cut: hpf_cut,
+                mix_chan_l: chan_l,
+                mix_chan_r: chan_r,
+                mix_chan_vis: chan_vis,
                 ..
             } = self;
-            let ch_count = module.channels.min(INTERNAL_CHANNELS);
+            let ch_count = module.channels.max(1);
             let mut out_l = 0.0f32;
             let mut out_r = 0.0f32;
             let any_solo = solo.iter().take(ch_count).any(|&s| s);
@@ -50,7 +58,9 @@ impl Engine {
             // Sidechain ducking: note-on triggers on a source channel reset
             // the target's envelope to `1 - depth`, then it recovers
             // exponentially with the configured release time.
-            let mut duck_mul = [1.0f32; MAX_CHANNELS];
+            for v in duck_mul.iter_mut().take(ch_count) {
+                *v = 1.0;
+            }
             if module
                 .channel_duck
                 .iter()
@@ -63,8 +73,8 @@ impl Engine {
                     if let Some(src) = cfg.source_channel(ch_count) {
                         if cfg.depth > 0 {
                             let serial = channels[src].note_serial;
-                            if duck_seen_src[i] != src as u8 {
-                                duck_seen_src[i] = src as u8;
+                            if duck_seen_src[i] != src {
+                                duck_seen_src[i] = src;
                                 duck_seen[i] = serial;
                                 duck_env[i] = 1.0;
                             }
@@ -91,10 +101,12 @@ impl Engine {
 
             // Song-timeline automation: interpolate each lane at the current
             // fractional song row and cache the values per channel/param.
-            let mut auto_vals = [[None::<f32>; 5]; MAX_CHANNELS];
+            for v in auto_vals.iter_mut().take(ch_count) {
+                *v = [None; 5];
+            }
             if !module.automation.is_empty() {
                 for lane in &module.automation {
-                    let ch = lane.channel as usize;
+                    let ch = lane.channel;
                     if ch >= ch_count {
                         continue;
                     }
@@ -103,8 +115,12 @@ impl Engine {
                     }
                 }
             }
-            let mut filter_cut = [None::<f32>; MAX_CHANNELS];
-            let mut hpf_cut = [None::<f32>; MAX_CHANNELS];
+            for v in filter_cut.iter_mut().take(ch_count) {
+                *v = None;
+            }
+            for v in hpf_cut.iter_mut().take(ch_count) {
+                *v = None;
+            }
             for i in 0..ch_count {
                 let base = module.channel_filter[i].min(100) as f32;
                 let auto = auto_vals[i][2].unwrap_or(100.0);
@@ -121,9 +137,15 @@ impl Engine {
                 }
             }
 
-            let mut chan_l = [0.0f32; INTERNAL_CHANNELS];
-            let mut chan_r = [0.0f32; INTERNAL_CHANNELS];
-            let mut chan_vis = [0.0f32; INTERNAL_CHANNELS];
+            for v in chan_l.iter_mut().take(ch_count) {
+                *v = 0.0;
+            }
+            for v in chan_r.iter_mut().take(ch_count) {
+                *v = 0.0;
+            }
+            for v in chan_vis.iter_mut().take(ch_count) {
+                *v = 0.0;
+            }
 
             for i in 0..ch_count {
                 let audible = if preview_grid_only {
@@ -857,6 +879,7 @@ impl Engine {
     }
 
     fn render_inner(&mut self, out: &mut [f32], stop_on_end: bool) -> usize {
+        self.ensure_channel_state();
         let frames = out.len() / 2;
         if frames == 0 {
             return 0;
@@ -917,8 +940,8 @@ impl Engine {
             self.publish_telemetry();
             return frames;
         }
-        self.peak_l = [0.0; MAX_CHANNELS];
-        self.peak_r = [0.0; MAX_CHANNELS];
+        self.peak_l.fill(0.0);
+        self.peak_r.fill(0.0);
         let mut block_peak = 0.0f32;
         let mut rendered = frames;
         for f in 0..frames {
@@ -975,7 +998,7 @@ impl Engine {
                 self.vis.push_output(l, r);
             }
         }
-        for i in 0..MAX_CHANNELS {
+        for i in 0..self.vu_l.len() {
             self.vu_l[i] = self.vu_l[i] * 0.78 + self.peak_l[i] * 0.22;
             self.vu_r[i] = self.vu_r[i] * 0.78 + self.peak_r[i] * 0.22;
         }
@@ -985,7 +1008,7 @@ impl Engine {
     }
 
     pub(super) fn decay_vu(&mut self) {
-        for i in 0..MAX_CHANNELS {
+        for i in 0..self.vu_l.len() {
             self.vu_l[i] *= 0.8;
             self.vu_r[i] *= 0.8;
         }

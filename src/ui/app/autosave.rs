@@ -50,7 +50,7 @@ impl App {
         self.autosave_pending_serial = Some(serial);
         // The song file this work belongs to, so a recovery can save back
         // to it instead of asking for a new name.
-        let original = module.path.clone();
+        let original = module.path.clone().or_else(|| self.imported_from.clone());
         self.autosave_write = Some(std::thread::spawn(move || {
             let bytes = crate::project::encode_project(&module).map_err(|e| e.to_string())?;
             // Update/clear the sidecar path BEFORE atomically replacing the
@@ -264,6 +264,7 @@ impl App {
                     eng.stop();
                     eng.set_module(module);
                 }
+                self.imported_from = None;
                 self.reset_song_edit_state();
                 self.clamp_all();
                 self.refresh_song_folder_nav();

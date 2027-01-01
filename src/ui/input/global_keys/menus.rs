@@ -5,7 +5,7 @@ use super::*;
 impl App {
     /// Navigate/close the Pattern picker when it is open.
     pub(super) fn handle_pattern_menu_key(&mut self, key: Key, shift: bool, ctrl: bool) -> bool {
-        if self.pattern_menu_open && self.dialog.is_none() && self.context_help.is_none() {
+        if self.pattern.menu_open && self.dialog.is_none() && self.help.overlay.is_none() {
             match key {
                 Key::Escape => {
                     self.close_pattern_menu();
@@ -41,7 +41,7 @@ impl App {
                     return true;
                 }
                 Key::Space if !ctrl && !shift => {
-                    if let Some(idx) = self.pattern_menu_hover {
+                    if let Some(idx) = self.pattern.menu_hover {
                         self.pattern_menu_toggle_mark(idx);
                     }
                     return true;
@@ -167,32 +167,32 @@ impl App {
 
     /// Navigate/close the arranger slot popup.
     pub(super) fn handle_arranger_popup_keys(&mut self, key: Key) -> bool {
-        if self.arr_slot_menu.is_some() {
+        if self.arranger.slot_menu.is_some() {
             let count = ARR_SLOT_MENU_COUNT;
             match key {
                 Key::Escape => {
-                    self.arr_slot_menu = None;
-                    self.arr_slot_menu_hover = None;
+                    self.arranger.slot_menu = None;
+                    self.arranger.slot_menu_hover = None;
                     return true;
                 }
                 Key::Up | Key::Down => {
-                    let cur = self.arr_slot_menu_hover.unwrap_or(0).min(count - 1);
+                    let cur = self.arranger.slot_menu_hover.unwrap_or(0).min(count - 1);
                     let next = if key == Key::Up {
                         (cur + count - 1) % count
                     } else {
                         (cur + 1) % count
                     };
-                    self.arr_slot_menu_hover = Some(next);
+                    self.arranger.slot_menu_hover = Some(next);
                     return true;
                 }
                 Key::Enter => {
-                    let idx = self.arr_slot_menu_hover.unwrap_or(0);
+                    let idx = self.arranger.slot_menu_hover.unwrap_or(0);
                     self.run_arranger_slot_menu_action(idx);
                     return true;
                 }
                 _ => {
-                    self.arr_slot_menu = None;
-                    self.arr_slot_menu_hover = None;
+                    self.arranger.slot_menu = None;
+                    self.arranger.slot_menu_hover = None;
                 }
             }
         }
@@ -201,35 +201,36 @@ impl App {
 
     /// Navigate/close the Pattern chord type menu.
     pub(super) fn handle_chord_type_menu_key(&mut self, key: Key) -> bool {
-        if self.chord_type_menu_open {
+        if self.pattern.chord_type_menu_open {
             let count = CHORD_TYPES.len();
             match key {
                 Key::Escape => {
-                    self.chord_type_menu_open = false;
-                    self.chord_type_menu_hover = None;
+                    self.pattern.chord_type_menu_open = false;
+                    self.pattern.chord_type_menu_hover = None;
                     return true;
                 }
                 Key::Up | Key::Down => {
                     let cur = self
+                        .pattern
                         .chord_type_menu_hover
-                        .unwrap_or(self.chord_type.min(count.saturating_sub(1)));
+                        .unwrap_or(self.pattern.chord_type.min(count.saturating_sub(1)));
                     let next = if key == Key::Up {
                         (cur + count.saturating_sub(1)) % count.max(1)
                     } else {
                         (cur + 1) % count.max(1)
                     };
-                    self.chord_type_menu_hover = Some(next);
+                    self.pattern.chord_type_menu_hover = Some(next);
                     return true;
                 }
                 Key::Enter => {
-                    if let Some(idx) = self.chord_type_menu_hover {
+                    if let Some(idx) = self.pattern.chord_type_menu_hover {
                         self.execute_action(Action::ChordTypeSelect(idx));
                     }
                     return true;
                 }
                 _ => {
-                    self.chord_type_menu_open = false;
-                    self.chord_type_menu_hover = None;
+                    self.pattern.chord_type_menu_open = false;
+                    self.pattern.chord_type_menu_hover = None;
                 }
             }
         }
@@ -251,7 +252,7 @@ impl App {
             && !shift
             && !ctrl
             && self.instrument_list_focus
-            && self.selected_field.is_none()
+            && self.instrument.selected_field.is_none()
         {
             if self.selected_instrument_group.is_some() {
                 self.execute_action(Action::InstrumentGroupRemoveSelected);

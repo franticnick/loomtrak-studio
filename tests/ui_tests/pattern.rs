@@ -6,9 +6,9 @@ use super::*;
 fn pattern_note_entry_hex_editing_and_undo() {
     let mut app = make_app(Module::new(4));
     assert_eq!(app.octave, 4);
-    assert!(!app.edit_mode, "JAZZ/audition is the safe default");
+    assert!(!app.pattern.edit_mode, "JAZZ/audition is the safe default");
     app.handle_keys(&[Key::Space], false, true);
-    assert!(app.edit_mode);
+    assert!(app.pattern.edit_mode);
     // Z = C at the current octave -> C-4 (XM note byte 49).
     app.handle_keys(&[Key::Z], false, false);
     {
@@ -18,14 +18,14 @@ fn pattern_note_entry_hex_editing_and_undo() {
         assert_eq!(cell.instrument, 1);
         assert!(eng.module.modified);
     }
-    assert_eq!(app.cursor_row, 1);
+    assert_eq!(app.pattern.cursor_row, 1);
     // Q = upper-octave C -> C-5 (raw 61).
     app.handle_keys(&[Key::Q], false, false);
     {
         let eng = app.lock();
         assert_eq!(eng.module.patterns[0].get(1, 0, 4).note, 61);
     }
-    assert_eq!(app.cursor_row, 2);
+    assert_eq!(app.pattern.cursor_row, 2);
     // Undo twice, then redo once.
     app.handle_keys(&[Key::Z], false, true);
     app.handle_keys(&[Key::Z], false, true);
@@ -43,16 +43,16 @@ fn pattern_note_entry_hex_editing_and_undo() {
 
     // Move to row 0 and edit instrument / volume / effect columns.
     app.execute_action(Action::OrderSelect(0));
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
     // Right -> instrument tens, type 0, then 5 -> instrument 5.
     app.handle_keys(&[Key::Right, Key::Key0, Key::Key5], false, false);
-    // Right -> volume first char (cursor at low digit after typing? ensure exact).
-    app.cursor_pos = 3;
-    // Type '3' -> volume 0x30, then '7' -> 0x37 (55 decimal).
+    // Move to volume first char and type 3 then 7 -> volume 0x47.
+    app.pattern.cursor_pos = 3;
+    // Type '3' -> volume 0x40, then '7' -> 0x47.
     app.handle_keys(&[Key::Key3, Key::Key7], false, false);
-    app.cursor_pos = 5;
+    app.pattern.cursor_pos = 5;
     // F 0 6 -> set speed 6.
     app.handle_keys(&[Key::F, Key::Key0, Key::Key6], false, false);
     {
@@ -66,7 +66,7 @@ fn pattern_note_entry_hex_editing_and_undo() {
         assert_eq!(cell.effect_label(), ['F', '0', '6']);
     }
     // Volume command: move to first volume char and press D, then 2 => 0x62.
-    app.cursor_pos = 3;
+    app.pattern.cursor_pos = 3;
     app.handle_keys(&[Key::D, Key::NumPad2], false, false);
     {
         let eng = app.lock();
@@ -75,7 +75,7 @@ fn pattern_note_entry_hex_editing_and_undo() {
         assert_eq!(cell.volume_label(), ['D', '2']);
     }
     // Delete clears the cell.
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::Delete], false, false);
     {
         let eng = app.lock();
@@ -86,7 +86,7 @@ fn pattern_note_entry_hex_editing_and_undo() {
 #[test]
 fn note_off_and_octave_and_edit_mode() {
     let mut app = make_app(Module::new(4));
-    app.edit_mode = true;
+    app.pattern.edit_mode = true;
     // Octave down to 3 then Z = C-3 (raw 37).
     app.handle_keys(&[Key::LeftBracket, Key::Z], false, false);
     {
@@ -103,12 +103,12 @@ fn note_off_and_octave_and_edit_mode() {
     }
     // Toggle edit mode off with Ctrl+Space; note keys must not write.
     app.handle_keys(&[Key::Space], false, true);
-    assert!(!app.edit_mode);
+    assert!(!app.pattern.edit_mode);
     let before = app.lock().module.patterns[0].get(2, 0, 4);
     app.handle_keys(&[Key::Z], false, false);
     let after = app.lock().module.patterns[0].get(2, 0, 4);
     assert_eq!(before, after);
-    assert_eq!(app.cursor_row, 2);
+    assert_eq!(app.pattern.cursor_row, 2);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn new_pattern_opens_in_pattern_editor() {
     app.execute_action(Action::NewPattern);
     assert_eq!(app.screen, Screen::Pattern);
     assert_eq!(app.selected_order, 1);
-    assert_eq!(app.pattern_edit, None);
+    assert_eq!(app.pattern.edit, None);
     assert_eq!(app.lock().module.orders[1] as usize, new_idx);
     {
         let eng = app.lock();
@@ -134,7 +134,7 @@ fn new_pattern_opens_in_pattern_editor() {
     let new_idx = app.lock().module.patterns.len();
     app.execute_action(Action::NewPattern);
     assert_eq!(app.screen, Screen::Pattern);
-    assert_eq!(app.pattern_edit, None);
+    assert_eq!(app.pattern.edit, None);
     {
         let eng = app.lock();
         assert_eq!(app.current_pattern_index(&eng.module), new_idx);
@@ -142,10 +142,10 @@ fn new_pattern_opens_in_pattern_editor() {
 
     // Creating one while a detached (unreferenced) pattern is open replaces
     // the detached target with the newly created pattern/order.
-    app.pattern_edit = Some(0);
+    app.pattern.edit = Some(0);
     let new_idx = app.lock().module.patterns.len();
     app.execute_action(Action::NewPattern);
-    assert_eq!(app.pattern_edit, None);
+    assert_eq!(app.pattern.edit, None);
     {
         let eng = app.lock();
         assert_eq!(app.current_pattern_index(&eng.module), new_idx);
@@ -163,7 +163,7 @@ fn new_pattern_opens_in_pattern_editor() {
     assert_eq!(app.screen, Screen::Pattern);
     assert_eq!(app.lock().module.patterns.len(), 2);
     assert_eq!(app.lock().module.orders.len(), MAX_ORDERS);
-    assert_eq!(app.pattern_edit, Some(1));
+    assert_eq!(app.pattern.edit, Some(1));
     {
         let eng = app.lock();
         assert_eq!(app.current_pattern_index(&eng.module), 1);
@@ -181,12 +181,12 @@ fn numeric_field_typing_and_prompt_rename() {
         &mut app,
         Action::NumFieldSelect(NumField::SmpVolume)
     ));
-    assert_eq!(app.selected_field, Some(NumField::SmpVolume));
+    assert_eq!(app.instrument.selected_field, Some(NumField::SmpVolume));
     // Typing "48" sets volume 48.
     app.handle_keys(&[Key::Key4, Key::Key8], false, false);
     assert_eq!(app.lock().module.instruments[0].samples[0].volume, 48);
     app.handle_keys(&[Key::Enter], false, false);
-    assert!(app.selected_field.is_none());
+    assert!(app.instrument.selected_field.is_none());
     // Rename via prompt.
     app.execute_action(Action::RenameSample);
     assert!(matches!(app.dialog, Some(Dialog::Prompt { .. })));
@@ -224,8 +224,8 @@ fn pattern_view_follows_playing_order_and_row() {
     let mut app = App::new(engine, false, "test".into(), None);
     app.screen = Screen::Pattern;
     app.selected_order = 1;
-    app.cursor_row = 10;
-    app.scroll_row = 5;
+    app.pattern.cursor_row = 10;
+    app.pattern.scroll_row = 5;
 
     app.execute_action(Action::PlaySong);
     app.update_playback_follow();
@@ -233,9 +233,9 @@ fn pattern_view_follows_playing_order_and_row() {
         app.selected_order, 0,
         "view should jump to the playing order"
     );
-    assert_eq!(app.scroll_row, 0);
+    assert_eq!(app.pattern.scroll_row, 0);
     assert_eq!(
-        app.pattern_view_top, -17,
+        app.pattern.view_top, -17,
         "centered follow places row 0 at the center slot"
     );
 
@@ -246,10 +246,12 @@ fn pattern_view_follows_playing_order_and_row() {
     }
     app.update_playback_follow();
     assert_eq!(app.selected_order, 0);
-    assert_eq!(app.scroll_row, 8); // 25 - center row 17
-    assert_eq!(app.pattern_view_top, 8);
+    assert_eq!(app.pattern.scroll_row, 8); // 25 - center row 17
+    assert_eq!(app.pattern.view_top, 8);
     let play_row = app.lock().row;
-    assert!(play_row >= app.scroll_row && play_row < app.scroll_row + PAT_VISIBLE_ROWS);
+    assert!(
+        play_row >= app.pattern.scroll_row && play_row < app.pattern.scroll_row + PAT_VISIBLE_ROWS
+    );
 
     // Advance 9 more ticks: 39 to finish pattern 0 and 2 rows into order 1.
     {
@@ -263,15 +265,15 @@ fn pattern_view_follows_playing_order_and_row() {
         "view should follow into the next order"
     );
     assert_eq!(app.lock().row, 2);
-    assert_eq!(app.scroll_row, 0);
+    assert_eq!(app.pattern.scroll_row, 0);
     assert_eq!(
-        app.pattern_view_top, -15,
+        app.pattern.view_top, -15,
         "row 2 centered keeps the previous order rows above row 0"
     );
 
     // Ctrl+F toggles follow off; manual order selection then stays put.
     app.handle_keys(&[Key::F], false, true);
-    assert!(!app.follow_playback);
+    assert!(!app.pattern.follow_playback);
     app.execute_action(Action::OrderSelect(0));
     assert_eq!(app.selected_order, 0);
     {
@@ -284,7 +286,7 @@ fn pattern_view_follows_playing_order_and_row() {
         "follow is off, so the view stays on order 0"
     );
     app.handle_keys(&[Key::F], false, true);
-    assert!(app.follow_playback);
+    assert!(app.pattern.follow_playback);
     app.update_playback_follow();
     assert_eq!(
         app.selected_order, 1,
@@ -295,62 +297,62 @@ fn pattern_view_follows_playing_order_and_row() {
 #[test]
 fn edit_step_shortcuts_and_note_entry_spacing() {
     let mut app = make_app(Module::new(4));
-    app.edit_mode = true;
+    app.pattern.edit_mode = true;
     app.screen = Screen::Pattern;
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
 
     // Ctrl+4 sets an edit step of four rows.
     app.handle_keys(&[Key::Key4], false, true);
-    assert_eq!(app.edit_step, 4);
+    assert_eq!(app.pattern.edit_step, 4);
     app.handle_keys(&[Key::Z], false, false);
     assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).note, 49);
-    assert_eq!(app.cursor_row, 4);
+    assert_eq!(app.pattern.cursor_row, 4);
     app.handle_keys(&[Key::X], false, false);
     assert_eq!(app.lock().module.patterns[0].get(4, 0, 4).note, 51);
-    assert_eq!(app.cursor_row, 8);
+    assert_eq!(app.pattern.cursor_row, 8);
 
     // Note-off uses the same edit step.
     app.handle_keys(&[Key::Key1], false, false);
     assert_eq!(app.lock().module.patterns[0].get(8, 0, 4).note, NOTE_OFF);
-    assert_eq!(app.cursor_row, 12);
+    assert_eq!(app.pattern.cursor_row, 12);
 
     // Ctrl+0 stays on the current row for repeated overdubs.
     app.handle_keys(&[Key::Key0], false, true);
-    assert_eq!(app.edit_step, 0);
-    app.cursor_row = 0;
+    assert_eq!(app.pattern.edit_step, 0);
+    app.pattern.cursor_row = 0;
     app.handle_keys(&[Key::Z], false, false);
     app.handle_keys(&[Key::X], false, false);
-    assert_eq!(app.cursor_row, 0);
+    assert_eq!(app.pattern.cursor_row, 0);
     assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).note, 51);
 
     // Ctrl+= / Ctrl+- step the edit step up and down, clamped to 0..=MAX.
     app.handle_keys(&[Key::Equal], false, true);
-    assert_eq!(app.edit_step, 1);
+    assert_eq!(app.pattern.edit_step, 1);
     app.handle_keys(&[Key::Minus], false, true);
     app.handle_keys(&[Key::Minus], false, true);
-    assert_eq!(app.edit_step, 0);
+    assert_eq!(app.pattern.edit_step, 0);
     app.handle_keys(&[Key::Equal], false, true);
     app.handle_keys(&[Key::Equal], false, true);
-    assert_eq!(app.edit_step, 2);
+    assert_eq!(app.pattern.edit_step, 2);
     for _ in 0..200 {
         app.handle_keys(&[Key::Equal], false, true);
     }
-    assert_eq!(app.edit_step, MAX_EDIT_STEP);
+    assert_eq!(app.pattern.edit_step, MAX_EDIT_STEP);
 
     // MIDI step entry advances by the same edit step from the cursor row.
     app.set_edit_step(4);
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 1;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
     app.handle_midi_event(MidiEvent::NoteOn {
         channel: 0,
         note: 64,
         velocity: 100,
     });
     assert_eq!(app.lock().module.patterns[0].get(0, 1, 4).note, 53); // E-4
-    assert_eq!(app.cursor_row, 4);
+    assert_eq!(app.pattern.cursor_row, 4);
     app.handle_midi_event(MidiEvent::NoteOff {
         channel: 0,
         note: 64,
@@ -360,7 +362,7 @@ fn edit_step_shortcuts_and_note_entry_spacing() {
 #[test]
 fn insert_and_delete_pattern_row_shortcuts() {
     let mut app = make_app(Module::new(4));
-    app.edit_mode = true;
+    app.pattern.edit_mode = true;
     {
         let mut eng = app.lock();
         let pat = &mut eng.module.patterns[0];
@@ -387,9 +389,9 @@ fn insert_and_delete_pattern_row_shortcuts() {
             },
         );
     }
-    app.cursor_row = 1;
+    app.pattern.cursor_row = 1;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
 
     // Insert pushes rows down in the cursor channel only.
     app.handle_keys(&[Key::Insert], false, false);
@@ -407,7 +409,7 @@ fn insert_and_delete_pattern_row_shortcuts() {
     assert_eq!(app.lock().module.patterns[0].get(1, 0, 4).note, 50);
 
     // Shift+Delete removes the row and pulls rows below up.
-    app.cursor_row = 1;
+    app.pattern.cursor_row = 1;
     app.cursor_channel = 0;
     app.handle_keys(&[Key::Delete], true, false);
     {
@@ -421,7 +423,7 @@ fn insert_and_delete_pattern_row_shortcuts() {
     }
 
     // Both line operations require EDIT mode.
-    app.edit_mode = false;
+    app.pattern.edit_mode = false;
     let before = app.lock().module.patterns[0].clone();
     app.handle_keys(&[Key::Insert], false, false);
     app.handle_keys(&[Key::Delete], true, false);
@@ -474,11 +476,11 @@ fn track_copy_paste_and_copy_scopes() {
 
     // Ctrl+Shift+C copies the whole current track, regardless of cursor row.
     app.cursor_channel = 0;
-    app.cursor_row = 30;
-    app.cursor_pos = 0;
+    app.pattern.cursor_row = 30;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::C], true, true);
     {
-        let clip = app.pattern_clip.as_ref().expect("track copied");
+        let clip = app.pattern.clip.as_ref().expect("track copied");
         assert_eq!(clip.rows, 64);
         assert_eq!(clip.cols, 1);
         assert_eq!(clip.scope, CopyScope::All);
@@ -502,7 +504,7 @@ fn track_copy_paste_and_copy_scopes() {
         );
     }
     app.cursor_channel = 1;
-    app.cursor_row = 20;
+    app.pattern.cursor_row = 20;
     app.handle_keys(&[Key::V], true, true);
     {
         let eng = app.lock();
@@ -518,9 +520,9 @@ fn track_copy_paste_and_copy_scopes() {
         assert_eq!(pat.get(63, 1, 4).note, 60);
         assert!(pat.get(10, 1, 4).is_empty());
     }
-    assert_eq!(app.cursor_row, 0);
+    assert_eq!(app.pattern.cursor_row, 0);
     assert_eq!(app.cursor_channel, 1);
-    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 63, 1, 1));
+    assert_eq!(app.pattern.sel.unwrap().bounds(), (0, 63, 1, 1));
 
     // Undo restores the destination track, including overwritten blank rows.
     app.handle_keys(&[Key::Z], false, true);
@@ -532,14 +534,14 @@ fn track_copy_paste_and_copy_scopes() {
 
     // Copy scope cycle: ALL -> NOTE+INS -> NOTE -> ALL.
     app.handle_keys(&[Key::F], true, true);
-    assert_eq!(app.copy_scope, CopyScope::NoteIns);
+    assert_eq!(app.pattern.copy_scope, CopyScope::NoteIns);
     app.cursor_channel = 0;
     app.handle_keys(&[Key::C], true, true);
-    assert_eq!(app.pattern_clip.as_ref().unwrap().scope, CopyScope::NoteIns);
+    assert_eq!(app.pattern.clip.as_ref().unwrap().scope, CopyScope::NoteIns);
     // The scope captured with the copy is used by a later paste even if the
     // current scope setting is cycled in between.
     app.handle_keys(&[Key::F], true, true);
-    assert_eq!(app.copy_scope, CopyScope::NoteOnly);
+    assert_eq!(app.pattern.copy_scope, CopyScope::NoteOnly);
     {
         let mut eng = app.lock();
         let pat = &mut eng.module.patterns[0];
@@ -571,7 +573,7 @@ fn track_copy_paste_and_copy_scopes() {
         );
     }
     app.cursor_channel = 2;
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.handle_keys(&[Key::V], true, true);
     {
         let eng = app.lock();
@@ -606,9 +608,9 @@ fn track_copy_paste_and_copy_scopes() {
         );
     }
     app.cursor_channel = 0;
-    app.cursor_row = 0;
-    app.cursor_pos = 0;
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.cursor_row = 0;
+    app.pattern.cursor_pos = 0;
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 0,
         row: 0,
@@ -616,12 +618,12 @@ fn track_copy_paste_and_copy_scopes() {
     });
     app.handle_keys(&[Key::C], false, true);
     assert_eq!(
-        app.pattern_clip.as_ref().unwrap().scope,
+        app.pattern.clip.as_ref().unwrap().scope,
         CopyScope::NoteOnly
     );
     app.cursor_channel = 3;
-    app.cursor_row = 0;
-    app.pattern_sel = None;
+    app.pattern.cursor_row = 0;
+    app.pattern.sel = None;
     app.handle_keys(&[Key::V], false, true);
     {
         let eng = app.lock();
@@ -634,7 +636,7 @@ fn track_copy_paste_and_copy_scopes() {
     }
 
     // Cut in NOTE-only scope clears only the note field.
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 3,
         row: 0,
@@ -654,10 +656,10 @@ fn track_copy_paste_and_copy_scopes() {
 
     // Cycle back to ALL and verify whole-track cut clears the entire channel.
     app.handle_keys(&[Key::F], true, true);
-    assert_eq!(app.copy_scope, CopyScope::All);
+    assert_eq!(app.pattern.copy_scope, CopyScope::All);
     app.cursor_channel = 3;
     app.handle_keys(&[Key::X], true, true);
-    assert_eq!(app.pattern_clip.as_ref().unwrap().scope, CopyScope::All);
+    assert_eq!(app.pattern.clip.as_ref().unwrap().scope, CopyScope::All);
     assert!(app.lock().module.patterns[0].get(0, 3, 4).is_empty());
     app.handle_keys(&[Key::Z], false, true);
     {
@@ -694,7 +696,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
     }
 
     // Fill Down tiles rows 0..=1 (note then rest) down to the pattern end.
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 0,
         row: 1,
@@ -734,7 +736,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
             );
         }
     }
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 0,
         row: 3,
@@ -753,7 +755,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
     }
 
     // Fade out channel 1, fade in channel 2 over rows 0..=3.
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 1,
         row: 3,
@@ -762,7 +764,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
     app.open_pattern_tools();
     app.pattern_tools_select(2); // FADE OUT
     app.pattern_tools_apply();
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 2,
         row: 3,
@@ -797,7 +799,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
             },
         );
     }
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 3,
         row: 0,
@@ -832,7 +834,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
         bot.volume = 0x20; // volume 16
         pat.set(4, 2, 4, bot);
     }
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 2,
         row: 4,
@@ -850,7 +852,7 @@ fn pattern_tools_fill_reverse_fade_echo_and_log_interp() {
     }
 
     // Apply without a selection reports an inline error and keeps the dialog.
-    app.pattern_sel = None;
+    app.pattern.sel = None;
     app.open_pattern_tools();
     app.pattern_tools_apply();
     match &app.dialog {
@@ -870,61 +872,61 @@ fn pattern_wrap_step_entry_crosses_into_next_order() {
     m.orders = vec![0, 1];
     let engine = Arc::new(Mutex::new(Engine::new(m, 44100)));
     let mut app = App::new(engine, false, "test".into(), None);
-    app.edit_mode = true;
+    app.pattern.edit_mode = true;
     app.screen = Screen::Pattern;
-    app.cursor_row = 3;
+    app.pattern.cursor_row = 3;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
 
     // Default: wraps within the current pattern.
     app.handle_keys(&[Key::Z], false, false);
     assert_eq!(app.lock().module.patterns[0].get(3, 0, 2).note, 49);
     assert_eq!(app.selected_order, 0);
-    assert_eq!(app.cursor_row, 0);
+    assert_eq!(app.pattern.cursor_row, 0);
 
     // Ctrl+W enables next-order wrap.
     app.handle_keys(&[Key::W], false, true);
-    assert!(app.pattern_wrap_next);
+    assert!(app.pattern.wrap_next);
     app.selected_order = 0;
-    app.cursor_row = 3;
-    app.cursor_pos = 0;
+    app.pattern.cursor_row = 3;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::X], false, false); // D-4 at row 3, then next order row 0
     assert_eq!(app.lock().module.patterns[0].get(3, 0, 2).note, 51);
     assert_eq!(app.selected_order, 1);
-    assert_eq!(app.cursor_row, 0);
+    assert_eq!(app.pattern.cursor_row, 0);
 
     // Overshooting with edit step 2 lands one row into the next pattern.
     app.set_edit_step(2);
     app.selected_order = 0;
-    app.cursor_row = 3;
-    app.cursor_pos = 0;
+    app.pattern.cursor_row = 3;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::E], false, false); // E-4
     assert_eq!(app.selected_order, 1);
-    assert_eq!(app.cursor_row, 1);
+    assert_eq!(app.pattern.cursor_row, 1);
 
     // At the last order there is nowhere next, so it wraps in place.
     app.set_edit_step(1);
     app.selected_order = 1;
-    app.cursor_row = 3;
-    app.cursor_pos = 0;
+    app.pattern.cursor_row = 3;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::Z], false, false);
     assert_eq!(app.selected_order, 1);
-    assert_eq!(app.cursor_row, 0);
+    assert_eq!(app.pattern.cursor_row, 0);
 }
 
 #[test]
 fn chord_mode_spreads_notes_and_live_recording() {
     let mut app = make_app(Module::new(4));
-    app.edit_mode = true;
+    app.pattern.edit_mode = true;
     app.screen = Screen::Pattern;
     app.octave = 4;
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
 
     // Ctrl+H enables chord mode (default MAJOR: root, +4, +7).
     app.handle_keys(&[Key::H], false, true);
-    assert!(app.chord_mode);
+    assert!(app.pattern.chord_mode);
     assert_eq!(app.chord_name(), "MAJOR");
     app.handle_keys(&[Key::Z], false, false); // C-4 -> C-4 E-4 G-4
     {
@@ -950,9 +952,9 @@ fn chord_mode_spreads_notes_and_live_recording() {
     // Ctrl+Shift+H cycles chord type; starting on channel 1 uses 1..=3.
     app.handle_keys(&[Key::H], true, true);
     assert_eq!(app.chord_name(), "MINOR");
-    app.cursor_row = 2;
+    app.pattern.cursor_row = 2;
     app.cursor_channel = 1;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
     app.handle_keys(&[Key::Z], false, false);
     {
         let eng = app.lock();
@@ -971,8 +973,8 @@ fn chord_mode_spreads_notes_and_live_recording() {
     let mut live = App::new(engine, false, "test".into(), None);
     live.screen = Screen::Pattern;
     live.cursor_channel = 1;
-    live.cursor_pos = 0;
-    live.chord_mode = true; // MAJOR
+    live.pattern.cursor_pos = 0;
+    live.pattern.chord_mode = true; // MAJOR
     live.execute_action(Action::ToggleRecord);
     live.execute_action(Action::PlayPattern);
     live.handle_midi_event(MidiEvent::NoteOn {
@@ -1152,12 +1154,12 @@ fn pattern_arrow_cursor_movement_previews_cells() {
     );
     let mut app = make_app(m);
     app.screen = Screen::Pattern;
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 0;
 
     // Down/Up move the cursor and audition the destination cell.
     app.handle_keys(&[Key::Down], false, false);
-    assert_eq!(app.cursor_row, 1);
+    assert_eq!(app.pattern.cursor_row, 1);
     assert!(app.pattern_preview_active);
     {
         let eng = app.lock();
@@ -1167,7 +1169,7 @@ fn pattern_arrow_cursor_movement_previews_cells() {
     }
     assert!(app.status_message().unwrap_or("").contains("Preview C-5"));
     app.handle_keys(&[Key::Up], false, false);
-    assert_eq!(app.cursor_row, 0);
+    assert_eq!(app.pattern.cursor_row, 0);
     {
         let eng = app.lock();
         assert!(eng.row_preview_active());
@@ -1177,30 +1179,47 @@ fn pattern_arrow_cursor_movement_previews_cells() {
     assert!(app.status_message().unwrap_or("").contains("Preview C-4"));
 
     // Moving onto an empty cell stops the previous preview.
-    app.cursor_row = 3;
+    app.pattern.cursor_row = 3;
     app.handle_keys(&[Key::Up], false, false);
-    assert_eq!(app.cursor_row, 2);
+    assert_eq!(app.pattern.cursor_row, 2);
     assert!(app.pattern_preview_active);
     app.handle_keys(&[Key::Down], false, false);
-    assert_eq!(app.cursor_row, 3);
+    assert_eq!(app.pattern.cursor_row, 3);
     assert!(!app.pattern_preview_active);
     assert!(!app.lock().row_preview_active());
 
     // Shift+Down extends selection and must not trigger audition.
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.handle_keys(&[Key::Down], true, false);
-    assert_eq!(app.cursor_row, 1);
+    assert_eq!(app.pattern.cursor_row, 1);
     assert!(!app.lock().row_preview_active());
 
     // Active playback: cursor moves but preview never interrupts playback.
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.lock().play_pattern(0, 0);
     app.handle_keys(&[Key::Down], false, false);
-    assert_eq!(app.cursor_row, 1);
+    assert_eq!(app.pattern.cursor_row, 1);
     {
         let eng = app.lock();
         assert!(eng.transport_playing());
         assert!(!eng.row_preview_active());
     }
     app.execute_action(Action::Stop);
+}
+
+#[test]
+fn pattern_instrument_entry_supports_slot_255() {
+    let mut app = make_app(Module::new(4));
+    app.pattern.edit_mode = true;
+    app.execute_action(Action::OrderSelect(0));
+    app.pattern.cursor_row = 0;
+    app.cursor_channel = 0;
+    app.pattern.cursor_pos = 0;
+    // Right -> instrument tens, type F F -> slot 255 (hex FF).
+    app.handle_keys(&[Key::Right, Key::F, Key::F], false, false);
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).instrument, 255);
+    // 0 5 -> slot 5.
+    app.pattern.cursor_pos = 1;
+    app.handle_keys(&[Key::Key0, Key::Key5], false, false);
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).instrument, 5);
 }

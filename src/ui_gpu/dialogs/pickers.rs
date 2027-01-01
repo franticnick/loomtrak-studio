@@ -1745,7 +1745,7 @@ pub(super) fn draw_pattern_tools(
 ) -> bool {
     let fs = (10.5 * sc).clamp(9.0, 12.5);
     let bh = (21.0 * sc).round();
-    let title = match app.pattern_sel {
+    let title = match app.pattern.sel {
         Some(sel) => {
             let (r0, r1, c0, c1) = sel.bounds();
             format!(
@@ -1856,7 +1856,7 @@ pub(super) fn draw_pattern_tools(
                                         .color(pal.lgray),
                                 );
                                 ui.add_space(4.0);
-                                let (sel_line, sel_col) = match app.pattern_sel {
+                                let (sel_line, sel_col) = match app.pattern.sel {
                                     Some(sel) => {
                                         let (r0, r1, c0, c1) = sel.bounds();
                                         (

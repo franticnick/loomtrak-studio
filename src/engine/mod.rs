@@ -76,7 +76,6 @@ pub const SCOPE_LEN: usize = 512;
 /// Length of the per-channel and stereo visualizer ring buffers (power of two
 /// so the spectrum analyzer can run a radix-2 FFT over the full window).
 pub const VIS_LEN: usize = 2048;
-const INTERNAL_CHANNELS: usize = MAX_CHANNELS;
 /// Default master output gain (percent). 100 = unity gain.
 pub const DEFAULT_MASTER_VOLUME: u8 = 100;
 /// Highest master output gain (percent).
@@ -138,33 +137,78 @@ pub use vis::VisTap;
 
 /// Snapshot of the user mixer state, used to make background WAV exports
 /// match the live mix (fader levels, master volume, pan/width, mute and solo).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MixSnapshot {
     pub master_volume: u8,
-    pub channel_volume: [u8; MAX_CHANNELS],
-    pub channel_pan: [u8; MAX_CHANNELS],
-    pub channel_width: [u8; MAX_CHANNELS],
-    pub mute: [bool; MAX_CHANNELS],
-    pub solo: [bool; MAX_CHANNELS],
+    pub channel_volume: Vec<u8>,
+    pub channel_pan: Vec<u8>,
+    pub channel_width: Vec<u8>,
+    pub mute: Vec<bool>,
+    pub solo: Vec<bool>,
 }
 
 impl Default for MixSnapshot {
     fn default() -> Self {
         Self {
             master_volume: DEFAULT_MASTER_VOLUME,
-            channel_volume: [DEFAULT_CHANNEL_VOLUME; MAX_CHANNELS],
-            channel_pan: [DEFAULT_CHANNEL_PAN; MAX_CHANNELS],
-            channel_width: [DEFAULT_CHANNEL_WIDTH; MAX_CHANNELS],
-            mute: [false; MAX_CHANNELS],
-            solo: [false; MAX_CHANNELS],
+            channel_volume: Vec::new(),
+            channel_pan: Vec::new(),
+            channel_width: Vec::new(),
+            mute: Vec::new(),
+            solo: Vec::new(),
         }
     }
 }
 
 impl MixSnapshot {
+    pub fn volume_at(&self, ch: usize) -> u8 {
+        self.channel_volume
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_VOLUME)
+    }
+
+    pub fn pan_at(&self, ch: usize) -> u8 {
+        self.channel_pan
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_PAN)
+    }
+
+    pub fn width_at(&self, ch: usize) -> u8 {
+        self.channel_width
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_WIDTH)
+    }
+
+    pub fn muted_at(&self, ch: usize) -> bool {
+        self.mute.get(ch).copied().unwrap_or(false)
+    }
+
+    pub fn soloed_at(&self, ch: usize) -> bool {
+        self.solo.get(ch).copied().unwrap_or(false)
+    }
+
+    /// True when every mixer field is at its neutral default.
+    pub fn is_neutral(&self) -> bool {
+        self.master_volume == DEFAULT_MASTER_VOLUME
+            && self
+                .channel_volume
+                .iter()
+                .all(|&v| v == DEFAULT_CHANNEL_VOLUME)
+            && self.channel_pan.iter().all(|&v| v == DEFAULT_CHANNEL_PAN)
+            && self
+                .channel_width
+                .iter()
+                .all(|&v| v == DEFAULT_CHANNEL_WIDTH)
+            && self.mute.iter().all(|&v| !v)
+            && self.solo.iter().all(|&v| !v)
+    }
+
     /// Mixer fields of a song's stored mixer state.
     pub fn from_mixer_state(state: &MixerState) -> Self {
-        let state = state.sanitized();
+        let state = state.clone().sanitized();
         Self {
             master_volume: state.master_volume,
             channel_volume: state.channel_volume,
@@ -184,11 +228,19 @@ pub fn mixer_state_from_snapshot(
 ) -> MixerState {
     MixerState {
         master_volume: mix.master_volume.min(MAX_MASTER_VOLUME),
-        channel_volume: mix.channel_volume.map(|v| v.min(MAX_CHANNEL_VOLUME)),
-        channel_pan: mix.channel_pan,
-        channel_width: mix.channel_width.map(|v| v.min(MAX_CHANNEL_WIDTH)),
-        mute: mix.mute,
-        solo: mix.solo,
+        channel_volume: mix
+            .channel_volume
+            .iter()
+            .map(|&v| v.min(MAX_CHANNEL_VOLUME))
+            .collect(),
+        channel_pan: mix.channel_pan.clone(),
+        channel_width: mix
+            .channel_width
+            .iter()
+            .map(|&v| v.min(MAX_CHANNEL_WIDTH))
+            .collect(),
+        mute: mix.mute.clone(),
+        solo: mix.solo.clone(),
         limiter_enabled,
         limiter_ceiling,
     }
@@ -210,11 +262,11 @@ struct Channel {
     /// Instrument number selected for the next note (the XM "instrument
     /// memory" column value). This is not necessarily the instrument of the
     /// voice that is currently sounding; see `voice_instrument`.
-    instrument: u8,
+    instrument: u16,
     /// Instrument number that owns the currently sounding voice (sample,
     /// envelopes, fadeout and SID/acid patch). An instrument-only cell changes
     /// `instrument` for future notes but must not switch this mid-voice.
-    voice_instrument: u8,
+    voice_instrument: u16,
     sample_idx: usize,
     note: u8,  // raw XM note 1..=96 (C-0..B-7)
     pos: f64,  // sample position in frames
@@ -272,12 +324,12 @@ struct Channel {
     retrig_counter: u8,
     tremor_pos: u8,
     tremor_param: u8,
-    /// First row of an E6x pattern loop (patterns hold up to 1024 rows).
+    /// First row of an E6x pattern loop (patterns hold up to 512 rows).
     pattern_loop_start: u16,
     pattern_loop_count: u8,
     sample_offset_mem: u8,
     row_note: u8,
-    row_instrument: u8,
+    row_instrument: u16,
     row_vol_col: u8,
     /// Increments on every note-on so the live SID voice retriggers.
     sid_retrig: u32,
@@ -395,7 +447,7 @@ impl Channel {
 
 #[derive(Clone, Copy)]
 struct PreviewState {
-    instrument: u8,
+    instrument: u16,
     sample_idx: usize,
     pos: f64,
     step: f64,
@@ -551,7 +603,7 @@ struct PausedTransport {
     speed: u32,
     bpm: u32,
     global_volume: u8,
-    channels: [Channel; INTERNAL_CHANNELS],
+    channels: Vec<Channel>,
     pos_jump_flag: bool,
     jump_order: Option<usize>,
     break_row: Option<usize>,
@@ -567,12 +619,12 @@ struct PausedTransport {
     fx_preview: Option<FxPreview>,
     bus_send_l: [f32; MAX_SEND_BUSES],
     bus_send_r: [f32; MAX_SEND_BUSES],
-    duck_env: [f32; MAX_CHANNELS],
-    duck_seen: [u32; MAX_CHANNELS],
-    duck_seen_src: [u8; MAX_CHANNELS],
-    chan_filter: [ChannelFilterState; MAX_CHANNELS],
-    chan_hpf: [ChannelFilterState; MAX_CHANNELS],
-    chan_eq: [ChannelEqState; MAX_CHANNELS],
+    duck_env: Vec<f32>,
+    duck_seen: Vec<u32>,
+    duck_seen_src: Vec<usize>,
+    chan_filter: Vec<ChannelFilterState>,
+    chan_hpf: Vec<ChannelFilterState>,
+    chan_eq: Vec<ChannelEqState>,
     auto_base_row: u64,
 }
 
@@ -693,15 +745,15 @@ pub struct Engine {
     /// User master output gain in percent (0..=200; 100 = unity).
     pub master_volume: u8,
     /// User per-channel mixer fader gains in percent (0..=200; 100 = unity).
-    pub channel_volume: [u8; MAX_CHANNELS],
+    pub channel_volume: Vec<u8>,
     /// User per-channel mixer pan/balance (0..=255; 128 = center).
-    pub channel_pan: [u8; MAX_CHANNELS],
+    pub channel_pan: Vec<u8>,
     /// User per-channel stereo width in percent (0 = mono, 100 = normal,
     /// 200 = extra wide). Stereo samples only; mono samples ignore width.
-    pub channel_width: [u8; MAX_CHANNELS],
-    channels: [Channel; INTERNAL_CHANNELS],
-    pub mute: [bool; MAX_CHANNELS],
-    pub solo: [bool; MAX_CHANNELS],
+    pub channel_width: Vec<u8>,
+    channels: Vec<Channel>,
+    pub mute: Vec<bool>,
+    pub solo: Vec<bool>,
     pos_jump_flag: bool,
     jump_order: Option<usize>,
     break_row: Option<usize>,
@@ -725,14 +777,14 @@ pub struct Engine {
     row_preview: Option<RowPreview>,
     /// Effective cells (resolved/inherited instruments) fed to the single
     /// tick-zero pass that starts a row preview.
-    row_preview_cells: Option<[Cell; INTERNAL_CHANNELS]>,
+    row_preview_cells: Option<Vec<Cell>>,
     /// Paused song/pattern transport held aside while a click audition plays.
     paused_transport: Option<Box<PausedTransport>>,
     // Metering / UI data
-    pub vu_l: [f32; MAX_CHANNELS],
-    pub vu_r: [f32; MAX_CHANNELS],
-    peak_l: [f32; MAX_CHANNELS],
-    peak_r: [f32; MAX_CHANNELS],
+    pub vu_l: Vec<f32>,
+    pub vu_r: Vec<f32>,
+    peak_l: Vec<f32>,
+    peak_r: Vec<f32>,
     pub scope: [f32; SCOPE_LEN],
     pub scope_pos: usize,
     /// Visualizer taps: per-channel post-volume mono signal plus the final
@@ -749,15 +801,23 @@ pub struct Engine {
     bus_send_r: [f32; MAX_SEND_BUSES],
     /// Sidechain ducking envelopes (1.0 = full level) and last seen source
     /// trigger serials per target channel.
-    duck_env: [f32; MAX_CHANNELS],
-    duck_seen: [u32; MAX_CHANNELS],
-    duck_seen_src: [u8; MAX_CHANNELS],
+    duck_env: Vec<f32>,
+    duck_seen: Vec<u32>,
+    duck_seen_src: Vec<usize>,
     /// Per-channel low-pass filter states.
-    chan_filter: [ChannelFilterState; MAX_CHANNELS],
+    chan_filter: Vec<ChannelFilterState>,
     /// Per-channel high-pass filter states.
-    chan_hpf: [ChannelFilterState; MAX_CHANNELS],
+    chan_hpf: Vec<ChannelFilterState>,
     /// Per-channel 3-band EQ states.
-    chan_eq: [ChannelEqState; MAX_CHANNELS],
+    chan_eq: Vec<ChannelEqState>,
+    /// Reusable per-frame mixing scratch buffers (grown with the song).
+    mix_duck_mul: Vec<f32>,
+    mix_auto_vals: Vec<[Option<f32>; 5]>,
+    mix_filter_cut: Vec<Option<f32>>,
+    mix_hpf_cut: Vec<Option<f32>>,
+    mix_chan_l: Vec<f32>,
+    mix_chan_r: Vec<f32>,
+    mix_chan_vis: Vec<f32>,
     /// Absolute song row where the current order/pattern starts (automation).
     auto_base_row: u64,
     /// Last sample pair fed to the output stage, and the fade running after
@@ -873,11 +933,11 @@ impl Engine {
         self.global_volume = s.global_volume;
         self.swing = s.swing;
         self.master_volume = s.master_volume;
-        self.channel_volume = s.channel_volume;
-        self.channel_pan = s.channel_pan;
-        self.channel_width = s.channel_width;
-        self.mute = s.mute;
-        self.solo = s.solo;
+        self.channel_volume = s.channel_volume.clone();
+        self.channel_pan = s.channel_pan.clone();
+        self.channel_width = s.channel_width.clone();
+        self.mute = s.mute.clone();
+        self.solo = s.solo.clone();
         self.frames_left = s.frames_left;
         self.elapsed_seconds = s.elapsed_seconds;
         self.total_ticks = s.total_ticks;
@@ -955,15 +1015,22 @@ impl Engine {
         };
         self.row_preview_cells = None;
         self.paused_transport = None;
-        for i in 0..MAX_CHANNELS {
-            self.channels[i].active = s.ch_active[i];
-            self.channels[i].note = s.ch_note[i];
-            self.channels[i].instrument = s.ch_instrument[i];
-            self.channels[i].voice_instrument = s.ch_voice_instrument[i];
+        let snap_channels = s.ch_active.len();
+        self.ensure_channel_state();
+        if self.channels.len() < snap_channels {
+            self.channels.resize_with(snap_channels, Channel::silent);
         }
-        self.vu_l = s.vu_l;
-        self.vu_r = s.vu_r;
-        self.duck_env = s.duck_env;
+        for i in 0..snap_channels {
+            if let Some(ch) = self.channels.get_mut(i) {
+                ch.active = s.ch_active[i];
+                ch.note = s.ch_note[i];
+                ch.instrument = s.ch_instrument[i];
+                ch.voice_instrument = s.ch_voice_instrument[i];
+            }
+        }
+        self.vu_l = s.vu_l.clone();
+        self.vu_r = s.vu_r.clone();
+        self.duck_env = s.duck_env.clone();
         self.scope = s.scope;
         self.scope_pos = s.scope_pos;
         self.dsp_load = s.dsp_load;
@@ -978,12 +1045,51 @@ impl Engine {
         self.hard_clip_frames_display = s.hard_clip_frames_display;
     }
 
+    /// Grow the engine's per-channel DSP/metering vectors to fit the current
+    /// song channel count. Never shrinks, so shrinking and re-growing channels
+    /// keeps their mixer/DSP state.
+    pub fn ensure_channel_state(&mut self) {
+        let want = self.module.channels.max(1);
+        if self.channels.len() < want {
+            self.channels.resize_with(want, Channel::silent);
+        }
+        self.sid_voices.resize_with(want, || None);
+        self.acid_voices.resize_with(want, || None);
+        self.studio_voices.resize_with(want, || None);
+        self.channel_volume.resize(want, DEFAULT_CHANNEL_VOLUME);
+        self.channel_pan.resize(want, DEFAULT_CHANNEL_PAN);
+        self.channel_width.resize(want, DEFAULT_CHANNEL_WIDTH);
+        self.mute.resize(want, false);
+        self.solo.resize(want, false);
+        self.vu_l.resize(want, 0.0);
+        self.vu_r.resize(want, 0.0);
+        self.peak_l.resize(want, 0.0);
+        self.peak_r.resize(want, 0.0);
+        self.duck_env.resize(want, 1.0);
+        self.duck_seen.resize(want, 0);
+        self.duck_seen_src.resize(want, DUCK_OFF);
+        self.chan_filter
+            .resize_with(want, ChannelFilterState::default);
+        self.chan_hpf.resize_with(want, ChannelFilterState::default);
+        self.chan_eq.resize_with(want, ChannelEqState::default);
+        self.mix_duck_mul.resize(want, 1.0);
+        self.mix_auto_vals.resize(want, [None; 5]);
+        self.mix_filter_cut.resize(want, None);
+        self.mix_hpf_cut.resize(want, None);
+        self.mix_chan_l.resize(want, 0.0);
+        self.mix_chan_r.resize(want, 0.0);
+        self.mix_chan_vis.resize(want, 0.0);
+        self.vis.ensure_channels(want);
+    }
+
     fn new_inner(mut module: Module, mix_rate: u32) -> Self {
+        module.sync_channel_storage();
         module.mixer = module.mixer.sanitized();
+        let channels_n = module.channels.max(1);
         let speed = module.speed.max(1) as u32;
         let bpm = module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
         let mix_rate = mix_rate.max(8000);
-        let mix = module.mixer;
+        let mix = module.mixer.clone();
         let mut limiter = LookaheadLimiter::new(mix_rate);
         limiter.enabled = mix.limiter_enabled;
         limiter.ceiling = mix.limiter_ceiling;
@@ -1016,7 +1122,7 @@ impl Engine {
             channel_volume: mix.channel_volume,
             channel_pan: mix.channel_pan,
             channel_width: mix.channel_width,
-            channels: [Channel::silent(); INTERNAL_CHANNELS],
+            channels: vec![Channel::silent(); channels_n],
             mute: mix.mute,
             solo: mix.solo,
             pos_jump_flag: false,
@@ -1029,38 +1135,39 @@ impl Engine {
             elapsed_seconds: 0.0,
             total_ticks: 0,
             active_preview: None,
-            sid_voices: std::iter::repeat_with(|| None)
-                .take(INTERNAL_CHANNELS)
-                .collect(),
-            acid_voices: std::iter::repeat_with(|| None)
-                .take(INTERNAL_CHANNELS)
-                .collect(),
-            studio_voices: std::iter::repeat_with(|| None)
-                .take(INTERNAL_CHANNELS)
-                .collect(),
+            sid_voices: std::iter::repeat_with(|| None).take(channels_n).collect(),
+            acid_voices: std::iter::repeat_with(|| None).take(channels_n).collect(),
+            studio_voices: std::iter::repeat_with(|| None).take(channels_n).collect(),
             fx_preview: None,
             row_preview: None,
             row_preview_cells: None,
             paused_transport: None,
-            vu_l: [0.0; MAX_CHANNELS],
-            vu_r: [0.0; MAX_CHANNELS],
-            peak_l: [0.0; MAX_CHANNELS],
-            peak_r: [0.0; MAX_CHANNELS],
+            vu_l: vec![0.0; channels_n],
+            vu_r: vec![0.0; channels_n],
+            peak_l: vec![0.0; channels_n],
+            peak_r: vec![0.0; channels_n],
             scope: [0.0; SCOPE_LEN],
             scope_pos: 0,
-            vis: VisTap::new(),
+            vis: VisTap::for_channels(channels_n),
             limiter,
             master_fx: MasterFxDsp::new(mix_rate),
             delay_bus: MasterFxDsp::new(mix_rate),
             reverb_bus: MasterFxDsp::new(mix_rate),
             bus_send_l: [0.0; MAX_SEND_BUSES],
             bus_send_r: [0.0; MAX_SEND_BUSES],
-            duck_env: [1.0; MAX_CHANNELS],
-            duck_seen: [0; MAX_CHANNELS],
-            duck_seen_src: [DUCK_OFF; MAX_CHANNELS],
-            chan_filter: [ChannelFilterState::default(); MAX_CHANNELS],
-            chan_hpf: [ChannelFilterState::default(); MAX_CHANNELS],
-            chan_eq: [ChannelEqState::default(); MAX_CHANNELS],
+            duck_env: vec![1.0; channels_n],
+            duck_seen: vec![0; channels_n],
+            duck_seen_src: vec![DUCK_OFF; channels_n],
+            chan_filter: vec![ChannelFilterState::default(); channels_n],
+            chan_hpf: vec![ChannelFilterState::default(); channels_n],
+            chan_eq: vec![ChannelEqState::default(); channels_n],
+            mix_duck_mul: vec![1.0; channels_n],
+            mix_auto_vals: vec![[None; 5]; channels_n],
+            mix_filter_cut: vec![None; channels_n],
+            mix_hpf_cut: vec![None; channels_n],
+            mix_chan_l: vec![0.0; channels_n],
+            mix_chan_r: vec![0.0; channels_n],
+            mix_chan_vis: vec![0.0; channels_n],
             auto_base_row: 0,
             last_bus: (0.0, 0.0),
             stop_tail: None,
@@ -1297,19 +1404,24 @@ impl Engine {
     pub fn set_module(&mut self, mut module: Module) {
         self.stop();
         module.mixer = module.mixer.sanitized();
-        self.module = module.into();
+        {
+            let mut m = module;
+            m.sync_channel_storage();
+            self.module = m.into();
+        }
         self.speed = self.module.speed.max(1) as u32;
         self.bpm = self.module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
         self.global_volume = 64;
         self.swing = 50;
         // Songs carry their own mixer and limiter settings (`.ltstudio` MIXS).
-        let mix = self.module.mixer;
+        let mix = self.module.mixer.clone();
         self.master_volume = mix.master_volume;
         self.channel_volume = mix.channel_volume;
         self.channel_pan = mix.channel_pan;
         self.channel_width = mix.channel_width;
         self.mute = mix.mute;
         self.solo = mix.solo;
+        self.ensure_channel_state();
         let limiter_changed = self.limiter.enabled != mix.limiter_enabled
             || (self.limiter.ceiling - mix.limiter_ceiling).abs() > 1e-6;
         self.limiter.enabled = mix.limiter_enabled;
@@ -1325,8 +1437,8 @@ impl Engine {
         self.clear_channels();
         self.reset_routing_state();
         self.auto_base_row = 0;
-        self.vu_l = [0.0; MAX_CHANNELS];
-        self.vu_r = [0.0; MAX_CHANNELS];
+        self.vu_l.fill(0.0);
+        self.vu_r.fill(0.0);
         self.scope = [0.0; SCOPE_LEN];
         self.vis.clear();
     }
@@ -1378,8 +1490,9 @@ impl Engine {
         ) {
             self.active_preview = None;
         }
-        self.vu_l = [0.0; MAX_CHANNELS];
-        self.vu_r = [0.0; MAX_CHANNELS];
+        self.ensure_channel_state();
+        self.vu_l.fill(0.0);
+        self.vu_r.fill(0.0);
         self.scope = [0.0; SCOPE_LEN];
         self.scope_pos = 0;
         self.vis.clear();
@@ -1397,12 +1510,19 @@ impl Engine {
         self.reverb_bus.reset();
         self.bus_send_l = [0.0; MAX_SEND_BUSES];
         self.bus_send_r = [0.0; MAX_SEND_BUSES];
-        self.duck_env = [1.0; MAX_CHANNELS];
-        self.duck_seen = [0; MAX_CHANNELS];
-        self.duck_seen_src = [DUCK_OFF; MAX_CHANNELS];
-        self.chan_filter = [ChannelFilterState::default(); MAX_CHANNELS];
-        self.chan_hpf = [ChannelFilterState::default(); MAX_CHANNELS];
-        self.chan_eq = [ChannelEqState::default(); MAX_CHANNELS];
+        self.ensure_channel_state();
+        self.duck_env.fill(1.0);
+        self.duck_seen.fill(0);
+        self.duck_seen_src.fill(DUCK_OFF);
+        for c in &mut self.chan_filter {
+            *c = ChannelFilterState::default();
+        }
+        for c in &mut self.chan_hpf {
+            *c = ChannelFilterState::default();
+        }
+        for c in &mut self.chan_eq {
+            *c = ChannelEqState::default();
+        }
     }
 
     fn bus_has_tail(&self) -> bool {
@@ -1464,12 +1584,7 @@ impl Engine {
         self.pattern_index = pattern.min(self.module.patterns.len().saturating_sub(1));
         let rows = self.current_rows();
         self.row = row.min(rows.saturating_sub(1));
-        let ch = ch.min(
-            self.module
-                .channels
-                .saturating_sub(1)
-                .min(INTERNAL_CHANNELS - 1),
-        );
+        let ch = ch.min(self.module.channels.saturating_sub(1));
         self.fx_preview = Some(FxPreview {
             pattern: self.pattern_index,
             row: self.row,
@@ -1525,10 +1640,11 @@ impl Engine {
         pattern: usize,
         row: usize,
         ch: usize,
-        fallback_instrument: u8,
+        fallback_instrument: u16,
     ) -> Option<Cell> {
         let channels = self.module.channels.max(1);
-        let ch = ch.min(channels - 1).min(INTERNAL_CHANNELS - 1);
+        let ch = ch.min(channels - 1);
+        self.ensure_channel_state();
         let (cell, seed_note) = {
             let pat = self.module.patterns.get(pattern)?;
             if row >= pat.rows || ch >= channels {
@@ -1566,7 +1682,7 @@ impl Engine {
             self.channels[ch] = st;
             self.update_channel(ch);
         }
-        let mut preview_cells = [Cell::default(); INTERNAL_CHANNELS];
+        let mut preview_cells = vec![Cell::default(); channels];
         preview_cells[ch] = cell;
         self.row_preview_cells = Some(preview_cells);
         self.run_tick_zero(true);
@@ -1586,16 +1702,15 @@ impl Engine {
         &mut self,
         pattern: usize,
         row: usize,
-        fallback_instrument: u8,
+        fallback_instrument: u16,
     ) -> Option<usize> {
-        let channels = self.module.channels.clamp(1, INTERNAL_CHANNELS);
+        let channels = self.module.channels.max(1);
         let (cells, mask, count) = {
             let pat = self.module.patterns.get(pattern)?;
             if row >= pat.rows {
                 return None;
             }
-            let mut cells: [Option<(Cell, Option<u8>)>; INTERNAL_CHANNELS] =
-                [None; INTERNAL_CHANNELS];
+            let mut cells: Vec<Option<(Cell, Option<u8>)>> = vec![None; channels];
             let mut mask = 0u32;
             let mut count = 0usize;
             for c in 0..channels {
@@ -1603,7 +1718,9 @@ impl Engine {
                     self.preview_cell_for_channel(pat, row, c, channels, fallback_instrument)
                 {
                     cells[c] = Some(found);
-                    mask |= 1u32 << c;
+                    if c < 32 {
+                        mask |= 1u32 << c;
+                    }
                     count += 1;
                 }
             }
@@ -1629,11 +1746,12 @@ impl Engine {
         self.tick = 0;
         self.preview_channels = Some((0, channels));
         self.active_preview = None;
+        self.ensure_channel_state();
         self.row_preview = Some(RowPreview {
             channels: mask,
             frames_left: ROW_PREVIEW_SECONDS * self.mix_rate.max(8000) as f64,
         });
-        let mut preview_cells = [Cell::default(); INTERNAL_CHANNELS];
+        let mut preview_cells = vec![Cell::default(); channels];
         for c in 0..channels {
             let Some((cell, seed_note)) = cells[c] else {
                 continue;
@@ -1667,13 +1785,13 @@ impl Engine {
         row: usize,
         ch: usize,
         channels: usize,
-        fallback_instrument: u8,
+        fallback_instrument: u16,
     ) -> Option<(Cell, Option<u8>)> {
         let mut cell = pat.get(row, ch, channels);
         if cell.note == 0 || cell.note >= NOTE_OFF {
             return None;
         }
-        let mut prior_instrument = 0u8;
+        let mut prior_instrument = 0u16;
         let mut prev_note = None;
         for r in (0..row).rev() {
             let prev = pat.get(r, ch, channels);
@@ -1694,7 +1812,7 @@ impl Engine {
             cell.instrument = if prior_instrument != 0 {
                 prior_instrument
             } else {
-                fallback_instrument.clamp(1, MAX_INSTRUMENTS as u8)
+                fallback_instrument.clamp(1, MAX_INSTRUMENTS as u16)
             };
         }
         let playable = self.module.instrument(cell.instrument).is_some_and(|ins| {
@@ -1855,8 +1973,8 @@ impl Engine {
     }
 
     fn capture_paused_transport(&mut self) -> PausedTransport {
-        let channels =
-            std::mem::replace(&mut self.channels, [Channel::silent(); INTERNAL_CHANNELS]);
+        let channels_len = self.channels.len();
+        let channels = std::mem::replace(&mut self.channels, vec![Channel::silent(); channels_len]);
         let sid_len = self.sid_voices.len();
         let sid_voices = std::mem::replace(
             &mut self.sid_voices,
@@ -1904,12 +2022,12 @@ impl Engine {
             fx_preview: self.fx_preview,
             bus_send_l: self.bus_send_l,
             bus_send_r: self.bus_send_r,
-            duck_env: self.duck_env,
-            duck_seen: self.duck_seen,
-            duck_seen_src: self.duck_seen_src,
-            chan_filter: self.chan_filter,
-            chan_hpf: self.chan_hpf,
-            chan_eq: self.chan_eq,
+            duck_env: std::mem::take(&mut self.duck_env),
+            duck_seen: std::mem::take(&mut self.duck_seen),
+            duck_seen_src: std::mem::take(&mut self.duck_seen_src),
+            chan_filter: std::mem::take(&mut self.chan_filter),
+            chan_hpf: std::mem::take(&mut self.chan_hpf),
+            chan_eq: std::mem::take(&mut self.chan_eq),
             auto_base_row: self.auto_base_row,
         }
     }
@@ -2047,8 +2165,8 @@ impl Engine {
             ch.final_vol = 0.0;
             ch.final_period = 0;
         }
-        self.vu_l = [0.0; MAX_CHANNELS];
-        self.vu_r = [0.0; MAX_CHANNELS];
+        self.vu_l.fill(0.0);
+        self.vu_r.fill(0.0);
     }
 
     /// Stop preview voices (and a pattern-cell click audition). Real song or
@@ -2066,7 +2184,7 @@ impl Engine {
     /// Effective frame position of a playing sample preview, for drawing a
     /// live playhead in the sample preview/editor. Returns `None` when that
     /// instrument/sample is not currently previewing or a one-shot ended.
-    pub fn preview_sample_pos(&self, instrument: u8, sample_idx: usize) -> Option<f64> {
+    pub fn preview_sample_pos(&self, instrument: u16, sample_idx: usize) -> Option<f64> {
         let Some(ActivePreview::Sample(pv)) = self.active_preview.as_ref() else {
             return None;
         };
@@ -2318,6 +2436,43 @@ impl Engine {
         self.master_volume as f32 / 100.0
     }
 
+    pub fn channel_volume_at(&self, ch: usize) -> u8 {
+        self.channel_volume
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_VOLUME)
+    }
+
+    pub fn channel_pan_at(&self, ch: usize) -> u8 {
+        self.channel_pan
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_PAN)
+    }
+
+    pub fn channel_width_at(&self, ch: usize) -> u8 {
+        self.channel_width
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_WIDTH)
+    }
+
+    pub fn channel_soloed(&self, ch: usize) -> bool {
+        self.solo.get(ch).copied().unwrap_or(false)
+    }
+
+    pub fn channel_muted(&self, ch: usize) -> bool {
+        self.mute.get(ch).copied().unwrap_or(false)
+    }
+
+    pub fn channel_vu(&self, ch: usize) -> f32 {
+        self.vu_l
+            .get(ch)
+            .copied()
+            .unwrap_or(0.0)
+            .max(self.vu_r.get(ch).copied().unwrap_or(0.0))
+    }
+
     /// Per-channel mixer fader gain as a linear multiplier (100% = 1.0).
     pub fn channel_gain(&self, ch: usize) -> f32 {
         self.channel_volume
@@ -2331,11 +2486,11 @@ impl Engine {
     pub fn mix_snapshot(&self) -> MixSnapshot {
         MixSnapshot {
             master_volume: self.master_volume,
-            channel_volume: self.channel_volume,
-            channel_pan: self.channel_pan,
-            channel_width: self.channel_width,
-            mute: self.mute,
-            solo: self.solo,
+            channel_volume: self.channel_volume.clone(),
+            channel_pan: self.channel_pan.clone(),
+            channel_width: self.channel_width.clone(),
+            mute: self.mute.clone(),
+            solo: self.solo.clone(),
         }
     }
 
@@ -2343,11 +2498,11 @@ impl Engine {
     pub fn mixer_state(&self) -> MixerState {
         MixerState {
             master_volume: self.master_volume.min(MAX_MASTER_VOLUME),
-            channel_volume: self.channel_volume,
-            channel_pan: self.channel_pan,
-            channel_width: self.channel_width,
-            mute: self.mute,
-            solo: self.solo,
+            channel_volume: self.channel_volume.clone(),
+            channel_pan: self.channel_pan.clone(),
+            channel_width: self.channel_width.clone(),
+            mute: self.mute.clone(),
+            solo: self.solo.clone(),
             limiter_enabled: self.limiter.enabled,
             limiter_ceiling: self.limiter.ceiling,
         }
@@ -2368,6 +2523,7 @@ impl Engine {
     /// Apply a mixer snapshot (used by background WAV export and offline
     /// renders).
     pub fn apply_mix_snapshot(&mut self, mix: &MixSnapshot) {
+        self.ensure_channel_state();
         self.master_volume = mix.master_volume.min(MAX_MASTER_VOLUME);
         for (dst, &src) in self
             .channel_volume
@@ -2382,8 +2538,12 @@ impl Engine {
         for (dst, &src) in self.channel_width.iter_mut().zip(mix.channel_width.iter()) {
             *dst = src.min(MAX_CHANNEL_WIDTH);
         }
-        self.mute = mix.mute;
-        self.solo = mix.solo;
+        for (dst, &src) in self.mute.iter_mut().zip(mix.mute.iter()) {
+            *dst = src;
+        }
+        for (dst, &src) in self.solo.iter_mut().zip(mix.solo.iter()) {
+            *dst = src;
+        }
         self.sync_mixer_to_module();
     }
 
@@ -2395,7 +2555,7 @@ impl Engine {
         self.channels.get(ch).map(|c| c.note).unwrap_or(0)
     }
 
-    pub fn channel_instrument(&self, ch: usize) -> u8 {
+    pub fn channel_instrument(&self, ch: usize) -> u16 {
         self.channels.get(ch).map(|c| c.instrument).unwrap_or(0)
     }
 
@@ -2566,7 +2726,7 @@ impl Engine {
     /// Clear every solo flag, keeping the song mixer state in sync.
     pub fn clear_solo(&mut self) {
         if self.solo.iter().any(|&s| s) {
-            self.solo = [false; MAX_CHANNELS];
+            self.solo.fill(false);
             self.sync_mixer_to_module();
         }
     }
@@ -2574,7 +2734,8 @@ impl Engine {
     /// Update the live global volume and refresh active channel gains.
     pub fn set_global_volume(&mut self, volume: u8) {
         self.global_volume = volume.min(64);
-        let n = self.module.channels.min(INTERNAL_CHANNELS);
+        self.ensure_channel_state();
+        let n = self.module.channels.max(1);
         for ch in 0..n {
             self.update_channel(ch);
         }
@@ -2609,7 +2770,7 @@ impl Engine {
         self.stop_acid_preview();
         self.stop_studio_preview();
         self.master_fx.reset();
-        for ch in 0..INTERNAL_CHANNELS {
+        for ch in 0..self.channels.len() {
             self.stop_channel(ch);
             self.peak_l[ch] = 0.0;
             self.peak_r[ch] = 0.0;
@@ -2621,7 +2782,7 @@ impl Engine {
 }
 
 impl Engine {
-    pub fn preview_note_on(&mut self, instrument: u8, note: u8) {
+    pub fn preview_note_on(&mut self, instrument: u16, note: u8) {
         self.preview_note_inner(instrument, note, None);
     }
 
@@ -2629,11 +2790,11 @@ impl Engine {
     /// pads and scale audition buttons so SID, Acid, and looped samples stop
     /// cleanly without requiring a held key). Unlooped samples play to their
     /// natural end or volume envelope zero.
-    pub fn preview_note_oneshot(&mut self, instrument: u8, note: u8, seconds: f64) {
+    pub fn preview_note_oneshot(&mut self, instrument: u16, note: u8, seconds: f64) {
         self.preview_note_inner(instrument, note, Some(seconds));
     }
 
-    fn preview_note_inner(&mut self, instrument: u8, note: u8, max_seconds: Option<f64>) {
+    fn preview_note_inner(&mut self, instrument: u16, note: u8, max_seconds: Option<f64>) {
         if self.row_preview.is_some() {
             self.end_row_preview();
         }
@@ -2693,7 +2854,7 @@ impl Engine {
 
     /// Preview one specific sample of an instrument from its start (used by
     /// the sample editor and layer list).
-    pub fn preview_sample_on(&mut self, instrument: u8, sample_idx: usize, note: u8) {
+    pub fn preview_sample_on(&mut self, instrument: u16, sample_idx: usize, note: u8) {
         self.preview_sample_on_at(instrument, sample_idx, note, 0.0);
     }
 
@@ -2701,7 +2862,7 @@ impl Engine {
     /// scrubbable preview strip).
     pub fn preview_sample_on_at(
         &mut self,
-        instrument: u8,
+        instrument: u16,
         sample_idx: usize,
         note: u8,
         start_frame: f64,
@@ -2745,7 +2906,7 @@ impl Engine {
 
     /// Move a running sample preview to `frame` (clamped to the sample).
     /// Returns `false` when that instrument/sample is not previewing.
-    pub fn seek_preview_frame(&mut self, instrument: u8, sample_idx: usize, frame: f64) -> bool {
+    pub fn seek_preview_frame(&mut self, instrument: u16, sample_idx: usize, frame: f64) -> bool {
         let len = self
             .module
             .instrument(instrument)
@@ -2765,7 +2926,7 @@ impl Engine {
         true
     }
 
-    fn arm_preview(&mut self, instrument: u8, sample_idx: usize, note: u8, start_frame: f64) {
+    fn arm_preview(&mut self, instrument: u16, sample_idx: usize, note: u8, start_frame: f64) {
         let Some(ins) = self.module.instrument(instrument) else {
             self.active_preview = None;
             return;
@@ -2829,7 +2990,7 @@ impl Engine {
     /// slice audition). Sample loops are ignored and playback stops at `end`.
     pub fn preview_sample_range(
         &mut self,
-        instrument: u8,
+        instrument: u16,
         sample_idx: usize,
         note: u8,
         start_frame: usize,

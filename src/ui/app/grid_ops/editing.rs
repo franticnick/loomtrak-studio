@@ -10,21 +10,21 @@ impl App {
         let row = row.min(crate::grid::GRID_STEPS - 1);
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|grid_idx| {
                 let grid = &eng.module.grids[grid_idx];
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages - 1);
+                let page = self.grid.page.min(pages - 1);
                 let total_cols = grid.columns.len();
                 if total_cols == 0 {
                     return None;
                 }
                 let col = col.min(total_cols - 1);
-                let paint = Self::resolve_grid_paint(&eng.module, grid_idx, self.grid_paint, col)
+                let paint = Self::resolve_grid_paint(&eng.module, grid_idx, self.grid.paint, col)
                     .unwrap_or(1);
                 let paint_note =
-                    Self::resolve_grid_paint_note(&eng.module, grid_idx, self.grid_paint_note, col);
+                    Self::resolve_grid_paint_note(&eng.module, grid_idx, self.grid.paint_note, col);
                 Some((
                     pat_idx, rows, page, grid_idx, col, total_cols, paint, paint_note,
                 ))
@@ -39,11 +39,11 @@ impl App {
             self.set_status("That step is past the end of the pattern");
             return;
         }
-        self.grid_col = col;
-        self.grid_row = row;
-        self.grid_page = page;
+        self.grid.col = col;
+        self.grid.row = row;
+        self.grid.page = page;
         self.grid_ensure_col_scroll(col, total_cols);
-        self.grid_note_latch = false;
+        self.grid.note_latch = false;
         let (before, before_data, changed) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -58,13 +58,13 @@ impl App {
                 row,
                 paint,
                 paint_note,
-                self.grid_paint_velocity,
+                self.grid.paint_velocity,
             );
             (before, before_data, changed)
         };
-        self.grid_paint_drag = true;
-        self.grid_paint_last = Some((page, col, row));
-        self.grid_paint_before = before.map(|b| (pat_idx, b));
+        self.grid.paint_drag = true;
+        self.grid.paint_last = Some((page, col, row));
+        self.grid.paint_before = before.map(|b| (pat_idx, b));
         if changed {
             let name = {
                 let eng = self.lock();
@@ -118,16 +118,16 @@ impl App {
         let row = row.min(crate::grid::GRID_STEPS - 1);
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|grid_idx| {
                 let grid = &eng.module.grids[grid_idx];
                 let total_cols = grid.columns.len();
                 if total_cols == 0 {
                     return None;
                 }
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages - 1);
+                let page = self.grid.page.min(pages - 1);
                 let col = col.min(total_cols - 1);
                 Some((pat_idx, rows, page, grid_idx, col, total_cols))
             })
@@ -139,11 +139,11 @@ impl App {
         if pattern_row >= rows {
             return;
         }
-        self.grid_col = col;
-        self.grid_row = row;
-        self.grid_page = page;
+        self.grid.col = col;
+        self.grid.row = row;
+        self.grid.page = page;
         self.grid_ensure_col_scroll(col, total_cols);
-        self.grid_note_latch = false;
+        self.grid.note_latch = false;
         let (before, changed) = {
             let mut eng = self.lock();
             let before = eng.module.patterns.get(pat_idx).cloned();
@@ -171,13 +171,13 @@ impl App {
             let eng = self.lock();
             Self::grid_area_target(
                 &eng.module,
-                self.grid_index,
+                self.grid.index,
                 self.selected_order,
-                self.pattern_edit,
-                self.grid_page,
-                self.grid_col,
-                self.grid_row,
-                self.grid_sel,
+                self.pattern.edit,
+                self.grid.page,
+                self.grid.col,
+                self.grid.row,
+                self.grid.sel,
                 true,
             )
         };
@@ -234,13 +234,13 @@ impl App {
     /// paint: never clears a cell, only adds or recolors it with the paint
     /// instrument. Returns true while the stroke is active (event consumed).
     pub fn grid_drag_paint_to(&mut self, col: usize, row: usize) -> bool {
-        if !self.grid_paint_drag {
+        if !self.grid.paint_drag {
             return false;
         }
         let row = row.min(crate::grid::GRID_STEPS - 1);
         let info = {
             let eng = self.lock();
-            let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 return true;
             };
             let grid = &eng.module.grids[grid_idx];
@@ -249,31 +249,31 @@ impl App {
                 return true;
             }
             let (pat_idx, rows) =
-                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
             let pages = crate::grid::page_count(rows);
-            let page = self.grid_page.min(pages - 1);
+            let page = self.grid.page.min(pages - 1);
             let col = col.min(total_cols - 1);
             let paint =
-                Self::resolve_grid_paint(&eng.module, grid_idx, self.grid_paint, col).unwrap_or(1);
+                Self::resolve_grid_paint(&eng.module, grid_idx, self.grid.paint, col).unwrap_or(1);
             let paint_note =
-                Self::resolve_grid_paint_note(&eng.module, grid_idx, self.grid_paint_note, col);
+                Self::resolve_grid_paint_note(&eng.module, grid_idx, self.grid.paint_note, col);
             (
                 pat_idx, rows, page, grid_idx, col, total_cols, paint, paint_note,
             )
         };
         let (pat_idx, rows, page, grid_idx, col, total_cols, paint, paint_note) = info;
-        if self.grid_paint_last == Some((page, col, row)) {
+        if self.grid.paint_last == Some((page, col, row)) {
             return true;
         }
         let pattern_row = crate::grid::step_row(page, row);
         if pattern_row >= rows {
             return true;
         }
-        self.grid_col = col;
-        self.grid_row = row;
-        self.grid_page = page;
+        self.grid.col = col;
+        self.grid.row = row;
+        self.grid.page = page;
         self.grid_ensure_col_scroll(col, total_cols);
-        self.grid_paint_last = Some((page, col, row));
+        self.grid.paint_last = Some((page, col, row));
         let (before_data, changed) = {
             let mut eng = self.lock();
             let before_data =
@@ -287,7 +287,7 @@ impl App {
                 row,
                 paint,
                 paint_note,
-                self.grid_paint_velocity,
+                self.grid.paint_velocity,
             );
             (before_data, changed)
         };
@@ -316,9 +316,9 @@ impl App {
     /// Finish an active paint stroke, recording one undo step when anything
     /// changed during the drag.
     pub fn grid_end_paint_drag(&mut self) {
-        self.grid_paint_drag = false;
-        self.grid_paint_last = None;
-        let Some((pat_idx, before)) = self.grid_paint_before.take() else {
+        self.grid.paint_drag = false;
+        self.grid.paint_last = None;
+        let Some((pat_idx, before)) = self.grid.paint_before.take() else {
             return;
         };
         let changed = {
@@ -338,19 +338,19 @@ impl App {
     /// clears the source steps (one undo step). Selection is page-local and is
     /// created with Shift+drag or Shift+arrows.
     pub fn grid_copy_selection(&mut self, cut: bool) {
-        let Some(sel) = self.grid_sel else {
+        let Some(sel) = self.grid.sel else {
             self.set_status("Shift-drag to select GRID steps first");
             return;
         };
         let (c0, c1, r0, r1) = sel.bounds();
         let info = {
             let eng = self.lock();
-            if let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid_index) {
+            if let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid.index) {
                 let grid = &eng.module.grids[grid_idx];
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages.saturating_sub(1));
+                let page = self.grid.page.min(pages.saturating_sub(1));
                 Some((pat_idx, rows, page, grid_idx, grid.columns.len()))
             } else {
                 None
@@ -395,7 +395,7 @@ impl App {
         }
         let clip_rows = cells.len();
         let clip_cols = cells.first().map(|r| r.len()).unwrap_or(0);
-        self.grid_clip = Some(GridClip {
+        self.grid.clip = Some(GridClip {
             rows: clip_rows,
             cols: clip_cols,
             cells,
@@ -432,7 +432,7 @@ impl App {
                 }
             }
         }
-        self.grid_sel = Some(GridSelection {
+        self.grid.sel = Some(GridSelection {
             anchor_col: c0,
             anchor_row: r0,
             col: c1,
@@ -450,18 +450,18 @@ impl App {
     /// destination steps inside the pasted block. Clipped to the current page
     /// and visible/all columns, and one undo step when something changes.
     pub fn grid_paste_at(&mut self, anchor_col: usize, anchor_step: usize) {
-        let Some(clip) = self.grid_clip.clone() else {
+        let Some(clip) = self.grid.clip.clone() else {
             self.set_status("GRID clipboard is empty - select steps and press Ctrl+C");
             return;
         };
         let info = {
             let eng = self.lock();
-            if let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid_index) {
+            if let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid.index) {
                 let grid = &eng.module.grids[grid_idx];
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages.saturating_sub(1));
+                let page = self.grid.page.min(pages.saturating_sub(1));
                 Some((pat_idx, rows, page, grid_idx, grid.columns.len()))
             } else {
                 None
@@ -533,14 +533,14 @@ impl App {
                 self.push_undo_labeled(pat_idx, &before, "GRID paste");
             }
         }
-        self.grid_sel = Some(GridSelection {
+        self.grid.sel = Some(GridSelection {
             anchor_col,
             anchor_row: anchor_step,
             col: end_col,
             row: end_step,
         });
-        self.grid_col = anchor_col;
-        self.grid_row = anchor_step;
+        self.grid.col = anchor_col;
+        self.grid.row = anchor_step;
         self.grid_ensure_col_scroll(anchor_col, total_cols);
         self.set_status(format!(
             "Pasted {} cols x {} steps GRID block at col {} row {:02X} ({} on steps; click another cell or Esc)",
@@ -554,7 +554,7 @@ impl App {
 
     /// Paste the GRID clipboard at the current GRID cursor (Ctrl+V).
     pub fn grid_paste(&mut self) {
-        let (col, row) = (self.grid_col, self.grid_row);
+        let (col, row) = (self.grid.col, self.grid.row);
         self.grid_paste_at(col, row);
     }
 
@@ -562,12 +562,12 @@ impl App {
     pub fn grid_select_all(&mut self) {
         let info = {
             let eng = self.lock();
-            if let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid_index) {
+            if let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid.index) {
                 let grid = &eng.module.grids[grid_idx];
                 let (_, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages.saturating_sub(1));
+                let page = self.grid.page.min(pages.saturating_sub(1));
                 let page_start = page * crate::grid::GRID_STEPS;
                 let valid_steps = rows.saturating_sub(page_start).min(crate::grid::GRID_STEPS);
                 Some((grid.columns.len(), valid_steps))
@@ -583,7 +583,7 @@ impl App {
             self.set_status("That GRID page is past the end of the pattern");
             return;
         }
-        self.grid_sel = Some(GridSelection {
+        self.grid.sel = Some(GridSelection {
             anchor_col: 0,
             anchor_row: 0,
             col: cols - 1,
@@ -597,10 +597,10 @@ impl App {
     pub fn grid_append_column(&mut self) {
         let (grid_idx, paint_instrument) = {
             let eng = self.lock();
-            let grid_idx = Self::active_grid_index(&eng.module, self.grid_index);
+            let grid_idx = Self::active_grid_index(&eng.module, self.grid.index);
             let paint_instrument = grid_idx.and_then(|gi| {
                 let grid = &eng.module.grids[gi];
-                let ins = self.grid_paint?;
+                let ins = self.grid.paint?;
                 crate::grid::grid_palette_instruments(&eng.module, grid)
                     .contains(&ins)
                     .then_some(ins)
@@ -626,17 +626,17 @@ impl App {
                 // Structural changes invalidate page-local selection, clipboard
                 // and drag state (otherwise clicks keep pasting/selecting stale
                 // coordinates or highlight unrelated cells).
-                self.grid_sel = None;
-                self.grid_clip = None;
-                self.grid_drag_active = false;
-                self.grid_drag_moved = false;
-                self.grid_paint_drag = false;
-                self.grid_paint_last = None;
-                self.grid_paint_before = None;
-                self.grid_last_click = None;
-                self.grid_note_latch = false;
-                self.grid_palette_popup = None;
-                self.grid_note_picker = None;
+                self.grid.sel = None;
+                self.grid.clip = None;
+                self.grid.drag_active = false;
+                self.grid.drag_moved = false;
+                self.grid.paint_drag = false;
+                self.grid.paint_last = None;
+                self.grid.paint_before = None;
+                self.grid.last_click = None;
+                self.grid.note_latch = false;
+                self.grid.palette_popup = None;
+                self.grid.note_picker = None;
                 let (total, ch) = {
                     let eng = self.lock();
                     eng.module
@@ -645,11 +645,11 @@ impl App {
                         .map(|g| (g.columns.len(), g.channel_for_column(new_col) + 1))
                         .unwrap_or((new_col + 1, 0))
                 };
-                self.grid_col = new_col.min(total.saturating_sub(1));
-                self.grid_ensure_col_scroll(self.grid_col, total);
+                self.grid.col = new_col.min(total.saturating_sub(1));
+                self.grid_ensure_col_scroll(self.grid.col, total);
                 self.set_status(format!(
                     "Extended GRID to column {} on CH{:02} using instrument {:02X} (existing notes kept)",
-                    self.grid_col + 1,
+                    self.grid.col + 1,
                     ch,
                     instrument
                 ));
@@ -663,12 +663,12 @@ impl App {
     pub fn grid_remove_selected_column(&mut self) {
         let (before, res, remaining) = {
             let mut eng = self.lock();
-            let Some(gi) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(gi) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 drop(eng);
                 self.set_status("No GRID instrument");
                 return;
             };
-            let col = self.grid_col;
+            let col = self.grid.col;
             let len = eng.module.grids[gi].columns.len();
             if len <= 1 {
                 drop(eng);
@@ -688,11 +688,11 @@ impl App {
             (before, (col, ins), rem)
         };
         self.record_module_undo_labeled(before, "GRID remove column");
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_sel = None;
-        self.grid_col = self.grid_col.min(remaining.saturating_sub(1));
-        self.grid_ensure_col_scroll(self.grid_col, remaining);
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.sel = None;
+        self.grid.col = self.grid.col.min(remaining.saturating_sub(1));
+        self.grid_ensure_col_scroll(self.grid.col, remaining);
         self.clamp_all();
         self.set_status(format!(
             "Removed GRID column {} (instrument {:02X}); channel data kept",
@@ -706,14 +706,14 @@ impl App {
     pub fn grid_move_selected_column(&mut self, delta: isize) {
         let (before, moved) = {
             let mut eng = self.lock();
-            let Some(gi) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(gi) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 return;
             };
             let len = eng.module.grids[gi].columns.len();
             if len < 2 {
                 return;
             }
-            let col = self.grid_col.min(len - 1);
+            let col = self.grid.col.min(len - 1);
             let dst = col as isize + delta;
             if dst < 0 || dst >= len as isize {
                 return;
@@ -730,7 +730,7 @@ impl App {
         };
         if let Some((_src, dst, len)) = moved {
             self.record_module_undo_labeled(before, "GRID reorder column");
-            self.grid_col = dst;
+            self.grid.col = dst;
             self.grid_ensure_col_scroll(dst, len);
             self.set_status(format!("Moved GRID column to position {}/{}", dst + 1, len));
         }
@@ -739,7 +739,7 @@ impl App {
     pub fn grid_remove_last_column(&mut self) {
         let grid_idx = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
         };
         let Some(grid_idx) = grid_idx else {
             self.set_status("No GRID instrument to detach a column from");
@@ -762,19 +762,19 @@ impl App {
         match res {
             Ok((_removed_col, ins)) => {
                 self.record_module_undo_labeled(before, "GRID remove column");
-                self.grid_palette_popup = None;
-                self.grid_note_picker = None;
-                self.grid_sel = None;
-                self.grid_clip = None;
-                self.grid_last_click = None;
-                self.grid_drag_active = false;
-                self.grid_drag_moved = false;
-                self.grid_paint_drag = false;
-                self.grid_paint_last = None;
-                self.grid_paint_before = None;
+                self.grid.palette_popup = None;
+                self.grid.note_picker = None;
+                self.grid.sel = None;
+                self.grid.clip = None;
+                self.grid.last_click = None;
+                self.grid.drag_active = false;
+                self.grid.drag_moved = false;
+                self.grid.paint_drag = false;
+                self.grid.paint_last = None;
+                self.grid.paint_before = None;
                 self.clamp_all();
                 if was_only_column {
-                    self.grid_setup_mode = false;
+                    self.grid.setup_mode = false;
                     self.set_status(format!(
                         "Removed GRID instrument (last column instrument {:02X}); channel data kept",
                         ins
@@ -782,12 +782,12 @@ impl App {
                 } else {
                     let total = {
                         let eng = self.lock();
-                        Self::active_grid_index(&eng.module, self.grid_index)
+                        Self::active_grid_index(&eng.module, self.grid.index)
                             .map(|idx| eng.module.grids[idx].columns.len())
                             .unwrap_or(1)
                     };
-                    self.grid_col = self.grid_col.min(total.saturating_sub(1));
-                    self.grid_ensure_col_scroll(self.grid_col, total);
+                    self.grid.col = self.grid.col.min(total.saturating_sub(1));
+                    self.grid_ensure_col_scroll(self.grid.col, total);
                     self.set_status(format!(
                         "Detached last GRID column (instrument {:02X}); channel data kept",
                         ins
@@ -802,10 +802,10 @@ impl App {
         let pages = {
             let eng = self.lock();
             let (_, rows) =
-                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
             crate::grid::page_count(rows)
         };
-        let next = (self.grid_page as isize + delta).clamp(0, pages as isize - 1) as usize;
+        let next = (self.grid.page as isize + delta).clamp(0, pages as isize - 1) as usize;
         self.grid_page_select(next);
     }
 
@@ -815,11 +815,11 @@ impl App {
         let pages = {
             let eng = self.lock();
             let (_, rows) =
-                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
             crate::grid::page_count(rows)
         };
         let next = page.min(pages.saturating_sub(1));
-        let changed = next != self.grid_page;
+        let changed = next != self.grid.page;
         if !changed {
             let preview_active = {
                 let eng = self.lock();
@@ -830,14 +830,14 @@ impl App {
             }
             return;
         }
-        self.grid_page = next;
-        self.grid_sel = None;
-        self.grid_drag_active = false;
-        self.grid_drag_moved = false;
-        self.grid_note_latch = false;
-        self.grid_paint_drag = false;
-        self.grid_paint_last = None;
-        self.grid_paint_before = None;
+        self.grid.page = next;
+        self.grid.sel = None;
+        self.grid.drag_active = false;
+        self.grid.drag_moved = false;
+        self.grid.note_latch = false;
+        self.grid.paint_drag = false;
+        self.grid.paint_last = None;
+        self.grid.paint_before = None;
         // Selecting a page while a GRID preview is active focuses preview on
         // that page alone (page headers start this even while stopped).
         let preview_active = {
@@ -858,19 +858,19 @@ impl App {
         let pages = {
             let eng = self.lock();
             let (_, rows) =
-                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
             crate::grid::page_count(rows)
         };
         let next = page.min(pages.saturating_sub(1));
-        if next != self.grid_page {
-            self.grid_page = next;
-            self.grid_sel = None;
-            self.grid_drag_active = false;
-            self.grid_drag_moved = false;
-            self.grid_note_latch = false;
-            self.grid_paint_drag = false;
-            self.grid_paint_last = None;
-            self.grid_paint_before = None;
+        if next != self.grid.page {
+            self.grid.page = next;
+            self.grid.sel = None;
+            self.grid.drag_active = false;
+            self.grid.drag_moved = false;
+            self.grid.note_latch = false;
+            self.grid.paint_drag = false;
+            self.grid.paint_last = None;
+            self.grid.paint_before = None;
         }
         self.play_grid_preview_page(next);
     }

@@ -95,7 +95,7 @@ fn apply_area_data(
     area: GridArea,
     data: &[Vec<GridStepData>],
 ) -> usize {
-    let cols: Vec<(usize, u8, u8, usize)> = {
+    let cols: Vec<(usize, u16, u8, usize)> = {
         let Some(grid) = module.grids.get(grid_idx) else {
             return 0;
         };

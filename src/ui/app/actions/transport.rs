@@ -7,28 +7,28 @@ impl App {
         match action {
             Action::PlaySong => {
                 if self.screen == Screen::Grid
-                    && !self.grid_setup_mode
+                    && !self.grid.setup_mode
                     && !self.lock().module.grids.is_empty()
                 {
                     self.play_grid_preview();
                     return Ok(());
                 }
                 if self.screen == Screen::Pattern
-                    && self.pattern_sel_loop
-                    && self.pattern_sel.is_some_and(|sel| !sel.is_single_cell())
+                    && self.pattern.sel_loop
+                    && self.pattern.sel.is_some_and(|sel| !sel.is_single_cell())
                 {
                     self.play_selection_preview();
                     return Ok(());
                 }
-                if self.screen == Screen::Pattern && self.pattern_sel.is_none() {
-                    self.pattern_sel_loop = false;
+                if self.screen == Screen::Pattern && self.pattern.sel.is_none() {
+                    self.pattern.sel_loop = false;
                 }
-                self.pattern_edit = None;
-                self.pattern_menu_open = false;
-                self.pattern_menu_hover = None;
+                self.pattern.edit = None;
+                self.pattern.menu_open = false;
+                self.pattern.menu_hover = None;
                 self.stop_preview_if_active();
                 self.clear_live_record_state();
-                self.follow_playback = true;
+                self.pattern.follow_playback = true;
                 let (order, _) = {
                     let __engine_arc = Arc::clone(&self.engine);
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -43,15 +43,15 @@ impl App {
             }
             Action::PlayPattern => {
                 if self.screen == Screen::Pattern
-                    && self.pattern_sel_loop
-                    && self.pattern_sel.is_some_and(|sel| !sel.is_single_cell())
+                    && self.pattern.sel_loop
+                    && self.pattern.sel.is_some_and(|sel| !sel.is_single_cell())
                 {
                     self.play_selection_preview();
                     return Ok(());
                 }
                 self.stop_preview_if_active();
                 self.clear_live_record_state();
-                self.follow_playback = true;
+                self.pattern.follow_playback = true;
                 let pat = {
                     let __engine_arc = Arc::clone(&self.engine);
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -64,13 +64,13 @@ impl App {
             }
             Action::PlaySelection => self.play_selection_preview(),
             Action::PlayFromCursor => {
-                self.pattern_edit = None;
-                self.pattern_menu_open = false;
-                self.pattern_menu_hover = None;
+                self.pattern.edit = None;
+                self.pattern.menu_open = false;
+                self.pattern.menu_hover = None;
                 self.stop_preview_if_active();
                 self.clear_live_record_state();
-                self.follow_playback = true;
-                let (order, row) = (self.selected_order, self.cursor_row);
+                self.pattern.follow_playback = true;
+                let (order, row) = (self.selected_order, self.pattern.cursor_row);
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                 eng.stop();

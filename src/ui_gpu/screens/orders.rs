@@ -1129,9 +1129,9 @@ pub fn draw_orders_screen(
         });
 
     let blocked = app.dialog.is_some()
-        || app.context_help.is_some()
+        || app.help.overlay.is_some()
         || app.jam_scale_menu_open
-        || app.pattern_menu_open
+        || app.pattern.menu_open
         || app.theme_menu_open;
     if !blocked {
         let settings_overflows = scroll_out.content_size.y > scroll_out.inner_rect.height() + 1.0;
@@ -1146,8 +1146,8 @@ pub fn draw_orders_screen(
                     let next = (app.selected_order as i32 + steps * 3).clamp(0, max_o) as usize;
                     if next != app.selected_order {
                         app.select_order(next);
-                        if eng.transport_playing() && app.follow_playback {
-                            app.follow_playback = false;
+                        if eng.transport_playing() && app.pattern.follow_playback {
+                            app.pattern.follow_playback = false;
                             app.set_status(FOLLOW_PAUSED_HINT);
                         }
                         dirty = true;

@@ -1,6 +1,6 @@
 [package]
 name = "loomtrak-studio"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 rust-version = "1.85"
 authors = ["LoomTrak Studio contributors"]
@@ -38,7 +38,7 @@ libc = "0.2"
 maintainer = "franticnick <franticnick@users.noreply.github.com>"
 copyright = "2026 franticnick and LoomTrak Studio contributors"
 license-file = ["LICENSE", "1"]
-extended-description = """LoomTrak Studio is a modern music tracker studio with legacy tracker support, built from scratch in Rust. Compose and arrange native .ltstudio songs in a native GPU editor, with FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import, Sound Lab, Live Jam, and XM/MOD/WAV/MIDI export."""
+extended-description = """LoomTrak Studio is a modern music tracker studio with legacy tracker support, built from scratch in Rust. Compose and arrange native .ltstudio songs in a native GPU editor, with legacy XM, ProTracker MOD, S3M, IT and C64 SID/PSID import into editable native projects, Sound Lab (including the built-in Studio synth with dual LFOs), Live Jam, and WAV/MIDI export."""
 section = "sound"
 priority = "optional"
 depends = "$auto"

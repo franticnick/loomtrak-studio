@@ -7,8 +7,8 @@ fn space_on_grid_plays_and_pauses_page_preview_without_painting() {
     let mut app = make_app(build_demo_song());
     app.screen = Screen::Grid;
     assert!(click_spot(&mut app, Action::GridCreateGroup(0)));
-    app.grid_col = 0;
-    app.grid_row = 0;
+    app.grid.col = 0;
+    app.grid.row = 0;
     let before = app.lock().module.patterns[0].cells.clone();
 
     // Space starts the GRID page preview (like F5) and never toggles the step.
@@ -70,7 +70,7 @@ fn paging_grid_while_previewing_retargets_the_loop_to_the_new_page() {
 
     // Paging to page 2 while the preview runs moves the loop with the view.
     assert!(click_spot(&mut app, Action::GridPageNext));
-    assert_eq!(app.grid_page, 1);
+    assert_eq!(app.grid.page, 1);
     {
         let eng = app.lock();
         assert!(eng.playing && !eng.paused && eng.preview_grid_only);
@@ -81,7 +81,7 @@ fn paging_grid_while_previewing_retargets_the_loop_to_the_new_page() {
     // Jump to page 4 (rows 48..64): Space now pauses/resumes page 4, not page 1.
     assert!(click_spot(&mut app, Action::GridPageNext));
     assert!(click_spot(&mut app, Action::GridPageNext));
-    assert_eq!(app.grid_page, 3);
+    assert_eq!(app.grid.page, 3);
     {
         let eng = app.lock();
         assert_eq!(eng.loop_rows, Some((48, 64)));
@@ -100,7 +100,7 @@ fn paging_grid_while_previewing_retargets_the_loop_to_the_new_page() {
     app.handle_keys(&[Key::Space], false, false);
     assert!(app.lock().paused);
     assert!(click_spot(&mut app, Action::GridPagePrev));
-    assert_eq!(app.grid_page, 2);
+    assert_eq!(app.grid.page, 2);
     {
         let eng = app.lock();
         assert!(eng.playing && !eng.paused && eng.preview_grid_only);
@@ -111,7 +111,7 @@ fn paging_grid_while_previewing_retargets_the_loop_to_the_new_page() {
     // With no preview active, paging only changes the visible page.
     app.execute_action(Action::Stop);
     assert!(click_spot(&mut app, Action::GridPagePrev));
-    assert_eq!(app.grid_page, 1);
+    assert_eq!(app.grid.page, 1);
     {
         let eng = app.lock();
         assert!(!eng.playing);
@@ -136,7 +136,7 @@ fn paging_loom3_acid_grid_while_previewing_retargets_the_loop() {
     // The acid view's < 3/4 > page buttons retarget the running preview.
     assert!(click_spot(&mut app, Action::GridPageNext));
     assert!(click_spot(&mut app, Action::GridPageNext));
-    assert_eq!(app.grid_page, 2);
+    assert_eq!(app.grid.page, 2);
     {
         let eng = app.lock();
         assert!(eng.playing && !eng.paused && eng.preview_grid_only);
@@ -253,7 +253,7 @@ fn space_after_creating_second_grid_previews_the_new_grid() {
     let mut app = make_app(build_demo_song());
     app.screen = Screen::Grid;
     assert!(click_spot(&mut app, Action::GridCreateGroup(0)));
-    assert_eq!(app.grid_index, 0);
+    assert_eq!(app.grid.index, 0);
 
     // Start then pause the first GRID's page preview with Space.
     app.handle_keys(&[Key::Space], false, false);
@@ -272,8 +272,8 @@ fn space_after_creating_second_grid_previews_the_new_grid() {
     // Open setup and create a second GRID from SYNTH (appends CH13-15).
     assert!(click_spot(&mut app, Action::GridSetupOpen));
     assert!(click_spot(&mut app, Action::GridCreateGroup(1)));
-    assert!(!app.grid_setup_mode);
-    assert_eq!(app.grid_index, 1);
+    assert!(!app.grid.setup_mode);
+    assert_eq!(app.grid.index, 1);
     {
         let eng = app.lock();
         assert_eq!(eng.module.grids.len(), 2);
@@ -300,7 +300,7 @@ fn space_after_creating_second_grid_previews_the_new_grid() {
 
     // Switching active GRID also ends the old GRID's preview.
     app.handle_keys(&[Key::Tab], true, false);
-    assert_eq!(app.grid_index, 0);
+    assert_eq!(app.grid.index, 0);
     {
         let eng = app.lock();
         assert!(!eng.playing);
@@ -439,9 +439,9 @@ fn grid_delete_key_clears_step_or_selected_block_not_column() {
             49
         );
     }
-    app.grid_col = 0;
-    app.grid_row = 0;
-    app.grid_sel = None;
+    app.grid.col = 0;
+    app.grid.row = 0;
+    app.grid.sel = None;
     app.handle_keys(&[Key::Delete], false, false);
     {
         let eng = app.lock();
@@ -465,9 +465,9 @@ fn grid_delete_key_clears_step_or_selected_block_not_column() {
     // Backspace clears every lit step inside a selected block as one undo.
     assert!(click_spot(&mut app, Action::GridStep(0, 2)));
     assert!(click_spot(&mut app, Action::GridStep(1, 2)));
-    app.grid_col = 0;
-    app.grid_row = 2;
-    app.grid_sel = Some(GridSelection {
+    app.grid.col = 0;
+    app.grid.row = 2;
+    app.grid.sel = Some(GridSelection {
         anchor_col: 0,
         anchor_row: 2,
         col: 1,
@@ -536,8 +536,8 @@ fn grid_velocity_note_root_latch_and_clipboard_expression() {
     }
     assert!(app.status_message().unwrap_or("").contains("velocity 6/8"));
     // A further press at no change / off cell gives helpful status.
-    app.grid_col = 2;
-    app.grid_row = 3;
+    app.grid.col = 2;
+    app.grid.row = 3;
     app.handle_keys(&[Key::Minus], false, false);
     assert!(app
         .status_message()
@@ -546,8 +546,8 @@ fn grid_velocity_note_root_latch_and_clipboard_expression() {
 
     // Piano note entry writes a real note into the cursor step while keeping
     // the step's velocity; Q at octave 4 is C-5 (note 61).
-    app.grid_col = 0;
-    app.grid_row = 0;
+    app.grid.col = 0;
+    app.grid.row = 0;
     app.handle_keys(&[Key::Q], false, false);
     {
         let eng = app.lock();
@@ -566,9 +566,9 @@ fn grid_velocity_note_root_latch_and_clipboard_expression() {
     // ROOT latch: click ROOT, lower octave, press Z -> C-3 (note 37) becomes
     // column 1's root; existing hits keep their note and new clicks use it.
     assert!(click_spot(&mut app, Action::GridColumnRoot));
-    assert!(app.grid_note_latch);
+    assert!(app.grid.note_latch);
     app.handle_keys(&[Key::LeftBracket, Key::Z], false, false);
-    assert!(!app.grid_note_latch);
+    assert!(!app.grid.note_latch);
     assert_eq!(app.octave, 3);
     {
         let eng = app.lock();
@@ -590,15 +590,15 @@ fn grid_velocity_note_root_latch_and_clipboard_expression() {
 
     // Copy the 1-col x 2-step block and paste it into column 2: source note,
     // instrument (paint color) and velocity travel with the beat.
-    app.grid_sel = Some(GridSelection {
+    app.grid.sel = Some(GridSelection {
         anchor_col: 0,
         anchor_row: 0,
         col: 0,
         row: 1,
     });
     app.handle_keys(&[Key::C], false, true);
-    app.grid_col = 1;
-    app.grid_row = 0;
+    app.grid.col = 1;
+    app.grid.row = 0;
     app.handle_keys(&[Key::V], false, true);
     {
         let eng = app.lock();
@@ -650,7 +650,7 @@ fn grid_rhythm_transform_shortcuts_duplicate_and_undo() {
     assert!(click_spot(&mut app, Action::GridCreateGroup(0)));
     assert!(click_spot(&mut app, Action::GridStep(0, 0)));
     assert!(click_spot(&mut app, Action::GridStep(1, 2)));
-    app.grid_sel = Some(GridSelection {
+    app.grid.sel = Some(GridSelection {
         anchor_col: 0,
         anchor_row: 0,
         col: 1,
@@ -693,8 +693,8 @@ fn grid_rhythm_transform_shortcuts_duplicate_and_undo() {
     );
     // Ctrl+D duplicates the block to page 2, switches page, selects the copy.
     app.handle_keys(&[Key::D], false, true);
-    assert_eq!(app.grid_page, 1);
-    assert_eq!(app.grid_sel.unwrap().bounds(), (0, 1, 0, 3));
+    assert_eq!(app.grid.page, 1);
+    assert_eq!(app.grid.sel.unwrap().bounds(), (0, 1, 0, 3));
     assert_eq!(hits(&app, 1), hits(&app, 0));
     assert!(app
         .status_message()
@@ -704,4 +704,46 @@ fn grid_rhythm_transform_shortcuts_duplicate_and_undo() {
     app.do_undo();
     assert!(hits(&app, 1).is_empty());
     assert!(!hits(&app, 0).is_empty());
+}
+
+#[test]
+fn grid_kit_grows_channels_when_song_uses_all_32_xm_channels() {
+    let m = Module::new(32);
+    let mut app = make_app(m);
+    app.screen = Screen::Grid;
+    app.execute_action(Action::GridCreateKit(0));
+    {
+        let eng = app.lock();
+        let grid = eng.module.grids.first().expect("BOOM grid");
+        assert_eq!(grid.name, "BOOM");
+        assert_eq!(grid.columns.len(), 10);
+        assert_eq!(grid.base_channel, 32);
+        assert_eq!(eng.module.channels, 42);
+    }
+    assert!(app.grid.setup_error.is_none());
+    assert!(app.status_message().unwrap_or("").contains("BOOM"));
+}
+
+#[test]
+fn grid_kit_setup_shows_inline_error_for_overlapping_target() {
+    let mut m = Module::new(32);
+    m.grids.push(GridDevice {
+        name: "BIG".into(),
+        base_channel: 0,
+        columns: vec![1; 24],
+        notes: vec![DEFAULT_GRID_NOTE; 24],
+        scale_root: 0,
+        scale: 0,
+    });
+    let mut app = make_app(m);
+    app.screen = Screen::Grid;
+    app.execute_action(Action::GridSetupOpen);
+    app.grid.target_channel = Some(0);
+    app.execute_action(Action::GridCreateKit(0));
+    let err = app.grid.setup_error.clone().expect("inline setup error");
+    assert!(err.contains("overlaps"), "{err}");
+    assert_eq!(app.lock().module.grids.len(), 1);
+    // Adjusting the target clears a stale error.
+    app.execute_action(Action::GridTargetAuto);
+    assert!(app.grid.setup_error.is_none());
 }

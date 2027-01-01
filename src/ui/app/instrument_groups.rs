@@ -91,7 +91,7 @@ impl App {
             return;
         }
         if sorted.len() == 1 {
-            self.apply_instrument_selection((sorted[0] + 1) as u8);
+            self.apply_instrument_selection((sorted[0] + 1) as u16);
             return;
         }
         let lo = sorted[0];
@@ -110,7 +110,7 @@ impl App {
                 .min_by_key(|&i| (i as isize - focus as isize).unsigned_abs())
                 .unwrap_or(lo)
         };
-        self.apply_instrument_selection((focus + 1) as u8);
+        self.apply_instrument_selection((focus + 1) as u16);
     }
 
     /// Extend the sidebar instrument range selection (Shift+click). Keeps the
@@ -134,7 +134,7 @@ impl App {
         self.selected_group = None;
         self.instrument_multi.clear();
         self.instrument_sel = Some((anchor, idx));
-        self.apply_instrument_selection((idx + 1) as u8);
+        self.apply_instrument_selection((idx + 1) as u16);
         let (lo, hi) = if anchor <= idx {
             (anchor, idx)
         } else {
@@ -491,7 +491,7 @@ impl App {
                 self.midi_preview_owned = false;
                 self.record_module_undo_labeled(before, "move instrument");
                 let map = &mv.slot_map;
-                let map_num = |n: u8| -> u8 {
+                let map_num = |n: u16| -> u16 {
                     let idx = n as usize;
                     if idx > 0 && idx < map.len() {
                         map[idx]
@@ -500,17 +500,17 @@ impl App {
                     }
                 };
                 self.selected_instrument =
-                    map_num(self.selected_instrument).clamp(1, MAX_INSTRUMENTS as u8);
-                if let Some(paint) = self.grid_paint {
-                    self.grid_paint = Some(map_num(paint));
+                    map_num(self.selected_instrument).clamp(1, MAX_INSTRUMENTS as u16);
+                if let Some(paint) = self.grid.paint {
+                    self.grid.paint = Some(map_num(paint));
                 }
                 self.selected_instrument_group = None;
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
                 self.last_instrument_click = None;
                 self.last_instrument_group_click = None;
-                self.grid_palette_popup = None;
-                self.grid_note_picker = None;
+                self.grid.palette_popup = None;
+                self.grid.note_picker = None;
                 self.ensure_instrument_scroll();
                 let dest = match target_name {
                     Some(name) => format!(" in group '{}'", name),
@@ -554,6 +554,6 @@ impl App {
                 .find(|&i| i < cur)
                 .unwrap_or(*visible.last().unwrap())
         };
-        self.select_instrument((next + 1) as u8);
+        self.select_instrument((next + 1) as u16);
     }
 }

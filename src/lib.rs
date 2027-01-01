@@ -2,35 +2,12 @@
 //! — built from scratch in Rust.
 //!
 //! Compose and arrange native `.ltstudio` songs in a native GPU editor, with
-//! FastTracker II XM and ProTracker MOD editing/playback, S3M/IT/SID import,
-//! Sound Lab (including the built-in Studio synth with dual LFOs), Live Jam,
-//! and WAV/MIDI export.
+//! legacy XM, ProTracker MOD, S3M, IT and C64 SID/PSID import into editable
+//! native projects, Sound Lab (including the built-in Studio synth with dual
+//! LFOs), Live Jam, and WAV/MIDI export.
 
 pub mod acid;
 pub mod agent_api;
-pub mod agent_schemas_core;
-pub mod agent_schemas_ext;
-pub mod agent_schemas_inspect;
-pub mod agent_schemas_music;
-pub mod agent_tool_schemas;
-pub mod agent_tools_arrangement;
-pub mod agent_tools_compose;
-pub mod agent_tools_compose_analysis;
-pub mod agent_tools_ext;
-pub mod agent_tools_gen_common;
-pub mod agent_tools_generators;
-pub mod agent_tools_guide;
-pub mod agent_tools_inspect;
-pub mod agent_tools_instruments;
-pub mod agent_tools_layers;
-pub mod agent_tools_motif;
-pub mod agent_tools_music;
-pub mod agent_tools_routing;
-pub mod agent_tools_sampling;
-pub mod agent_tools_song;
-#[cfg(test)]
-mod agent_tools_test_support;
-pub mod agent_tools_theory;
 pub mod ai_assist;
 pub mod audio;
 pub mod audio_pack;

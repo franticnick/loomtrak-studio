@@ -459,7 +459,7 @@ fn key_multi_column_dialogs_and_context_help_render_without_panic() {
     for full in [false, true] {
         let mut st = ContextHelpState::new(HelpTarget::Pattern);
         st.full_manual = full;
-        app.context_help = Some(st);
+        app.help.overlay = Some(st);
         let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
         assert!(!out.shapes.is_empty());
     }
@@ -673,10 +673,11 @@ fn clicking_row_number_previews_all_channels_in_row() {
     );
 
     assert!(
-        app.pattern_sel
+        app.pattern
+            .sel
             .is_some_and(|s| s.anchor_row == 0 && s.row == 0 && s.anchor_ch == 0),
         "row-number click should select the whole row: {:?}",
-        app.pattern_sel
+        app.pattern.sel
     );
     assert!(
         app.pattern_preview_active,
@@ -747,9 +748,9 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         }],
     );
     assert!(
-        app.pattern_sel.is_none(),
+        app.pattern.sel.is_none(),
         "micro-jitter click should not leave a block selection: {:?}",
-        app.pattern_sel
+        app.pattern.sel
     );
 
     // Real drag downward across several rows (even starting on FX column) -> must create a multi-row selection.
@@ -791,9 +792,9 @@ fn pattern_selection_ignores_micro_jitter_but_accepts_real_drag() {
         }],
     );
     assert!(
-        app.pattern_sel.is_some_and(|s| !s.is_single_cell()),
+        app.pattern.sel.is_some_and(|s| !s.is_single_cell()),
         "real drag should select a multi-row block: {:?}",
-        app.pattern_sel
+        app.pattern.sel
     );
     assert!(app.dialog.is_none());
     assert!(!popover_is_open(&ctx));
@@ -1243,7 +1244,7 @@ fn close_confirm_and_confirm_help_dialogs_are_tightly_proportioned() {
     );
 
     // 3. Context help for Confirm action: uses compact height instead of stretching 3 strips across 500px.
-    app.context_help = Some(ContextHelpState::new(HelpTarget::Confirm));
+    app.help.overlay = Some(ContextHelpState::new(HelpTarget::Confirm));
     let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     let out = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     let mut help_rect = None;
@@ -3208,7 +3209,7 @@ fn routing_automation_usability_upgrades_work_end_to_end() {
             }
         }
     }
-    app.pattern_sel = Some(loomtrak_studio::ui::app::PatternSelection {
+    app.pattern.sel = Some(loomtrak_studio::ui::app::PatternSelection {
         anchor_row: 0,
         anchor_ch: 0,
         row: 7,
@@ -3310,7 +3311,7 @@ fn grid_channel_header_solo_and_shift_mute() {
     let eng_arc = Arc::new(Mutex::new(Engine::new(module.clone(), 44100)));
     let mut app = App::new(Arc::clone(&eng_arc), false, "test".into(), None);
     app.screen = Screen::Grid;
-    app.grid_index = 0;
+    app.grid.index = 0;
     let mut render_eng = Engine::new(module, 44100);
     let (w, h) = (1280.0, 720.0);
     let mut t = 1.0_f64;
@@ -3321,8 +3322,8 @@ fn grid_channel_header_solo_and_shift_mute() {
                  eng_arc: &Arc<Mutex<Engine>>,
                  t: &mut f64| {
         let snap = eng_arc.lock().unwrap();
-        render_eng.mute = snap.mute;
-        render_eng.solo = snap.solo;
+        render_eng.mute = snap.mute.clone();
+        render_eng.solo = snap.solo.clone();
         *render_eng.module = snap.module.clone();
         drop(snap);
         *t += 0.05;

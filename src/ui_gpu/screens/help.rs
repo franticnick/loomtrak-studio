@@ -229,7 +229,7 @@ pub fn draw_tutorial_screen(
     let mut dirty = false;
     let mut act = None;
     let total = tutorial::step_count().max(1);
-    let step_idx = app.tutorial_step.min(total - 1);
+    let step_idx = app.help.tutorial_step.min(total - 1);
     let step = &tutorial::STEPS[step_idx];
     let header_h = (22.0 * sc).round();
     let footer_h = (32.0 * sc).round();

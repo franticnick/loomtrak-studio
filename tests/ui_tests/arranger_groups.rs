@@ -123,7 +123,7 @@ fn instrument_group_delete_works_from_sidebar_focus_and_minus_button() {
     // Click the group header while on Pattern, then press Delete: the focused
     // instrument list removes the group instead of editing the pattern.
     app.screen = Screen::Pattern;
-    app.edit_mode = false;
+    app.pattern.edit_mode = false;
     assert!(click_spot(&mut app, Action::InstrumentGroupSelect(0)));
     app.instrument_list_focus = true;
     assert_eq!(app.selected_instrument_group, Some(0));
@@ -217,7 +217,7 @@ fn collapsed_all_channels_blocks_editing_and_groups_persist_in_projects() {
     let mut app = make_app(Module::new(4));
     app.screen = Screen::Pattern;
     app.cursor_channel = 0;
-    app.pattern_sel = Some(PatternSelection {
+    app.pattern.sel = Some(PatternSelection {
         anchor_row: 0,
         anchor_ch: 0,
         row: 0,
@@ -228,7 +228,7 @@ fn collapsed_all_channels_blocks_editing_and_groups_persist_in_projects() {
     assert!(click_spot(&mut app, Action::GroupToggle(0)));
     assert!(app.lock().module.visible_pattern_channels().is_empty());
     app.handle_keys(&[Key::Escape], false, false);
-    app.edit_mode = true;
+    app.pattern.edit_mode = true;
     let before = app.lock().module.patterns[0].get(0, 0, 4).note;
     app.handle_keys(&[Key::Z], false, false);
     assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).note, before);
@@ -294,9 +294,9 @@ fn custom_scale_editor_and_unified_popups_work_everywhere() {
     ));
     app.lock().module.set_song_scale(0, custom_idx, true);
     app.cursor_channel = 0;
-    app.cursor_row = 0;
-    app.cursor_pos = 0;
-    app.edit_mode = true;
+    app.pattern.cursor_row = 0;
+    app.pattern.cursor_pos = 0;
+    app.pattern.edit_mode = true;
     app.octave = 4;
     // Verify Pattern snaps to the custom root+tritone scale:
     // Key::W is upper-octave D-5 (63) -> snaps to C-5 (61).
@@ -307,7 +307,7 @@ fn custom_scale_editor_and_unified_popups_work_everywhere() {
     };
     assert_eq!(note, 61);
     // Key::T is upper-octave F#-5 (67) -> stays 67 because semitone 6 is enabled.
-    app.cursor_row = 1;
+    app.pattern.cursor_row = 1;
     app.handle_keys(&[Key::T], false, false);
     let note = {
         let eng = app.lock();

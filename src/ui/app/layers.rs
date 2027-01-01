@@ -33,7 +33,7 @@ impl App {
     pub fn open_new_layer_dialog(&mut self) {
         let has_slot = {
             let eng = self.lock();
-            let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+            let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
             eng.module
                 .instruments
                 .get(ins_idx)
@@ -59,7 +59,7 @@ impl App {
             5 => synth::SoundModel::Studio,
             _ => return,
         };
-        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
         {
             let __engine_arc = Arc::clone(&self.engine);
             let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -85,7 +85,7 @@ impl App {
     /// SID/generator layers open Sound Lab in edit mode; audio samples open the
     /// sample editor child view.
     pub fn open_layer_editor(&mut self, sample_idx: usize) {
-        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
         let (legacy_sid, has_sample, has_generator) = {
             let eng = self.lock();
             let Some(ins) = eng.module.instruments.get(ins_idx) else {
@@ -110,9 +110,9 @@ impl App {
             self.open_sound_lab();
         } else {
             self.stop_preview_if_active();
-            self.wave_sel = None;
-            self.selected_field = None;
-            self.num_edit = None;
+            self.sample.wave_sel = None;
+            self.instrument.selected_field = None;
+            self.instrument.num_edit = None;
             self.screen = Screen::Sample;
             self.set_status(format!(
                 "Sample editor: I{:02X} layer {:02X} - F3 returns to layers",
@@ -151,7 +151,7 @@ impl App {
     /// single audio layer opens the Sample editor, an empty slot opens the New
     /// Layer chooser, and a multi-layer instrument opens the F3 layer hub.
     pub fn open_instrument_sound_editor(&mut self) {
-        let ins_num = self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8);
+        let ins_num = self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16);
         let ins_idx = (ins_num - 1) as usize;
         let (legacy_sid, sample_count) = {
             let eng = self.lock();
@@ -191,7 +191,7 @@ impl App {
     pub fn open_starter_layer_picker(&mut self) {
         let has_room = {
             let eng = self.lock();
-            let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+            let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
             eng.module.instruments.get(ins_idx).is_some_and(|ins| {
                 ins.sid.is_some() || ins.samples.len() < MAX_SAMPLES_PER_INSTRUMENT
             })
@@ -310,7 +310,7 @@ impl App {
             return;
         };
         sample.name = sound_name.chars().take(22).collect();
-        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
         let result = {
             let __engine_arc = Arc::clone(&self.engine);
             let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -355,9 +355,9 @@ impl App {
         let (before, slot) = result;
         self.record_module_undo_labeled(before, "add Starter Kit layer");
         self.dialog = None;
-        self.apply_instrument_selection((ins_idx + 1) as u8);
+        self.apply_instrument_selection((ins_idx + 1) as u16);
         self.selected_sample = slot;
-        self.wave_sel = None;
+        self.sample.wave_sel = None;
         self.set_status(if slot > 0 {
             format!(
                 "Added Starter Kit '{}' as layer S{:02X} of I{:02X} - map in SAMPLE MAP or MAP ALL",

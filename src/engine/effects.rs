@@ -252,7 +252,8 @@ impl Engine {
     // ---- Envelopes / per-tick channel update -------------------------------
 
     pub(super) fn update_channel(&mut self, ch_idx: usize) {
-        if ch_idx >= self.module.channels || ch_idx >= INTERNAL_CHANNELS {
+        self.ensure_channel_state();
+        if ch_idx >= self.module.channels {
             return;
         }
         let mut ch = self.channels[ch_idx];
@@ -499,7 +500,7 @@ impl Engine {
         }
     }
 
-    pub(super) fn prepare_portamento(&mut self, ch: &mut Channel, cell: Cell, inst: u8) {
+    pub(super) fn prepare_portamento(&mut self, ch: &mut Channel, cell: Cell, inst: u16) {
         if cell.note > 0 {
             if cell.note == NOTE_OFF {
                 self.key_off(ch);
@@ -1221,7 +1222,8 @@ impl Engine {
     /// Process tick zero of the current row. When `read_new_notes` is false
     /// (pattern delay repeat), only non-zero-style effects run.
     pub(super) fn run_tick_zero(&mut self, read_new_notes: bool) {
-        let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+        self.ensure_channel_state();
+        let ch_count = self.module.channels.max(1);
         // A row preview processes only its selected channel(s): notes/effects/
         // global commands on other channels must not colour the audition.
         let preview_mask = self.row_preview.map(|rp| rp.channels);
@@ -1229,7 +1231,7 @@ impl Engine {
         if read_new_notes {
             let pattern_idx = self.pattern_index;
             let row = self.row;
-            let mut cells = [Cell::default(); INTERNAL_CHANNELS];
+            let mut cells = vec![Cell::default(); ch_count];
             let use_arranger = matches!(self.mode, PlayMode::Song | PlayMode::Jam)
                 && self.module.arranger.is_some();
             if use_arranger {
@@ -1242,8 +1244,8 @@ impl Engine {
                     *slot = pat.get(row, c, ch_count);
                 }
             }
-            if let Some(preview_cells) = self.row_preview_cells {
-                cells = preview_cells;
+            if let Some(preview_cells) = self.row_preview_cells.as_ref() {
+                cells.clone_from(preview_cells);
             }
             if let Some(fp) = self.fx_preview {
                 if fp.pattern == pattern_idx && fp.row == row && fp.ch < ch_count {
@@ -1436,6 +1438,7 @@ impl Engine {
     }
 
     pub(super) fn advance_tick(&mut self) {
+        self.ensure_channel_state();
         if !self.playing {
             return;
         }
@@ -1443,7 +1446,7 @@ impl Engine {
         if let Some(rp) = self.row_preview {
             // Hold the clicked row: wrap the tick timeline without reading new
             // notes, so the notes sustain and their effect state keeps evolving.
-            let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+            let ch_count = self.module.channels.max(1);
             if self.tick >= self.speed.max(1) {
                 self.tick = 0;
                 for c in 0..ch_count {
@@ -1473,7 +1476,7 @@ impl Engine {
             }
             self.run_tick_zero(read_new_notes);
         } else {
-            let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+            let ch_count = self.module.channels.max(1);
             let tick = self.tick;
             for c in 0..ch_count {
                 let mut ch = self.channels[c];

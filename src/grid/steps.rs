@@ -145,7 +145,7 @@ pub fn paint_step_with_note(
     column: usize,
     page: usize,
     step: usize,
-    instrument: u8,
+    instrument: u16,
     note: Option<u8>,
 ) -> bool {
     paint_step_with_note_vel(
@@ -171,7 +171,7 @@ pub fn paint_step_with_note_vel(
     column: usize,
     page: usize,
     step: usize,
-    instrument: u8,
+    instrument: u16,
     note: Option<u8>,
     velocity_level: u8,
 ) -> bool {
@@ -270,7 +270,7 @@ pub fn paint_step(
     column: usize,
     page: usize,
     step: usize,
-    instrument: u8,
+    instrument: u16,
 ) -> bool {
     paint_step_with_note(
         module, grid_idx, pat_idx, column, page, step, instrument, None,
@@ -290,7 +290,7 @@ pub fn click_paint_step_with_note(
     column: usize,
     page: usize,
     step: usize,
-    instrument: u8,
+    instrument: u16,
     note: Option<u8>,
 ) -> bool {
     click_paint_step_with_note_vel(
@@ -316,7 +316,7 @@ pub fn click_paint_step_with_note_vel(
     column: usize,
     page: usize,
     step: usize,
-    instrument: u8,
+    instrument: u16,
     note: Option<u8>,
     velocity_level: u8,
 ) -> bool {
@@ -359,7 +359,7 @@ pub fn click_paint_step(
     column: usize,
     page: usize,
     step: usize,
-    instrument: u8,
+    instrument: u16,
 ) -> bool {
     click_paint_step_with_note(
         module, grid_idx, pat_idx, column, page, step, instrument, None,
@@ -376,7 +376,7 @@ pub struct GridStepData {
     pub on: bool,
     pub note: u8,
     pub level: u8,
-    pub instrument: u8,
+    pub instrument: u16,
     pub effect: u8,
     pub param: u8,
 }
@@ -440,7 +440,7 @@ pub(crate) fn step_cell_mut(
     column: usize,
     page: usize,
     step: usize,
-) -> Option<(&mut Cell, u8, u8)> {
+) -> Option<(&mut Cell, u16, u8)> {
     let (ins, root, ch) = {
         let grid = module.grids.get(grid_idx)?;
         let ins = *grid.columns.get(column)?;
@@ -468,8 +468,8 @@ fn cell_is_grid_hit(cell: &Cell) -> bool {
 
 /// Resolve a paint/step instrument: valid slots pass through, otherwise the
 /// destination column's default instrument is used.
-pub(crate) fn resolve_step_instrument(instrument: u8, column_default: u8) -> u8 {
-    if (1..=MAX_INSTRUMENTS as u8).contains(&instrument) {
+pub(crate) fn resolve_step_instrument(instrument: u16, column_default: u16) -> u16 {
+    if (1..=MAX_INSTRUMENTS as u16).contains(&instrument) {
         instrument
     } else {
         column_default
@@ -483,7 +483,7 @@ pub(crate) fn resolve_step_instrument(instrument: u8, column_default: u8) -> u8 
 /// and can also write an effect-only command.
 pub(crate) fn apply_grid_data(
     cell: &mut Cell,
-    ins: u8,
+    ins: u16,
     root: u8,
     data: GridStepData,
     is_acid: bool,
@@ -757,7 +757,7 @@ pub fn set_step_note_with_instrument(
     page: usize,
     step: usize,
     note: u8,
-    instrument: u8,
+    instrument: u16,
 ) -> bool {
     set_step_note_with_instrument_vel(
         module,
@@ -783,7 +783,7 @@ pub fn set_step_note_with_instrument_vel(
     page: usize,
     step: usize,
     note: u8,
-    instrument: u8,
+    instrument: u16,
     velocity_level: u8,
 ) -> bool {
     if !(1..=96).contains(&note) {

@@ -96,7 +96,7 @@ for headless editing.
 | | `get_mixer_state` | Master volume, limiter state/ceiling and per-channel volume/pan/width/mute/solo (stored song mixer; live values in `--live`) |
 | | `list_scales` | All 16 built-in scales plus custom scales in this song |
 | | `list_instruments` | Instrument slots (1-based decimal + `slot_hex` UI label like `0D`), names, layer count, stereo flag, frames, SID/acid flags |
-| | `get_instrument` | Slot mix, envelopes, LOOM3/Sound Lab/SID knobs and per-layer sample details (channels, frames, peaks, loops, model and full generator `params` object including Studio `lfo1`/`lfo2`); slots are 1-based decimal (`0D` hex = slot 13; hex strings like `"0D"` accepted) |
+| | `get_instrument` | Slot mix, envelopes, LOOM3/Sound Lab/SID knobs and per-layer sample details (channels, frames, peaks, loops, model and full generator `params` object including Studio `lfo1`/`lfo2`); slots are 1-based decimal (`0D` hex = slot 13; hex strings like `"0D"` accepted; slots 1..255) |
 | | `list_presets` | Search Sound Lab/SID/LOOM3/**Studio** presets with `role`, `tags`, `looped`, `needs_off`, `register`, `character`, `description`; filter by `query`/`role`/`model`/`looped`/`needs_off` |
 | | `list_audio_files` | Read-only paginated discovery of WAV/MP3/FLAC files under a folder for import/adoption |
 | | `list_effects` | All tracker FX codes (`0..Z`, `E1..EE`, `X1/X2`, `Y/Z` LOOM3) |
@@ -315,8 +315,8 @@ song state and suggested next steps:
   with style groove and last-bar fill, bass, a 3-channel chord pad, lead/arp,
   scale lock, balanced channel volumes/pans and light reverb/delay sends.
   `style` is one of `techno`, `house`, `acid`, `synthwave`, `chiptune`, `dnb`,
-  `hiphop`, `electro`; `key`, `scale`, `bpm`, `bars`, `channels` (15–32,
-  default 16), `name` and `seed` are optional. The response returns `drums`
+  `hiphop`, `electro`; `key`, `scale`, `bpm`, `bars`, `channels` (15 or more,
+  default 16; dynamic with no fixed cap), `name` and `seed` are optional. The response returns `drums`
   mapping, melodic `instruments`, `progression_degrees`, `chord_bars`,
   `grid_index`, mixer layout hints and `suggested_next`.
 - **`list_presets`** now returns `{index, name, model, role, tags, looped,
@@ -379,7 +379,7 @@ arpeggio) are not baked into the MIDI timeline.
 Stereo samples are first-class: `import_sample` keeps stereo WAV/MP3/FLAC as
 interleaved stereo PCM, `get_instrument`/`list_instruments` report per-layer
 channels/frames/peaks/loops, and `edit_sample` preserves both channels plus
-exposes mid/side, swap, width scaling and mono downmix. Native `.ltstudio` v3 projects
+exposes mid/side, swap, width scaling and mono downmix. Native `.ltstudio` projects
 keep stereo samples losslessly as exact `f32` PCM; `export_wav`/`export_stems`
 render the stereo mixer; `save_song` writes `.ltstudio`.
 `get_mixer_state` reports and `set_mixer` accepts per-channel `volume`

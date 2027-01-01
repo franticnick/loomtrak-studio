@@ -25,7 +25,7 @@ use crate::model::*;
 pub const PROJECT_EXT: &str = "ltstudio";
 
 const MAGIC: &[u8; 16] = b"LOOMTRAK-STUDIO\0";
-const VERSION: u32 = 3;
+const VERSION: u32 = 1;
 const MAX_NAME_BYTES: usize = 4096;
 
 static TMP_FILE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -220,7 +220,9 @@ fn write_grids(out: &mut Vec<u8>, grids: &[GridDevice]) {
         push_string(out, &grid.name);
         push_u32(out, grid.base_channel as u32);
         push_u32(out, grid.columns.len() as u32);
-        out.extend_from_slice(&grid.columns);
+        for &col in &grid.columns {
+            push_u16(out, col);
+        }
         for col in 0..grid.columns.len() {
             out.push(grid.root_note(col));
         }
@@ -233,7 +235,7 @@ fn write_grids(out: &mut Vec<u8>, grids: &[GridDevice]) {
 
 fn read_grids(c: &mut Cursor<'_>) -> Result<Vec<GridDevice>> {
     let count = c.u32("GRID")? as usize;
-    if count == 0 || count > MAX_CHANNELS {
+    if count == 0 {
         return format_err("invalid LoomTrak Studio project GRID count");
     }
     let mut grids = Vec::with_capacity(count);
@@ -241,16 +243,12 @@ fn read_grids(c: &mut Cursor<'_>) -> Result<Vec<GridDevice>> {
         let name = c.string("GRID")?;
         let base_channel = c.u32("GRID")? as usize;
         let column_count = c.u32("GRID")? as usize;
-        if base_channel >= MAX_CHANNELS
-            || column_count == 0
-            || column_count > MAX_CHANNELS
-            || base_channel + column_count > MAX_CHANNELS
-        {
+        if column_count == 0 || base_channel.checked_add(column_count).is_none() {
             return format_err("invalid LoomTrak Studio project GRID channels");
         }
         let mut columns = Vec::with_capacity(column_count);
         for _ in 0..column_count {
-            let ins = c.u8("GRID")?;
+            let ins = c.u16("GRID")?;
             if ins == 0 || ins as usize > MAX_INSTRUMENTS {
                 return format_err("invalid LoomTrak Studio project GRID instrument");
             }
@@ -369,13 +367,9 @@ fn write_patterns(module: &Module, channels: usize) -> Vec<u8> {
                 }
                 out.push(mask);
                 if base {
-                    out.extend_from_slice(&[
-                        cell.note,
-                        cell.instrument,
-                        cell.volume,
-                        cell.effect,
-                        cell.param,
-                    ]);
+                    out.push(cell.note);
+                    push_u16(&mut out, cell.instrument);
+                    out.extend_from_slice(&[cell.volume, cell.effect, cell.param]);
                 }
                 if mask & 0x02 != 0 {
                     push_u16(&mut out, cell.sid_freq);
@@ -468,7 +462,7 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
             MAX_PATTERNS
         ));
     }
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let channels = module.channels.max(1);
     let mut out = Vec::with_capacity(8192);
     out.extend_from_slice(MAGIC);
     push_u32(&mut out, VERSION);
@@ -553,7 +547,7 @@ fn parse_head(payload: &[u8]) -> Result<Module> {
     let tracker = c.string("tracker")?;
     let version = c.u16("module version")?;
     let channels = c.u32("channel count")? as usize;
-    if channels == 0 || channels > MAX_CHANNELS {
+    if channels == 0 {
         return format_err(format!(
             "unsupported LoomTrak Studio project channel count {channels}"
         ));
@@ -579,7 +573,7 @@ fn parse_head(payload: &[u8]) -> Result<Module> {
         1 => {
             let slots = c.u32("arranger slots")? as usize;
             let arr_channels = c.u32("arranger channels")? as usize;
-            if slots > MAX_ORDERS || arr_channels == 0 || arr_channels > MAX_CHANNELS {
+            if slots > MAX_ORDERS || arr_channels == 0 {
                 return format_err("LoomTrak Studio project arranger exceeds tracker limits");
             }
             let mut lanes = Vec::with_capacity(slots);
@@ -646,7 +640,7 @@ fn parse_patterns(payload: &[u8], channels: usize) -> Result<Vec<Pattern>> {
                 let mut cell = Cell::default();
                 if mask & 0x01 != 0 {
                     cell.note = c.u8("pattern cell note")?;
-                    cell.instrument = c.u8("pattern cell instrument")?;
+                    cell.instrument = c.u16("pattern cell instrument")?;
                     cell.volume = c.u8("pattern cell volume")?;
                     cell.effect = c.u8("pattern cell effect")?;
                     cell.param = c.u8("pattern cell parameter")?;
@@ -672,7 +666,7 @@ fn parse_patterns(payload: &[u8], channels: usize) -> Result<Vec<Pattern>> {
                 if cell.note > NOTE_OFF {
                     cell.note = 0;
                 }
-                if cell.instrument > MAX_INSTRUMENTS as u8 {
+                if cell.instrument > MAX_INSTRUMENTS as u16 {
                     cell.instrument = 0;
                 }
                 pattern.set(row, ch, channels, cell);
@@ -1159,9 +1153,9 @@ mod tests {
     }
 
     #[test]
-    fn oversized_patterns_roundtrip_in_native_projects() {
+    fn max_row_patterns_roundtrip_in_native_projects() {
         let mut m = Module::new(32);
-        m.patterns[0] = Pattern::new(1024, 32);
+        m.patterns[0] = Pattern::new(MAX_ROWS, 32);
         for cell in &mut m.patterns[0].cells {
             *cell = Cell {
                 note: 49,
@@ -1580,7 +1574,7 @@ mod tests {
 
     #[test]
     fn project_rejects_legacy_versions() {
-        for version in [1u32, 2] {
+        for version in [2u32, 3, 4] {
             let mut bytes = encode_project(&Module::new(2)).unwrap();
             bytes[16..20].copy_from_slice(&version.to_le_bytes());
             let err = parse_project(&bytes).unwrap_err().to_string();
@@ -1591,6 +1585,109 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    #[test]
+    fn project_roundtrips_dynamic_high_channel_count() {
+        let mut m = Module::new(8);
+        m.set_channels(40);
+        m.channel_send_a[39] = 55;
+        m.channel_duck[38] = crate::model::ChannelDucking {
+            source: 39,
+            depth: 70,
+            release_ms: 200,
+        };
+        m.automation.push(crate::model::AutomationLane {
+            channel: 37,
+            param: crate::model::AutomationParam::Volume,
+            points: vec![crate::model::AutomationPoint {
+                row: 0,
+                value: 80,
+                curve: 0,
+            }],
+        });
+        m.macros[0] = crate::model::Macro {
+            value: 50,
+            target: crate::model::MacroTarget {
+                kind: crate::model::MacroTargetKind::ChannelFilter,
+                index: 39,
+            },
+        };
+        m.mixer.channel_volume[39] = 140;
+        m.patterns[0].set(
+            0,
+            39,
+            m.channels,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let bytes = encode_project(&m).unwrap();
+        let back = parse_project(&bytes).unwrap();
+        assert_eq!(back.channels, 40);
+        assert_eq!(back.channel_send_a.len(), 40);
+        assert_eq!(back.channel_send_a[39], 55);
+        assert_eq!(back.channel_duck[38].source, 39);
+        assert_eq!(back.automation[0].channel, 37);
+        assert_eq!(back.macros[0].target.index, 39);
+        assert_eq!(back.mixer.channel_volume[39], 140);
+        assert_eq!(back.patterns[0].get(0, 39, 40).note, 49);
+    }
+
+    #[test]
+    fn project_roundtrips_max_pattern_instrument_and_row_caps() {
+        assert_eq!(MAX_PATTERNS, 512);
+        assert_eq!(MAX_ROWS, 512);
+        assert_eq!(MAX_INSTRUMENTS, 255);
+        let mut m = Module::new(2);
+        m.instruments[MAX_INSTRUMENTS - 1].name = "Top Slot".into();
+        m.patterns[0] = Pattern::new(MAX_ROWS, 2);
+        m.patterns[0].set(
+            MAX_ROWS - 1,
+            1,
+            2,
+            Cell {
+                note: 49,
+                instrument: 255,
+                volume: 0x30,
+                effect: 0x0F,
+                param: 6,
+                ..Cell::default()
+            },
+        );
+        while m.patterns.len() < MAX_PATTERNS {
+            m.patterns.push(Pattern::new(1, 2));
+        }
+        m.orders = vec![0, (MAX_PATTERNS - 1) as u16];
+        m.grids.push(GridDevice {
+            name: "MAX".into(),
+            base_channel: 0,
+            columns: vec![255],
+            notes: vec![49],
+            scale_root: 0,
+            scale: 0,
+        });
+        let bytes = encode_project(&m).unwrap();
+        let loaded = parse_project(&bytes).unwrap();
+        assert_eq!(loaded.patterns.len(), MAX_PATTERNS);
+        assert_eq!(loaded.patterns[0].rows, MAX_ROWS);
+        assert_eq!(loaded.patterns[0].get(MAX_ROWS - 1, 1, 2).instrument, 255);
+        assert_eq!(loaded.instruments[MAX_INSTRUMENTS - 1].name, "Top Slot");
+        assert_eq!(loaded.grids[0].columns, vec![255]);
+        assert_eq!(loaded.orders, vec![0, (MAX_PATTERNS - 1) as u16]);
+    }
+
+    #[test]
+    fn project_rejects_row_and_pattern_counts_above_caps() {
+        let mut rows = Vec::new();
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&((MAX_ROWS + 1) as u32).to_le_bytes());
+        assert!(parse_patterns(&rows, 2).is_err());
+        let mut pats = Vec::new();
+        pats.extend_from_slice(&((MAX_PATTERNS + 1) as u32).to_le_bytes());
+        assert!(parse_patterns(&pats, 2).is_err());
     }
 
     #[test]

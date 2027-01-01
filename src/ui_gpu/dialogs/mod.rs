@@ -486,7 +486,7 @@ pub fn draw_active_dialog(
 
 /// Render the native `context_help` overlay (screen map, item detail, or full manual).
 pub fn draw_context_help(ctx: &egui::Context, app: &mut App, pal: &Palette, sc: f32) -> bool {
-    let Some(state) = app.context_help.clone() else {
+    let Some(state) = app.help.overlay.clone() else {
         return false;
     };
     let mut act: Option<Action> = None;
@@ -1413,7 +1413,7 @@ pub fn draw_fit_scale_dialog(
     let Some(mut st) = ctx.data(|d| d.get_temp::<FitScaleState>(state_id)) else {
         return false;
     };
-    if app.dialog.is_some() || app.context_help.is_some() {
+    if app.dialog.is_some() || app.help.overlay.is_some() {
         return false;
     }
 
@@ -1749,7 +1749,7 @@ pub fn draw_vis_and_manual_dialogs(
     pal: &Palette,
     sc: f32,
 ) -> bool {
-    if app.dialog.is_some() || app.context_help.is_some() {
+    if app.dialog.is_some() || app.help.overlay.is_some() {
         return false;
     }
     let vis_id = egui::Id::new(VIS_DIALOG_OPEN_ID);

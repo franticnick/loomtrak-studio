@@ -81,7 +81,7 @@ impl App {
             let eng = self.lock();
             let pat_idx = self.current_pattern_index(&eng.module);
             let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(0);
-            let Some(sel) = self.pattern_sel else {
+            let Some(sel) = self.pattern.sel else {
                 return Some(
                     "No Pattern block selection - close this dialog, select rows/channels with Shift+Arrows in Pattern, then reopen Export MIDI.".into(),
                 );
@@ -122,7 +122,7 @@ impl App {
                 eng.module.clone(),
                 pat_idx,
                 self.cursor_channel.min(ch_count - 1),
-                self.pattern_sel.map(|s| s.bounds()),
+                self.pattern.sel.map(|s| s.bounds()),
             )
         };
         let settings = self.midi_export.clone();
@@ -137,9 +137,7 @@ impl App {
                 if r0 >= rows || r1 >= rows {
                     return Err("The Pattern selection rows are outside the current pattern".into());
                 }
-                let channels: Vec<usize> = (c0..=c1)
-                    .filter(|&c| c < module.channels.min(MAX_CHANNELS))
-                    .collect();
+                let channels: Vec<usize> = (c0..=c1).filter(|&c| c < module.channels).collect();
                 if channels.is_empty() {
                     return Err("The Pattern selection contains no valid channels".into());
                 }
@@ -859,4 +857,17 @@ pub fn format_analysis_report(tab: usize, report: &Json) -> Vec<String> {
         }
     }
     lines
+}
+
+impl App {
+    pub(crate) fn handle_analysis_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenMixAnalysis => self.open_mix_analysis(),
+            Action::MixAnalysisTab(idx) => self.mix_analysis_select_tab(idx),
+            Action::MixAnalysisRefresh => self.mix_analysis_refresh(),
+            Action::MixAnalysisClose => self.mix_analysis_close(),
+            other => return Err(other),
+        }
+        Ok(())
+    }
 }

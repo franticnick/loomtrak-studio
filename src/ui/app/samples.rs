@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     pub fn active_env<'a>(&self, ins: &'a Instrument) -> &'a Envelope {
-        match self.env_edit {
+        match self.instrument.env_edit {
             EnvKind::Vol => &ins.vol_env,
             EnvKind::Pan => &ins.pan_env,
         }
@@ -120,12 +120,16 @@ impl App {
 
     /// Feed a character into the currently selected numeric field.
     pub fn num_field_input(&mut self, c: char) -> bool {
-        let Some(field) = self.selected_field else {
+        let Some(field) = self.instrument.selected_field else {
             return false;
         };
         let c = c.to_ascii_uppercase();
         let allowed = if field.is_signed_decimal() && c == '-' {
-            self.num_edit.as_ref().map(|e| e.len == 0).unwrap_or(true)
+            self.instrument
+                .num_edit
+                .as_ref()
+                .map(|e| e.len == 0)
+                .unwrap_or(true)
         } else if field.is_decimal() || field.is_signed_decimal() {
             c.is_ascii_digit()
         } else {
@@ -136,12 +140,17 @@ impl App {
         }
         if field.is_signed_decimal()
             && c == '-'
-            && self.num_edit.as_ref().map(|e| e.len > 0).unwrap_or(false)
+            && self
+                .instrument
+                .num_edit
+                .as_ref()
+                .map(|e| e.len > 0)
+                .unwrap_or(false)
         {
             return false;
         }
         let max_digits = field.max_digits();
-        let state = self.num_edit.get_or_insert(NumEditState {
+        let state = self.instrument.num_edit.get_or_insert(NumEditState {
             field,
             buffer: [' '; 8],
             len: 0,
@@ -176,7 +185,7 @@ impl App {
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         let old = self.num_field_value(&eng, field);
-        let before = if !self.num_edit_undo_pushed {
+        let before = if !self.instrument.num_edit_undo_pushed {
             Some(eng.module.clone())
         } else {
             None
@@ -185,7 +194,7 @@ impl App {
         let changed = self.num_field_value(&eng, field) != old;
         drop(eng);
         if changed {
-            self.num_edit_undo_pushed = true;
+            self.instrument.num_edit_undo_pushed = true;
             if let Some(before) = before {
                 self.record_module_undo_labeled(before, field.label());
             }
@@ -194,10 +203,10 @@ impl App {
     }
 
     pub fn num_field_backspace(&mut self) {
-        let Some(field) = self.selected_field else {
+        let Some(field) = self.instrument.selected_field else {
             return;
         };
-        if let Some(state) = self.num_edit.as_mut() {
+        if let Some(state) = self.instrument.num_edit.as_mut() {
             if state.field == field && state.pop() {
                 let text = state.as_string();
                 let value = if field.is_signed_decimal() || field.is_decimal() {
@@ -219,7 +228,7 @@ impl App {
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                 let old = self.num_field_value(&eng, field);
-                let before = if !self.num_edit_undo_pushed {
+                let before = if !self.instrument.num_edit_undo_pushed {
                     Some(eng.module.clone())
                 } else {
                     None
@@ -228,7 +237,7 @@ impl App {
                 let changed = self.num_field_value(&eng, field) != old;
                 drop(eng);
                 if changed {
-                    self.num_edit_undo_pushed = true;
+                    self.instrument.num_edit_undo_pushed = true;
                     if let Some(before) = before {
                         self.record_module_undo_labeled(before, field.label());
                     }
@@ -275,7 +284,7 @@ impl App {
         if changed {
             self.record_module_undo_labeled(before, "envelope flag");
         }
-        self.env_point_sel = None;
+        self.instrument.env_point_sel = None;
     }
 
     pub fn sample_op(&mut self, op: SampleOp) {
@@ -315,7 +324,7 @@ impl App {
             return;
         };
         let len = smp.frames();
-        let sel = self.wave_sel;
+        let sel = self.sample.wave_sel;
         let mut msg = String::new();
         let mut changed = false;
         match op {
@@ -339,7 +348,7 @@ impl App {
                             smp.loop_start = (len as u32).saturating_sub(end);
                         }
                     }
-                    self.wave_sel = None;
+                    self.sample.wave_sel = None;
                     msg = "Reversed sample".into();
                     changed = true;
                 }
@@ -363,7 +372,7 @@ impl App {
                         }
                         smp.loop_start = smp.loop_start.min(new_len);
                         smp.loop_length = smp.loop_length.min(new_len - smp.loop_start);
-                        self.wave_sel = None;
+                        self.sample.wave_sel = None;
                         msg = format!("Cropped to {} frames", new_len);
                         changed = true;
                     } else {
@@ -441,7 +450,7 @@ impl App {
                 }
             }
             SampleOp::ClearSel => {
-                self.wave_sel = None;
+                self.sample.wave_sel = None;
                 msg = "Selection cleared".into();
             }
             SampleOp::StereoMono => {
@@ -509,7 +518,7 @@ impl App {
                         }
                         smp.loop_start = smp.loop_start.min(new_len);
                         smp.loop_length = smp.loop_length.min(new_len - smp.loop_start);
-                        self.wave_sel = None;
+                        self.sample.wave_sel = None;
                         msg = format!("Trimmed {leading} leading / {trailing} trailing frames");
                         changed = true;
                     }
@@ -923,7 +932,7 @@ impl App {
                 drop(eng);
                 self.show_import_as_new_report(
                     &[],
-                    vec!["All 128 instruments are in use".into()],
+                    vec!["All 255 instruments are in use".into()],
                     Vec::new(),
                     None,
                 );
@@ -942,7 +951,7 @@ impl App {
                 drop(eng);
                 self.show_import_as_new_report(
                     &[],
-                    vec!["All 128 instruments are in use".into()],
+                    vec!["All 255 instruments are in use".into()],
                     Vec::new(),
                     None,
                 );
@@ -1011,7 +1020,7 @@ impl App {
         }
         if overflow > 0 {
             errors.push(format!(
-                "{overflow} file(s) skipped: all 128 instruments are in use"
+                "{overflow} file(s) skipped: all 255 instruments are in use"
             ));
         }
         if let Some(parent) = last_dir {
@@ -1024,14 +1033,14 @@ impl App {
             self.instrument_sel = None;
             self.instrument_multi.clear();
             self.selected_group = None;
-            self.apply_instrument_selection((slot + 1) as u8);
+            self.apply_instrument_selection((slot + 1) as u16);
             self.selected_sample = 0;
             self.preview_cursor = None;
             self.preview_scrub_active = false;
-            self.wave_sel = None;
-            self.env_point_sel = None;
-            self.selected_field = None;
-            self.num_edit = None;
+            self.sample.wave_sel = None;
+            self.instrument.env_point_sel = None;
+            self.instrument.selected_field = None;
+            self.instrument.num_edit = None;
             self.ensure_instrument_scroll();
         }
         self.show_import_as_new_report(&imported, errors, notices, group_name_out.as_deref());
@@ -1139,9 +1148,9 @@ impl App {
             self.selected_sample = last_sample_idx;
             self.preview_cursor = None;
             self.preview_scrub_active = false;
-            self.wave_sel = None;
-            self.selected_field = None;
-            self.num_edit = None;
+            self.sample.wave_sel = None;
+            self.instrument.selected_field = None;
+            self.instrument.num_edit = None;
             self.set_status(format!(
                 "Imported {} audio file(s) as sample(s) in instrument {:02X}",
                 imported,
@@ -1250,7 +1259,7 @@ impl App {
         self.selected_sample = idx_out;
         self.preview_cursor = None;
         self.preview_scrub_active = false;
-        self.wave_sel = None;
+        self.sample.wave_sel = None;
         if idx_out > 0 {
             self.set_status(format!(
                 "Imported '{}' ({} frames) as sample {:02X} - use SAMPLE MAP or MAP ALL to assign notes",
@@ -1340,11 +1349,11 @@ impl App {
         self.selected_instrument = 1;
         self.selected_sample = 0;
         self.inst_list_scroll = 0;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.env_edit = EnvKind::Vol;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.env_edit = EnvKind::Vol;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.set_status(format!(
             "Starter Kit loaded: {} instruments (F3 to browse, keys preview)",
             count
@@ -1402,7 +1411,7 @@ impl App {
             self.midi_preview_owned = false;
             self.midi_active_note = None;
         }
-        self.wave_sel = None;
+        self.sample.wave_sel = None;
         self.clamp_selection();
         self.set_status("Deleted sample");
     }
@@ -1448,20 +1457,20 @@ impl App {
                 self.selected_instrument_group = None;
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
-                self.selected_instrument = (idx + 1) as u8;
+                self.selected_instrument = (idx + 1) as u16;
                 self.selected_sample = 0;
                 self.preview_cursor = None;
                 self.preview_scrub_active = false;
-                self.env_point_sel = None;
-                self.selected_field = None;
-                self.num_edit = None;
+                self.instrument.env_point_sel = None;
+                self.instrument.selected_field = None;
+                self.instrument.num_edit = None;
                 self.ensure_instrument_scroll();
                 self.set_status(format!(
                     "Instrument {:02X} ready - add or import a sample",
                     idx + 1
                 ));
             }
-            None => self.set_status("All 128 instruments are in use"),
+            None => self.set_status("All 255 instruments are in use"),
         }
     }
 
@@ -1492,12 +1501,12 @@ impl App {
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
                 self.selected_group = None;
-                self.apply_instrument_selection((idx + 1) as u8);
+                self.apply_instrument_selection((idx + 1) as u16);
                 self.selected_sample = 0;
-                self.wave_sel = None;
-                self.env_point_sel = None;
-                self.selected_field = None;
-                self.num_edit = None;
+                self.sample.wave_sel = None;
+                self.instrument.env_point_sel = None;
+                self.instrument.selected_field = None;
+                self.instrument.num_edit = None;
                 self.ensure_instrument_scroll();
                 self.open_file_browser(FileMode::ImportSample);
                 if let Some(Dialog::File(state)) = self.dialog.as_mut() {
@@ -1509,7 +1518,7 @@ impl App {
                     idx + 1
                 ));
             }
-            None => self.set_status("All 128 instruments are in use"),
+            None => self.set_status("All 255 instruments are in use"),
         }
     }
 
@@ -1641,10 +1650,10 @@ impl App {
         self.instrument_sel = None;
         self.instrument_multi.clear();
         self.selected_sample = 0;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.clamp_selection();
         if count == 1 {
             self.set_status(format!("Removed instrument {:02X}", targets[0] + 1));
@@ -1669,7 +1678,7 @@ impl App {
         let mut eng = self.lock();
         let Some(target) = Self::first_empty_instrument_except(&eng.module, Some(cur)) else {
             drop(eng);
-            self.set_status("All 128 instruments are in use");
+            self.set_status("All 255 instruments are in use");
             return;
         };
         let before = eng.module.clone();
@@ -1683,11 +1692,11 @@ impl App {
         self.selected_instrument_group = None;
         self.instrument_sel = None;
         self.instrument_multi.clear();
-        self.selected_instrument = (target + 1) as u8;
+        self.selected_instrument = (target + 1) as u16;
         self.selected_sample = 0;
         self.preview_cursor = None;
         self.preview_scrub_active = false;
-        self.env_point_sel = None;
+        self.instrument.env_point_sel = None;
         self.ensure_instrument_scroll();
         self.set_status(format!(
             "Duplicated instrument {:02X} to {:02X} '{}'",
@@ -1732,7 +1741,7 @@ impl App {
         self.selected_sample = new_idx;
         self.preview_cursor = None;
         self.preview_scrub_active = false;
-        self.wave_sel = None;
+        self.sample.wave_sel = None;
         self.set_status(format!(
             "Duplicated sample {:02X} '{}' to {:02X} '{}'",
             smp_idx, source_name, new_idx, name
@@ -1755,7 +1764,7 @@ impl App {
         }
         let Some(target) = Self::first_empty_instrument_except(&eng.module, Some(ins_idx)) else {
             drop(eng);
-            self.set_status("All 128 instruments are in use");
+            self.set_status("All 255 instruments are in use");
             return;
         };
         let before = eng.module.clone();
@@ -1780,14 +1789,14 @@ impl App {
         self.selected_instrument_group = None;
         self.instrument_sel = None;
         self.instrument_multi.clear();
-        self.selected_instrument = (target + 1) as u8;
+        self.selected_instrument = (target + 1) as u16;
         self.selected_sample = 0;
         self.preview_cursor = None;
         self.preview_scrub_active = false;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.ensure_instrument_scroll();
         self.set_status(format!(
             "Moved sample '{}' to new instrument {:02X}",

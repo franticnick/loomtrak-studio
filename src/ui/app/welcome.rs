@@ -213,6 +213,7 @@ impl App {
         }
         self.reset_song_edit_state();
         self.clamp_all();
+        self.imported_from = None;
         self.screen = Screen::Pattern;
         self.song_folder_nav = None;
         self.title_scroll_epoch = Instant::now();
@@ -428,5 +429,32 @@ impl App {
             }
         }
         true
+    }
+}
+
+impl App {
+    pub(crate) fn handle_welcome_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenWelcome => self.open_welcome(),
+            Action::WelcomeClose => {
+                self.dialog = None;
+            }
+            Action::WelcomeRecoverAutosave => self.welcome_recover_autosave(),
+            Action::WelcomeDiscardAutosave => self.welcome_discard_autosave(),
+            Action::WelcomeOpenRecent(idx) => self.welcome_open_recent(idx),
+            Action::WelcomeOpenFile => {
+                self.dialog = None;
+                self.open_file_browser(FileMode::OpenModule);
+            }
+            Action::WelcomeNewTemplate(idx) => self.welcome_new_template(idx),
+            Action::WelcomeOpenDemo(idx) => self.welcome_open_demo(idx),
+            Action::WelcomeToggleShow => self.welcome_toggle_show(),
+            Action::WelcomeToggleUpdates => self.welcome_toggle_updates(),
+            Action::UpdateCheck => self.start_update_check(),
+            Action::UpdateInstall => self.start_update_install(),
+            Action::UpdateOpenReleasePage => self.open_update_release_page(),
+            other => return Err(other),
+        }
+        Ok(())
     }
 }

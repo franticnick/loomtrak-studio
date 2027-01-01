@@ -11,7 +11,7 @@
 //! markers at every order boundary.
 
 use crate::json::Json;
-use crate::model::{Cell, Module, Pattern, FX_EXTENDED, MAX_CHANNELS, NOTE_OFF};
+use crate::model::{Cell, Module, Pattern, FX_EXTENDED, MAX_INSTRUMENTS, NOTE_OFF};
 
 /// MIDI ticks per quarter note. Keeps every tracker tick integral (24 / 6).
 pub const MIDI_PPQ: u16 = 96;
@@ -196,7 +196,7 @@ fn channel_has_notes(flat: &Module, ch: usize) -> bool {
     false
 }
 
-fn channel_first_instrument(flat: &Module, ch: usize) -> u8 {
+fn channel_first_instrument(flat: &Module, ch: usize) -> u16 {
     let channels = flat.channels;
     for &order_pat in &flat.orders {
         let Some(pat) = flat.patterns.get(order_pat as usize) else {
@@ -214,7 +214,7 @@ fn channel_first_instrument(flat: &Module, ch: usize) -> u8 {
 
 /// Build a Standard MIDI File (format 1) for `module`.
 pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExportResult, String> {
-    let ch_count = module.channels.min(MAX_CHANNELS);
+    let ch_count = module.channels;
     let (working, scope_channels, scope_label) = match &opts.scope {
         MidiExportScope::Song => (module.clone(), opts.channels.clone(), "song".to_string()),
         MidiExportScope::Pattern { pattern } => {
@@ -294,7 +294,7 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
     let flat = working
         .flatten_arrangement()
         .map_err(|e| format!("cannot flatten arrangement for MIDI export: {e}"))?;
-    let ch_count = flat.channels.min(MAX_CHANNELS);
+    let ch_count = flat.channels;
     let bpm = opts.bpm.unwrap_or(flat.bpm).clamp(32, 255);
     let mut speed = flat.speed.clamp(1, 31) as u32;
     let mut current_bpm = bpm;
@@ -451,7 +451,7 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
         let midi_ch = ti as u8;
         let mut events: Vec<TimedEvent> = Vec::new();
         let first_ins = channel_first_instrument(&flat, tracker_ch);
-        let mut name = if (1..=128).contains(&first_ins) {
+        let mut name = if (1..=MAX_INSTRUMENTS as u16).contains(&first_ins) {
             flat.instruments
                 .get(first_ins as usize - 1)
                 .map(|ins| ins.name.trim().to_string())
@@ -474,7 +474,7 @@ pub fn export_midi(module: &Module, opts: &MidiExportOptions) -> Result<MidiExpo
             events.push(TimedEvent {
                 tick: 0,
                 priority: 1,
-                kind: EvKind::Program(midi_ch, (first_ins - 1).min(127)),
+                kind: EvKind::Program(midi_ch, ((first_ins - 1).min(127)) as u8),
             });
         }
         // Default channel volume/mute-safe setup: CC7 100, CC10 center.

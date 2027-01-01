@@ -5,11 +5,13 @@ use super::*;
 impl App {
     pub(super) fn handle_context_help_key(&mut self, key: Key) {
         let in_detail = self
-            .context_help
+            .help
+            .overlay
             .as_ref()
             .is_some_and(|s| s.detail_item.is_some());
         let can_back = self
-            .context_help
+            .help
+            .overlay
             .as_ref()
             .is_some_and(|s| s.detail_item.is_some() || s.full_manual);
         match key {

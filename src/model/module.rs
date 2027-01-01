@@ -160,7 +160,7 @@ pub struct Module {
     pub restart_pos: u16,
     pub channels: usize,
     pub patterns: Vec<Pattern>,
-    /// Fixed 128 instrument slots (FT2's instrument range).
+    /// Instrument slots (up to 255; XM export uses the first 128).
     pub instruments: Vec<Instrument>,
     /// Bit 0 = linear frequency table.
     pub flags: u16,
@@ -185,23 +185,23 @@ pub struct Module {
     /// Per-song mixer faders/pan/width/mute/solo and limiter state (`MIXS`).
     pub mixer: MixerState,
     /// Per-channel send levels into the shared Delay (A) and Reverb (B) buses (0..=100).
-    pub channel_send_a: [u8; MAX_CHANNELS],
-    pub channel_send_b: [u8; MAX_CHANNELS],
+    pub channel_send_a: Vec<u8>,
+    pub channel_send_b: Vec<u8>,
     /// Per-channel base low-pass filter cutoff (0..=100; 100 = open/bypass).
-    pub channel_filter: [u8; MAX_CHANNELS],
+    pub channel_filter: Vec<u8>,
     /// Per-channel high-pass filter cutoff (0..=100; 0 = off/bypass, 1..=100 = 20 Hz..2 kHz).
-    pub channel_hpf: [u8; MAX_CHANNELS],
+    pub channel_hpf: Vec<u8>,
     /// Per-channel soft-clip drive/saturation (0..=100; 0 = off/bypass).
-    pub channel_drive: [u8; MAX_CHANNELS],
+    pub channel_drive: Vec<u8>,
     /// Per-channel 3-band EQ gains in dB (-12..=12; 0 = flat).
     /// Low shelf 150 Hz, peaking mid 900 Hz, high shelf 4.5 kHz.
-    pub channel_eq_low: [i8; MAX_CHANNELS],
-    pub channel_eq_mid: [i8; MAX_CHANNELS],
-    pub channel_eq_high: [i8; MAX_CHANNELS],
+    pub channel_eq_low: Vec<i8>,
+    pub channel_eq_mid: Vec<i8>,
+    pub channel_eq_high: Vec<i8>,
     /// Per-channel sidechain ducking configuration.
-    pub channel_duck: [ChannelDucking; MAX_CHANNELS],
+    pub channel_duck: Vec<ChannelDucking>,
     /// Per-channel reorderable FX stage order (permutation of `FX_STAGE_*`).
-    pub channel_fx_order: [[u8; FX_STAGE_COUNT]; MAX_CHANNELS],
+    pub channel_fx_order: Vec<[u8; FX_STAGE_COUNT]>,
     /// Shared send bus parameters.
     pub send_buses: SendBuses,
     /// Song-timeline automation envelopes (volume/pan/filter/PWM).
@@ -229,7 +229,7 @@ impl Default for Module {
 
 impl Module {
     pub fn new(channels: usize) -> Self {
-        let channels = channels.clamp(2, MAX_CHANNELS);
+        let channels = channels.max(2);
         let mut instruments = Vec::with_capacity(MAX_INSTRUMENTS);
         for _ in 0..MAX_INSTRUMENTS {
             instruments.push(Instrument::default());
@@ -252,17 +252,17 @@ impl Module {
             instrument_groups: Vec::new(),
             grids: Vec::new(),
             master_fx: MasterFx::default(),
-            mixer: MixerState::default(),
-            channel_send_a: [0; MAX_CHANNELS],
-            channel_send_b: [0; MAX_CHANNELS],
-            channel_filter: [DEFAULT_CHANNEL_FILTER; MAX_CHANNELS],
-            channel_hpf: [0; MAX_CHANNELS],
-            channel_drive: [0; MAX_CHANNELS],
-            channel_eq_low: [0; MAX_CHANNELS],
-            channel_eq_mid: [0; MAX_CHANNELS],
-            channel_eq_high: [0; MAX_CHANNELS],
-            channel_duck: [ChannelDucking::default(); MAX_CHANNELS],
-            channel_fx_order: [DEFAULT_CHANNEL_FX_ORDER; MAX_CHANNELS],
+            mixer: MixerState::for_channels(channels),
+            channel_send_a: vec![0; channels],
+            channel_send_b: vec![0; channels],
+            channel_filter: vec![DEFAULT_CHANNEL_FILTER; channels],
+            channel_hpf: vec![0; channels],
+            channel_drive: vec![0; channels],
+            channel_eq_low: vec![0; channels],
+            channel_eq_mid: vec![0; channels],
+            channel_eq_high: vec![0; channels],
+            channel_duck: vec![ChannelDucking::default(); channels],
+            channel_fx_order: vec![DEFAULT_CHANNEL_FX_ORDER; channels],
             send_buses: SendBuses::default(),
             automation: Vec::new(),
             macros: [Macro::default(); MAX_MACROS],
@@ -273,6 +273,51 @@ impl Module {
             custom_scales: Vec::new(),
             path: None,
             modified: false,
+        }
+    }
+
+    /// Make the per-channel routing/mixer vectors match `self.channels`,
+    /// preserving existing values for channels that remain.
+    pub fn sync_channel_storage(&mut self) {
+        let channels = self.channels.max(1);
+        self.channel_send_a.resize(channels, 0);
+        self.channel_send_b.resize(channels, 0);
+        self.channel_filter.resize(channels, DEFAULT_CHANNEL_FILTER);
+        self.channel_hpf.resize(channels, 0);
+        self.channel_drive.resize(channels, 0);
+        self.channel_eq_low.resize(channels, 0);
+        self.channel_eq_mid.resize(channels, 0);
+        self.channel_eq_high.resize(channels, 0);
+        self.channel_duck
+            .resize(channels, ChannelDucking::default());
+        self.channel_fx_order
+            .resize(channels, DEFAULT_CHANNEL_FX_ORDER);
+        self.mixer.resize_channels(channels);
+    }
+
+    /// Grow or shrink the song to `new_channels` channels (minimum 2), resizing
+    /// patterns and per-channel state in place while preserving content.
+    pub fn set_channels(&mut self, new_channels: usize) {
+        let new_channels = new_channels.max(2);
+        let old_channels = self.channels;
+        if new_channels != old_channels {
+            for pat in &mut self.patterns {
+                pat.resize_channels(new_channels, old_channels);
+            }
+            self.channels = new_channels;
+        }
+        self.sync_channel_storage();
+        self.sanitize_arranger();
+        self.sanitize_channel_groups();
+        self.sanitize_grids();
+        let channels = self.channels.max(1);
+        for lane in &mut self.automation {
+            lane.channel = lane.channel.min(channels - 1);
+        }
+        for d in &mut self.channel_duck {
+            if d.source != DUCK_OFF && d.source >= channels {
+                d.source = DUCK_OFF;
+            }
         }
     }
 
@@ -291,28 +336,21 @@ impl Module {
         match t.kind {
             MacroTargetKind::None => {}
             MacroTargetKind::MasterFx => {
-                crate::master_fx::set_master_fx_knob_percent(
-                    &mut self.master_fx,
-                    t.index as usize,
-                    pct,
-                );
+                crate::master_fx::set_master_fx_knob_percent(&mut self.master_fx, t.index, pct);
             }
             MacroTargetKind::SendA => {
-                let ch = t.index as usize;
-                if ch < MAX_CHANNELS {
-                    self.channel_send_a[ch] = pct;
+                if t.index < self.channel_send_a.len() {
+                    self.channel_send_a[t.index] = pct;
                 }
             }
             MacroTargetKind::SendB => {
-                let ch = t.index as usize;
-                if ch < MAX_CHANNELS {
-                    self.channel_send_b[ch] = pct;
+                if t.index < self.channel_send_b.len() {
+                    self.channel_send_b[t.index] = pct;
                 }
             }
             MacroTargetKind::ChannelFilter => {
-                let ch = t.index as usize;
-                if ch < MAX_CHANNELS {
-                    self.channel_filter[ch] = pct;
+                if t.index < self.channel_filter.len() {
+                    self.channel_filter[t.index] = pct;
                 }
             }
             MacroTargetKind::BusReturn => match t.index {
@@ -320,9 +358,8 @@ impl Module {
                 _ => self.send_buses.reverb.return_level = pct,
             },
             MacroTargetKind::DuckDepth => {
-                let ch = t.index as usize;
-                if ch < MAX_CHANNELS {
-                    self.channel_duck[ch].depth = pct;
+                if t.index < self.channel_duck.len() {
+                    self.channel_duck[t.index].depth = pct;
                 }
             }
         }
@@ -834,7 +871,7 @@ impl Module {
     /// Produce a standard XM/MOD-compatible module by materializing each
     /// arranger slot into a full pattern and remapping orders. Source patterns
     /// are kept; identical resolved slots dedupe against existing patterns and
-    /// each other. Fails with a clear message when the 256-pattern limit would
+    /// each other. Fails with a clear message when the 512-pattern limit would
     /// be exceeded.
     pub fn flatten_arrangement(&self) -> std::result::Result<Module, String> {
         if self.arranger.is_none() || !self.has_arranger_overrides() {
@@ -891,14 +928,14 @@ impl Module {
         self.patterns.len()
     }
 
-    pub fn instrument(&self, number: u8) -> Option<&Instrument> {
+    pub fn instrument(&self, number: u16) -> Option<&Instrument> {
         if number == 0 {
             return None;
         }
         self.instruments.get((number - 1) as usize)
     }
 
-    pub fn instrument_mut(&mut self, number: u8) -> Option<&mut Instrument> {
+    pub fn instrument_mut(&mut self, number: u16) -> Option<&mut Instrument> {
         if number == 0 {
             return None;
         }
@@ -947,7 +984,7 @@ impl Module {
     }
 
     /// Look up the sample to play for an instrument number and XM note byte.
-    pub fn sample_for(&self, instrument: u8, note: u8) -> Option<(&Sample, usize, usize)> {
+    pub fn sample_for(&self, instrument: u16, note: u8) -> Option<(&Sample, usize, usize)> {
         let ins_idx = (instrument.checked_sub(1)?) as usize;
         let ins = self.instruments.get(ins_idx)?;
         let smp_idx = ins.sample_for_note(note)?;
@@ -963,7 +1000,7 @@ impl Module {
     /// lane of its own: its member channels sit next to each other and its
     /// name is drawn as a spanning banner above them.
     pub fn pattern_lanes(&self) -> Vec<PatternLane> {
-        let total = self.channels.clamp(1, MAX_CHANNELS);
+        let total = self.channels.max(1);
         let mut lanes = Vec::new();
         let mut ch = 0usize;
         let mut groups: Vec<(usize, &ChannelGroup)> = self
@@ -1033,7 +1070,7 @@ impl Module {
     /// Canonicalize groups after channel resizes or loading: clamp ranges to
     /// the channel count, sort by start, drop empty/overlapping entries.
     pub fn sanitize_channel_groups(&mut self) {
-        let total = self.channels.clamp(1, MAX_CHANNELS);
+        let total = self.channels.max(1);
         let mut groups = std::mem::take(&mut self.channel_groups);
         for g in &mut groups {
             g.start = g.start.min(total);
@@ -1176,9 +1213,9 @@ impl Module {
             .enumerate()
             .any(|(new_pos, &old)| new_pos != old);
         let membership_changed = old_group_of[from] != target_group;
-        let mut slot_map: Vec<u8> = (0..=MAX_INSTRUMENTS).map(|i| i as u8).collect();
+        let mut slot_map: Vec<u16> = (0..=MAX_INSTRUMENTS).map(|i| i as u16).collect();
         for (new_pos, &old_id) in new_order.iter().enumerate() {
-            slot_map[old_id + 1] = (new_pos + 1) as u8;
+            slot_map[old_id + 1] = (new_pos + 1) as u16;
         }
         let new_slot = new_order
             .iter()
@@ -1282,7 +1319,7 @@ impl Module {
     /// or loading. Grids are sorted by channel span; overlapping devices are
     /// dropped rather than merged so editing ownership stays unambiguous.
     pub fn sanitize_grids(&mut self) {
-        let channels = self.channels.clamp(1, MAX_CHANNELS);
+        let channels = self.channels.max(1);
         let mut grids = std::mem::take(&mut self.grids);
         for grid in &mut grids {
             if grid.base_channel >= channels {
@@ -1303,7 +1340,7 @@ impl Module {
                 grid.name = "GRID".into();
             }
             for ins in &mut grid.columns {
-                *ins = (*ins).clamp(1, MAX_INSTRUMENTS as u8);
+                *ins = (*ins).clamp(1, MAX_INSTRUMENTS as u16);
             }
             grid.notes.resize(grid.columns.len(), DEFAULT_GRID_NOTE);
             for note in &mut grid.notes {
@@ -1336,7 +1373,7 @@ impl Module {
 
     /// Normalize/repair invariants after loading untrusted files.
     pub fn sanitize(&mut self) {
-        self.channels = self.channels.clamp(1, MAX_CHANNELS);
+        self.channels = self.channels.max(1);
         if self.patterns.is_empty() {
             self.patterns
                 .push(Pattern::new(DEFAULT_ROWS, self.channels));
@@ -1393,7 +1430,8 @@ impl Module {
             .restart_pos
             .min(self.orders.len().saturating_sub(1) as u16);
 
-        for i in 0..MAX_CHANNELS {
+        self.sync_channel_storage();
+        for i in 0..self.channel_send_a.len() {
             self.channel_send_a[i] = self.channel_send_a[i].min(100);
             self.channel_send_b[i] = self.channel_send_b[i].min(100);
             self.channel_filter[i] = self.channel_filter[i].min(100);
@@ -1406,7 +1444,7 @@ impl Module {
             self.channel_fx_order[i] = sanitize_channel_fx_order(self.channel_fx_order[i]);
         }
         self.send_buses = self.send_buses.sanitized();
-        self.mixer = self.mixer.sanitized();
+        self.mixer = self.mixer.clone().sanitized();
         self.automation.truncate(MAX_AUTOMATION_LANES);
         let channels = self.channels.max(1);
         self.automation = self
@@ -1414,7 +1452,7 @@ impl Module {
             .drain(..)
             .map(|lane| {
                 let mut lane = lane.sanitized();
-                lane.channel = lane.channel.min((channels - 1).min(MAX_CHANNELS - 1) as u8);
+                lane.channel = lane.channel.min(channels - 1);
                 lane
             })
             .filter(|lane| !lane.points.is_empty())

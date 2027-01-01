@@ -7,7 +7,7 @@
 //! song never inherits the previous song's mixer settings.
 
 use crate::error::{format_err, Result};
-use crate::model::{MixerState, Module, MAX_CHANNELS};
+use crate::model::{MixerState, Module};
 
 const MIXS_VERSION: u8 = 1;
 
@@ -23,11 +23,11 @@ pub fn mixer_is_default(module: &Module) -> bool {
 
 /// Encode the mixer/limiter payload for a trailing `MIXS` chunk.
 pub fn encode_mixer(module: &Module) -> Vec<u8> {
-    let mix = module.mixer.sanitized();
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
-    let mut out = Vec::with_capacity(8 + channels * 5);
+    let mix = module.mixer.clone().sanitized();
+    let channels = module.channels.max(1);
+    let mut out = Vec::with_capacity(11 + channels * 5);
     out.push(MIXS_VERSION);
-    out.push(channels as u8);
+    out.extend_from_slice(&(channels as u32).to_le_bytes());
     out.push(u8::from(mix.limiter_enabled));
     out.push(mix.master_volume);
     put_f32(&mut out, mix.limiter_ceiling);
@@ -43,8 +43,7 @@ pub fn encode_mixer(module: &Module) -> Vec<u8> {
 
 /// Decode a `MIXS` chunk into `module.mixer`.
 pub fn decode_mixer(data: &[u8], module: &mut Module) -> Result<()> {
-    let header = 8usize;
-    if data.len() < header {
+    if data.len() < 8 {
         return format_err("truncated LoomTrak Studio mixer MIXS chunk");
     }
     let version = data[0];
@@ -53,18 +52,29 @@ pub fn decode_mixer(data: &[u8], module: &mut Module) -> Result<()> {
             "unsupported LoomTrak Studio mixer MIXS version {version}"
         ));
     }
-    let channels = data[1] as usize;
-    if channels == 0 || channels > MAX_CHANNELS {
+    let header = 11usize;
+    if data.len() < header {
+        return format_err("truncated LoomTrak Studio mixer MIXS chunk");
+    }
+    let channels = u32::from_le_bytes([data[1], data[2], data[3], data[4]]) as usize;
+    if channels == 0 {
         return format_err("invalid LoomTrak Studio mixer channel count");
     }
-    let len_flag = data[2];
+    let flag_pos = 5;
+    let len_flag = data[flag_pos];
     if len_flag > 1 {
         return format_err(format!(
             "invalid LoomTrak Studio mixer limiter flag {len_flag}"
         ));
     }
-    let master_volume = data[3];
-    let limiter_ceiling = f32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+    let master_volume = data[flag_pos + 1];
+    let ceiling_pos = flag_pos + 2;
+    let limiter_ceiling = f32::from_le_bytes([
+        data[ceiling_pos],
+        data[ceiling_pos + 1],
+        data[ceiling_pos + 2],
+        data[ceiling_pos + 3],
+    ]);
     if !limiter_ceiling.is_finite() || !(0.05..=1.0).contains(&limiter_ceiling) {
         return format_err("invalid LoomTrak Studio mixer limiter ceiling");
     }
@@ -78,7 +88,7 @@ pub fn decode_mixer(data: &[u8], module: &mut Module) -> Result<()> {
     if data.len() != body {
         return format_err("LoomTrak Studio mixer chunk length mismatch");
     }
-    let mut mix = MixerState::default();
+    let mut mix = MixerState::for_channels(channels.max(module.channels.max(1)));
     mix.master_volume = master_volume;
     mix.limiter_enabled = len_flag != 0;
     mix.limiter_ceiling = limiter_ceiling;
@@ -150,10 +160,10 @@ mod tests {
         trailing.push(0);
         assert!(decode_mixer(&trailing, &mut m).is_err());
         let mut bad_flag = raw.clone();
-        bad_flag[2] = 2;
+        bad_flag[5] = 2;
         assert!(decode_mixer(&bad_flag, &mut m).is_err());
         let mut bad_ceiling = raw.clone();
-        bad_ceiling[4..8].copy_from_slice(&f32::NAN.to_le_bytes());
+        bad_ceiling[7..11].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode_mixer(&bad_ceiling, &mut m).is_err());
     }
 }

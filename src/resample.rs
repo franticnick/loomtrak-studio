@@ -6,7 +6,7 @@
 //! memory as a tracker sample instead of writing a file.
 
 use crate::engine::{Engine, MixSnapshot};
-use crate::model::{Module, Sample, MAX_CHANNELS};
+use crate::model::{Module, Sample};
 use crate::wav;
 
 /// Maximum bounce length. Long looping songs stop at this cap (the UI shows
@@ -78,7 +78,7 @@ pub fn render_to_sample_with_limiter(
     let sample_rate = sample_rate.max(8000);
     let max_seconds = max_seconds.max(0.1);
     let mut module = module.clone();
-    let mut mix = *mix;
+    let mut mix = mix.clone();
 
     match target {
         BounceTarget::Pattern { pattern, channel } => {
@@ -90,7 +90,7 @@ pub fn render_to_sample_with_limiter(
             module.restart_pos = 0;
             module.arranger = None;
             if let Some(ch) = channel {
-                if ch >= module.channels.min(MAX_CHANNELS) {
+                if ch >= module.channels {
                     return Err(format!(
                         "Channel {:02X} does not exist (song has {} channels)",
                         ch + 1,
@@ -99,8 +99,8 @@ pub fn render_to_sample_with_limiter(
                 }
                 // Isolate the requested channel regardless of live mute/solo,
                 // while keeping its fader, pan and width settings.
-                mix.mute = [false; MAX_CHANNELS];
-                mix.solo = [false; MAX_CHANNELS];
+                mix.mute = vec![false; module.channels];
+                mix.solo = vec![false; module.channels];
                 mix.solo[ch] = true;
             }
         }
@@ -207,7 +207,7 @@ mod tests {
                 2,
                 Cell {
                     note: 49,
-                    instrument: (ch + 1) as u8,
+                    instrument: (ch + 1) as u16,
                     ..Cell::default()
                 },
             );
@@ -258,8 +258,7 @@ mod tests {
     fn channel_bounce_isolates_only_that_channel() {
         let m = test_module();
         let mut mix = MixSnapshot::default();
-        mix.channel_pan[0] = 0; // hard left
-        mix.channel_pan[1] = 255; // hard right
+        mix.channel_pan = vec![0, 255]; // hard left / hard right
         let left_only = render_to_sample(
             &m,
             &mix,
@@ -299,8 +298,8 @@ mod tests {
     fn channel_bounce_ignores_live_mute_and_solo() {
         let m = test_module();
         let mut mix = MixSnapshot::default();
-        mix.mute[0] = true;
-        mix.solo[1] = true;
+        mix.mute = vec![true, false];
+        mix.solo = vec![false, true];
         let bounce = render_to_sample(
             &m,
             &mix,
@@ -399,7 +398,7 @@ mod tests {
     fn bounce_respects_mixer_mute_and_master() {
         let m = test_module();
         let mut muted = MixSnapshot::default();
-        muted.mute = [true; MAX_CHANNELS];
+        muted.mute = vec![true; m.channels];
         let err = render_to_sample(
             &m,
             &muted,
@@ -485,7 +484,7 @@ mod tests {
         let m = test_module();
         let mut mix = MixSnapshot::default();
         mix.master_volume = 200;
-        mix.channel_volume = [200; MAX_CHANNELS];
+        mix.channel_volume = vec![200; m.channels];
         let unlimited = render_to_sample_with_limiter(
             &m,
             &mix,

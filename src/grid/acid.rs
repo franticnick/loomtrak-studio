@@ -52,7 +52,7 @@ impl Default for AcidStep {
 }
 
 /// Whether 1-based instrument slot `ins` contains a Loom3 acid layer.
-pub fn is_acid_instrument(module: &Module, ins: u8) -> bool {
+pub fn is_acid_instrument(module: &Module, ins: u16) -> bool {
     ins > 0
         && module
             .instrument(ins)
@@ -73,7 +73,7 @@ pub fn grid_is_acid(module: &Module, grid: &GridDevice) -> bool {
 }
 
 /// Extract the active Loom3 `(sample_idx, AcidPatch)` from a 1-based instrument.
-pub fn acid_instrument_patch(module: &Module, ins: u8) -> Option<(usize, AcidPatch)> {
+pub fn acid_instrument_patch(module: &Module, ins: u16) -> Option<(usize, AcidPatch)> {
     let inst = module.instrument(ins)?;
     inst.samples
         .iter()
@@ -127,7 +127,7 @@ pub fn decode_acid_cell(cell: &Cell, fallback_note: u8) -> AcidStep {
 }
 
 /// Encode an [`AcidStep`] into an ordinary XM-compatible tracker `Cell`.
-pub fn encode_acid_cell(step: AcidStep, instrument: u8) -> Cell {
+pub fn encode_acid_cell(step: AcidStep, instrument: u16) -> Cell {
     let lock_fx = if let Some(val) = step.lock_cutoff {
         Some((FX_SID_CUTOFF, val.min(100)))
     } else {
@@ -163,7 +163,7 @@ pub fn encode_acid_cell(step: AcidStep, instrument: u8) -> Cell {
             }
             Cell {
                 note,
-                instrument: instrument.clamp(1, MAX_INSTRUMENTS as u8),
+                instrument: instrument.clamp(1, MAX_INSTRUMENTS as u16),
                 volume,
                 effect,
                 param,
@@ -315,7 +315,7 @@ pub fn create_loom3_acid_with_preset(
         })
         .ok_or_else(|| "No free instrument slot for Loom3 Acid".to_string())?;
     let name = unique_instrument_group_name(module, "LOOM3");
-    let ins_num = (slot + 1) as u8;
+    let ins_num = (slot + 1) as u16;
     let layout = grid_layout(module, name.clone(), &[ins_num], base_channel)?;
     if let Some(other) = overlapping_grid(module, layout.base_channel, 1, None) {
         let existing = &module.grids[other];

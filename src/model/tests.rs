@@ -488,3 +488,35 @@ fn delete_patterns_refuses_when_no_pattern_would_remain() {
     assert_eq!(m.patterns.len(), 1);
     assert_eq!(m.orders, vec![0]);
 }
+
+#[test]
+fn pattern_row_and_count_caps_match_spec() {
+    assert_eq!(MAX_PATTERNS, 512);
+    assert_eq!(MAX_ROWS, 512);
+    assert_eq!(MAX_INSTRUMENTS, 255);
+    assert_eq!(Pattern::new(MAX_ROWS, 2).rows, 512);
+    assert_eq!(Pattern::new(MAX_ROWS + 50, 2).rows, 512);
+    let mut pat = Pattern::new(64, 2);
+    pat.resize_rows(MAX_ROWS + 1, 2);
+    assert_eq!(pat.rows, 512);
+    let mut m = Module::new(2);
+    m.patterns = (0..MAX_PATTERNS + 4).map(|_| Pattern::new(1, 2)).collect();
+    m.sanitize();
+    assert_eq!(m.patterns.len(), 512);
+}
+
+#[test]
+fn instrument_labels_use_two_hex_digits() {
+    let low = Cell {
+        instrument: 13,
+        ..Cell::default()
+    };
+    assert_eq!(low.instrument_label(), ['0', 'D']);
+    let top = Cell {
+        instrument: 255,
+        ..Cell::default()
+    };
+    assert_eq!(top.instrument_label(), ['F', 'F']);
+    let empty = Cell::default();
+    assert_eq!(empty.instrument_label(), ['.', '.']);
+}

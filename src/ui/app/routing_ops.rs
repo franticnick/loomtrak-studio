@@ -18,8 +18,8 @@ impl App {
             let order = self
                 .selected_order
                 .min(eng.module.orders.len().saturating_sub(1));
-            (eng.module.rows_before_order(order) + self.cursor_row as u64).min(u32::MAX as u64)
-                as u32
+            (eng.module.rows_before_order(order) + self.pattern.cursor_row as u64)
+                .min(u32::MAX as u64) as u32
         }
     }
 
@@ -43,7 +43,7 @@ impl App {
     pub fn open_routing_for_channel(&mut self, channel: usize) {
         let (channels, channel, edit_row) = {
             let eng = self.lock();
-            let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+            let channels = eng.module.channels.max(1);
             let channel = channel.min(channels - 1);
             let edit_row = if eng.playing && !eng.paused {
                 eng.module.rows_before_order(eng.song_pos) + eng.row as u64
@@ -51,12 +51,12 @@ impl App {
                 let order = self
                     .selected_order
                     .min(eng.module.orders.len().saturating_sub(1));
-                eng.module.rows_before_order(order) + self.cursor_row as u64
+                eng.module.rows_before_order(order) + self.pattern.cursor_row as u64
             };
             (channels, channel, edit_row.min(u32::MAX as u64) as u32)
         };
-        self.arr_slot_menu = None;
-        self.arr_slot_menu_hover = None;
+        self.arranger.slot_menu = None;
+        self.arranger.slot_menu_hover = None;
         self.routing_knob_drag = None;
         self.cursor_channel = channel;
         if self.screen == Screen::Arranger {
@@ -90,18 +90,19 @@ impl App {
     pub fn open_automation_lane(&mut self, channel: usize, param: AutomationParam) {
         let (ch, edit_row, seed_val, lane_idx) = {
             let mut eng = self.lock();
-            let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+            let channels = eng.module.channels.max(1);
             let ch = channel.min(channels - 1);
             let edit_row = self.routing_edit_row_for(&eng);
             let seed_val = match param {
-                AutomationParam::Volume => {
-                    ((eng.channel_volume[ch].min(crate::engine::MAX_CHANNEL_VOLUME) as f32
-                        / crate::engine::MAX_CHANNEL_VOLUME as f32)
-                        * 100.0)
-                        .round()
-                        .clamp(0.0, 100.0) as u8
-                }
-                AutomationParam::Pan => ((eng.channel_pan[ch] as f32 / 255.0) * 100.0)
+                AutomationParam::Volume => ((eng
+                    .channel_volume_at(ch)
+                    .min(crate::engine::MAX_CHANNEL_VOLUME)
+                    as f32
+                    / crate::engine::MAX_CHANNEL_VOLUME as f32)
+                    * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8,
+                AutomationParam::Pan => ((eng.channel_pan_at(ch) as f32 / 255.0) * 100.0)
                     .round()
                     .clamp(0.0, 100.0) as u8,
                 AutomationParam::Filter => eng.module.channel_filter[ch].min(100),
@@ -112,12 +113,12 @@ impl App {
                 .module
                 .automation
                 .iter()
-                .position(|l| l.channel == ch as u8 && l.param == param);
+                .position(|l| l.channel == ch && l.param == param);
             let idx = if let Some(pos) = existing {
                 Some(pos)
             } else if eng.module.automation.len() < MAX_AUTOMATION_LANES {
                 eng.module.automation.push(AutomationLane {
-                    channel: ch as u8,
+                    channel: ch,
                     param,
                     points: vec![AutomationPoint {
                         row: edit_row,
@@ -133,8 +134,8 @@ impl App {
             (ch, edit_row, seed_val, idx)
         };
         let _ = seed_val;
-        self.arr_slot_menu = None;
-        self.arr_slot_menu_hover = None;
+        self.arranger.slot_menu = None;
+        self.arranger.slot_menu_hover = None;
         self.routing_knob_drag = None;
         self.cursor_channel = ch;
         let mut state = RoutingState {
@@ -176,7 +177,7 @@ impl App {
         if !eng.playing || eng.paused {
             return false;
         }
-        let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+        let channels = eng.module.channels.max(1);
         if channel >= channels {
             return false;
         }
@@ -186,12 +187,12 @@ impl App {
             .module
             .automation
             .iter()
-            .position(|l| l.channel == channel as u8 && l.param == param)
+            .position(|l| l.channel == channel && l.param == param)
         {
             pos
         } else if eng.module.automation.len() < MAX_AUTOMATION_LANES {
             eng.module.automation.push(AutomationLane {
-                channel: channel as u8,
+                channel,
                 param,
                 points: Vec::new(),
             });
@@ -234,7 +235,7 @@ impl App {
     }
 
     pub fn routing_select_channel(&mut self, ch: usize) {
-        let channels = self.lock().module.channels.clamp(1, MAX_CHANNELS);
+        let channels = self.lock().module.channels.max(1);
         if let Some(Dialog::Routing(st)) = self.dialog.as_mut() {
             st.channel = ch.min(channels - 1);
             st.ensure_channel_visible(channels);
@@ -315,7 +316,7 @@ impl App {
         if units == 0 || field >= ROUTING_CH_FIELDS {
             return;
         }
-        let channels = self.lock().module.channels.clamp(1, MAX_CHANNELS);
+        let channels = self.lock().module.channels.max(1);
         let ch = ch.min(channels - 1);
         self.routing_edit("routing", |m| {
             let mut changed = false;
@@ -346,14 +347,14 @@ impl App {
                 }
                 3 => {
                     let old = m.channel_duck[ch].source;
-                    let new = if old == DUCK_OFF || old as usize >= channels {
+                    let new = if old == DUCK_OFF || old >= channels {
                         if units > 0 {
                             0
                         } else {
-                            (channels - 1) as u8
+                            channels - 1
                         }
                     } else if units > 0 {
-                        if (old as usize) + 1 < channels {
+                        if old + 1 < channels {
                             old + 1
                         } else {
                             DUCK_OFF
@@ -510,7 +511,7 @@ impl App {
             if let Some(pos) = m
                 .automation
                 .iter()
-                .position(|l| l.channel == ch as u8 && l.param == param)
+                .position(|l| l.channel == ch && l.param == param)
             {
                 return (false, Some(pos));
             }
@@ -518,7 +519,7 @@ impl App {
                 return (false, None);
             }
             m.automation.push(AutomationLane {
-                channel: ch as u8,
+                channel: ch,
                 param,
                 points: vec![AutomationPoint {
                     row: edit_row,
@@ -675,10 +676,10 @@ impl App {
                     let Some(lane) = m.automation.get_mut(lane_idx) else {
                         return (false, ());
                     };
-                    let old = lane.channel as usize;
+                    let old = lane.channel;
                     let new = (old as i32 + units.signum()).rem_euclid(channels as i32) as usize;
                     if new != old {
-                        lane.channel = new as u8;
+                        lane.channel = new;
                         (true, ())
                     } else {
                         (false, ())
@@ -849,11 +850,11 @@ impl App {
                 // target index
                 self.routing_edit("macro target", |m| {
                     let old = m.macros[idx].target.sanitized();
-                    let count = old.kind.target_count().max(1) as i32;
+                    let count = old.kind.target_count_for(m.channels).max(1) as i32;
                     if count <= 1 {
                         return (false, ());
                     }
-                    let new_idx = (old.index as i32 + units.signum()).rem_euclid(count) as u8;
+                    let new_idx = (old.index as i32 + units.signum()).rem_euclid(count) as usize;
                     let target = MacroTarget {
                         kind: old.kind,
                         index: new_idx,
@@ -1183,7 +1184,7 @@ impl App {
 impl RoutingState {
     /// Keep the selected channel inside the 12-row CHANNELS overview window.
     pub(super) fn ensure_channel_visible(&mut self, channels: usize) {
-        let channels = channels.clamp(1, MAX_CHANNELS);
+        let channels = channels.max(1);
         self.channel = self.channel.min(channels - 1);
         let visible = ROUTING_VISIBLE_CHANNELS;
         let max_scroll = channels.saturating_sub(visible);
@@ -1205,5 +1206,49 @@ impl RoutingState {
         };
         self.bus_field = self.bus_field.min(max_bus - 1);
         self.lane_field = self.lane_field.min(ROUTING_LANE_FIELDS - 1);
+    }
+}
+
+impl App {
+    pub(crate) fn handle_routing_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenRouting => self.open_routing(),
+            Action::RoutingClose => self.close_routing(),
+            Action::RoutingTab(tab) => self.routing_tab(tab),
+            Action::RoutingSelectChannel(ch) => {
+                self.routing_select_channel(ch);
+                self.routing_select_field(0);
+            }
+            Action::RoutingSelectField(field) => self.routing_select_field(field),
+            Action::RoutingStepChannel(ch, field, units) => {
+                self.routing_select_channel(ch);
+                self.routing_select_field(field);
+                self.routing_step_channel(ch, field, units);
+            }
+            Action::RoutingSelectBus(bus) => self.routing_select_bus(bus),
+            Action::RoutingSelectBusField(field) => self.routing_select_bus_field(field),
+            Action::RoutingStepBus(bus, field, units) => {
+                self.routing_select_bus(bus);
+                self.routing_select_bus_field(field);
+                self.routing_step_bus(bus, field, units);
+            }
+            Action::RoutingSelectLane(lane) => self.routing_select_lane(lane),
+            Action::RoutingSelectLaneField(field) => self.routing_select_lane_field(field),
+            Action::RoutingStepLane(field, units) => {
+                self.routing_select_lane_field(field);
+                self.routing_step_lane(field, units, false);
+            }
+            Action::RoutingNewLane => self.routing_new_lane(),
+            Action::RoutingDeleteLane => self.routing_delete_lane(),
+            Action::RoutingAddPoint => self.routing_add_point(),
+            Action::RoutingDeletePoint => self.routing_delete_point(),
+            Action::RoutingSelectMacro(idx) => self.routing_select_macro(idx),
+            Action::RoutingStepMacro(macro_idx, field, units) => {
+                self.routing_select_macro(macro_idx);
+                self.routing_step_macro(field, units);
+            }
+            other => return Err(other),
+        }
+        Ok(())
     }
 }

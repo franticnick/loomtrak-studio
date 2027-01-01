@@ -12,8 +12,8 @@ use super::*;
 /// recovers exponentially over `release_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChannelDucking {
-    /// Source channel index (0..MAX_CHANNELS) or `DUCK_OFF` (255).
-    pub source: u8,
+    /// Source channel index (0-based) or `DUCK_OFF`.
+    pub source: usize,
     /// Instant attenuation at trigger, 0..=100 (percent).
     pub depth: u8,
     /// Exponential recovery time in milliseconds (10..=2000).
@@ -32,21 +32,15 @@ impl Default for ChannelDucking {
 
 impl ChannelDucking {
     pub fn sanitized(self) -> Self {
-        let source = if (self.source as usize) < MAX_CHANNELS {
-            self.source
-        } else {
-            DUCK_OFF
-        };
         Self {
-            source,
+            source: self.source,
             depth: self.depth.min(100),
             release_ms: self.release_ms.clamp(10, 2000),
         }
     }
 
     pub fn source_channel(&self, channels: usize) -> Option<usize> {
-        let src = self.source as usize;
-        (src < channels.min(MAX_CHANNELS)).then_some(src)
+        (self.source != DUCK_OFF && self.source < channels).then_some(self.source)
     }
 
     pub fn is_active(&self) -> bool {
@@ -251,14 +245,13 @@ pub fn apply_automation_curve(t: f32, curve: i8) -> f32 {
 /// first/last value outside the point range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutomationLane {
-    pub channel: u8,
+    pub channel: usize,
     pub param: AutomationParam,
     pub points: Vec<AutomationPoint>,
 }
 
 impl AutomationLane {
     pub fn sanitized(mut self) -> Self {
-        self.channel = self.channel.min((MAX_CHANNELS - 1) as u8);
         self.points.truncate(MAX_AUTOMATION_POINTS);
         for p in &mut self.points {
             p.value = p.value.min(100);
@@ -359,7 +352,9 @@ impl MacroTargetKind {
         }
     }
 
-    /// Number of distinct targets for this kind.
+    /// Number of distinct targets for this kind when it does not depend on
+    /// the song's channel count (channel-targeted kinds return 0 here; use
+    /// [`MacroTargetKind::target_count_for`] with the song's channel count).
     pub fn target_count(self) -> usize {
         match self {
             MacroTargetKind::None => 1,
@@ -367,8 +362,19 @@ impl MacroTargetKind {
             MacroTargetKind::SendA
             | MacroTargetKind::SendB
             | MacroTargetKind::ChannelFilter
-            | MacroTargetKind::DuckDepth => MAX_CHANNELS,
+            | MacroTargetKind::DuckDepth => 0,
             MacroTargetKind::BusReturn => MAX_SEND_BUSES,
+        }
+    }
+
+    /// Number of distinct targets for this kind given the song channel count.
+    pub fn target_count_for(self, channels: usize) -> usize {
+        match self {
+            MacroTargetKind::SendA
+            | MacroTargetKind::SendB
+            | MacroTargetKind::ChannelFilter
+            | MacroTargetKind::DuckDepth => channels.max(1),
+            other => other.target_count(),
         }
     }
 }
@@ -376,7 +382,7 @@ impl MacroTargetKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MacroTarget {
     pub kind: MacroTargetKind,
-    pub index: u8,
+    pub index: usize,
 }
 
 impl Default for MacroTarget {
@@ -390,11 +396,19 @@ impl Default for MacroTarget {
 
 impl MacroTarget {
     pub fn sanitized(self) -> Self {
-        let count = self.kind.target_count();
-        let index = if self.kind == MacroTargetKind::None {
-            0
+        let count = match self.kind {
+            MacroTargetKind::None => 1,
+            MacroTargetKind::MasterFx => 12,
+            MacroTargetKind::BusReturn => MAX_SEND_BUSES,
+            MacroTargetKind::SendA
+            | MacroTargetKind::SendB
+            | MacroTargetKind::ChannelFilter
+            | MacroTargetKind::DuckDepth => 0,
+        };
+        let index = if count == 0 {
+            self.index
         } else {
-            (self.index as usize).min(count.saturating_sub(1)) as u8
+            self.index.min(count - 1)
         };
         Self {
             kind: self.kind,
@@ -407,10 +421,7 @@ impl MacroTarget {
         match self.kind {
             MacroTargetKind::None => "NONE".to_string(),
             MacroTargetKind::MasterFx => {
-                let name = MASTER_FX_KNOB_NAMES
-                    .get(self.index as usize)
-                    .copied()
-                    .unwrap_or("?");
+                let name = MASTER_FX_KNOB_NAMES.get(self.index).copied().unwrap_or("?");
                 format!("MFX {}", name)
             }
             MacroTargetKind::SendA => format!("SEND A CH{:02}", self.index + 1),
@@ -601,39 +612,45 @@ impl MasterFx {
 /// chunk). Volumes are percentages (100 = unity), pan is 0..=255 (128 =
 /// center), width is 0..=200% (100 = normal), and the limiter ceiling is a
 /// linear gain (0.98 default ≈ -0.2 dBFS).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MixerState {
     pub master_volume: u8,
-    pub channel_volume: [u8; MAX_CHANNELS],
-    pub channel_pan: [u8; MAX_CHANNELS],
-    pub channel_width: [u8; MAX_CHANNELS],
-    pub mute: [bool; MAX_CHANNELS],
-    pub solo: [bool; MAX_CHANNELS],
+    pub channel_volume: Vec<u8>,
+    pub channel_pan: Vec<u8>,
+    pub channel_width: Vec<u8>,
+    pub mute: Vec<bool>,
+    pub solo: Vec<bool>,
     pub limiter_enabled: bool,
     pub limiter_ceiling: f32,
 }
 
 impl Default for MixerState {
     fn default() -> Self {
-        Self {
-            master_volume: crate::engine::DEFAULT_MASTER_VOLUME,
-            channel_volume: [crate::engine::DEFAULT_CHANNEL_VOLUME; MAX_CHANNELS],
-            channel_pan: [crate::engine::DEFAULT_CHANNEL_PAN; MAX_CHANNELS],
-            channel_width: [crate::engine::DEFAULT_CHANNEL_WIDTH; MAX_CHANNELS],
-            mute: [false; MAX_CHANNELS],
-            solo: [false; MAX_CHANNELS],
-            limiter_enabled: true,
-            limiter_ceiling: crate::engine::LIMITER_CEILING,
-        }
+        Self::for_channels(0)
     }
 }
 
 impl MixerState {
+    pub fn for_channels(channels: usize) -> Self {
+        Self {
+            master_volume: crate::engine::DEFAULT_MASTER_VOLUME,
+            channel_volume: vec![crate::engine::DEFAULT_CHANNEL_VOLUME; channels],
+            channel_pan: vec![crate::engine::DEFAULT_CHANNEL_PAN; channels],
+            channel_width: vec![crate::engine::DEFAULT_CHANNEL_WIDTH; channels],
+            mute: vec![false; channels],
+            solo: vec![false; channels],
+            limiter_enabled: true,
+            limiter_ceiling: crate::engine::LIMITER_CEILING,
+        }
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.master_volume = self.master_volume.min(crate::engine::MAX_MASTER_VOLUME);
-        for i in 0..MAX_CHANNELS {
-            self.channel_volume[i] = self.channel_volume[i].min(crate::engine::MAX_CHANNEL_VOLUME);
-            self.channel_width[i] = self.channel_width[i].min(crate::engine::MAX_CHANNEL_WIDTH);
+        for v in &mut self.channel_volume {
+            *v = (*v).min(crate::engine::MAX_CHANNEL_VOLUME);
+        }
+        for w in &mut self.channel_width {
+            *w = (*w).min(crate::engine::MAX_CHANNEL_WIDTH);
         }
         self.limiter_ceiling = if self.limiter_ceiling.is_finite() {
             self.limiter_ceiling.clamp(0.05, 1.0)
@@ -643,7 +660,33 @@ impl MixerState {
         self
     }
 
+    /// Grow/shrink the per-channel vectors while preserving existing values.
+    pub fn resize_channels(&mut self, channels: usize) {
+        self.channel_volume
+            .resize(channels, crate::engine::DEFAULT_CHANNEL_VOLUME);
+        self.channel_pan
+            .resize(channels, crate::engine::DEFAULT_CHANNEL_PAN);
+        self.channel_width
+            .resize(channels, crate::engine::DEFAULT_CHANNEL_WIDTH);
+        self.mute.resize(channels, false);
+        self.solo.resize(channels, false);
+    }
+
     pub fn is_default(&self) -> bool {
-        self.sanitized() == Self::default()
+        let s = self.clone().sanitized();
+        s.master_volume == crate::engine::DEFAULT_MASTER_VOLUME
+            && s.limiter_enabled
+            && s.limiter_ceiling == crate::engine::LIMITER_CEILING
+            && s.channel_volume
+                .iter()
+                .all(|&v| v == crate::engine::DEFAULT_CHANNEL_VOLUME)
+            && s.channel_pan
+                .iter()
+                .all(|&v| v == crate::engine::DEFAULT_CHANNEL_PAN)
+            && s.channel_width
+                .iter()
+                .all(|&v| v == crate::engine::DEFAULT_CHANNEL_WIDTH)
+            && s.mute.iter().all(|&v| !v)
+            && s.solo.iter().all(|&v| !v)
     }
 }

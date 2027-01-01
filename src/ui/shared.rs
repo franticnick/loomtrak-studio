@@ -1,7 +1,7 @@
 //! Palette accents, row tints, labels, and parameter descriptors shared by
 //! the native GPU UI (migrated from the retired 960x540 classic renderer).
 
-use crate::model::{MasterFx, Module, DUCK_OFF, MAX_CHANNELS};
+use crate::model::{MasterFx, Module, DUCK_OFF};
 
 use super::fb::{LBLUE, LCYAN, LGREEN, LMAGENTA, WHITE, YELLOW};
 
@@ -49,26 +49,23 @@ pub(crate) fn pattern_channel_grid_badge(module: &Module, ch: usize) -> Option<(
     Some((gidx, is_acid))
 }
 
-pub fn source_format_label(module: &Module) -> &'static str {
-    let path_ext = module
-        .path
-        .as_ref()
+pub fn source_format_label(module: &Module, source_path: Option<&std::path::Path>) -> &'static str {
+    let path = module.path.as_deref().or(source_path);
+    let path_ext = path
         .and_then(|p| p.extension())
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     match path_ext.as_str() {
         "ltstudio" => "LoomTrak Studio project (.ltstudio: XM data + arranger matrix)",
-        "xm" => "FastTracker II XM 1.04 module",
-        "mod" => "ProTracker 31-sample MOD (loaded as LoomTrak Studio module)",
+        "xm" => "FastTracker II XM 1.04 module (converted; saves as .ltstudio)",
+        "mod" => "ProTracker 31-sample MOD (converted; saves as .ltstudio)",
         "s3m" => "Scream Tracker 3 S3M (converted; saves as .ltstudio)",
         "it" => "Impulse Tracker IT (converted; saves as .ltstudio)",
-        "sid" => "Commodore 64 SID/PSID (imported; saves as XM)",
-        _ if module.path.is_some() && module.tracker == "S3M import" => {
-            "Scream Tracker 3 S3M (converted; saves as XM)"
+        "sid" => "Commodore 64 SID/PSID (converted; saves as .ltstudio)",
+        _ if module.tracker == "S3M import" => {
+            "Scream Tracker 3 S3M (converted; saves as .ltstudio)"
         }
-        _ if module.path.is_some() && module.tracker == "IT import" => {
-            "Impulse Tracker IT (converted; saves as XM)"
-        }
+        _ if module.tracker == "IT import" => "Impulse Tracker IT (converted; saves as .ltstudio)",
         _ => "New / unsaved LoomTrak Studio module",
     }
 }
@@ -225,7 +222,7 @@ pub fn set_master_fx_knob_value(fx: &mut MasterFx, idx: usize, val: i32) {
 /// filter and duck depth; 0=OFF..=channels for duck source; milliseconds for
 /// duck release.
 pub fn routing_knob_value(module: &Module, channels: usize, ch: usize, field: usize) -> i32 {
-    let channels = channels.clamp(1, MAX_CHANNELS);
+    let channels = channels.max(1);
     let ch = ch.min(channels - 1);
     match field {
         0 => module.channel_send_a[ch] as i32,
@@ -233,7 +230,7 @@ pub fn routing_knob_value(module: &Module, channels: usize, ch: usize, field: us
         2 => module.channel_filter[ch] as i32,
         3 => {
             let src = module.channel_duck[ch].source;
-            if src == DUCK_OFF || src as usize >= channels {
+            if src == DUCK_OFF || src >= channels {
                 0
             } else {
                 src as i32 + 1
@@ -247,7 +244,7 @@ pub fn routing_knob_value(module: &Module, channels: usize, ch: usize, field: us
 
 /// Inclusive min/max knob positions for `field`.
 pub fn routing_knob_range(channels: usize, field: usize) -> (i32, i32) {
-    let channels = channels.clamp(1, MAX_CHANNELS) as i32;
+    let channels = channels.max(1) as i32;
     match field {
         3 => (0, channels),
         5 => (10, 2000),
@@ -263,7 +260,7 @@ pub fn set_routing_knob_value(
     field: usize,
     value: i32,
 ) -> bool {
-    let channels = channels.clamp(1, MAX_CHANNELS);
+    let channels = channels.max(1);
     let ch = ch.min(channels - 1);
     let (min, max) = routing_knob_range(channels, field);
     let v = value.clamp(min, max);
@@ -291,7 +288,7 @@ pub fn set_routing_knob_value(
             }
         }
         3 => {
-            let new = if v == 0 { DUCK_OFF } else { (v - 1) as u8 };
+            let new = if v == 0 { DUCK_OFF } else { (v - 1) as usize };
             if module.channel_duck[ch].source != new {
                 module.channel_duck[ch].source = new;
                 changed = true;

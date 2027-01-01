@@ -100,7 +100,7 @@ fn starter_kit_cli_samplepack_exports_wavs_and_module() {
     assert_eq!(module.name, "Starter Kit");
     assert_eq!(module.instruments[0].name, "Kick Tight");
     assert!(module.instruments[0].has_samples());
-    assert_eq!(module.instruments.len(), 128);
+    assert_eq!(module.instruments.len(), 255);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

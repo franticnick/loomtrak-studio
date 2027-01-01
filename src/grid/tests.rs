@@ -1,7 +1,7 @@
 use super::*;
 use crate::demo::build_demo_song;
 
-fn mark(note: u8, instrument: u8) -> Cell {
+fn mark(note: u8, instrument: u16) -> Cell {
     Cell {
         note,
         instrument,
@@ -63,7 +63,7 @@ fn grid_kit_creates_ten_instruments_and_separate_channels() {
     assert!(m.instruments[cymbal_ins - 1].name.ends_with("Cymbal"));
     for voice in DrumVoice::ALL {
         let ins_num = kit_group.start + voice.index() + 1;
-        assert!(grid.columns.contains(&(ins_num as u8)));
+        assert!(grid.columns.contains(&(ins_num as u16)));
         let ins = &m.instruments[ins_num - 1];
         assert!(ins.has_samples());
     }
@@ -204,10 +204,10 @@ fn grid_attach_is_non_destructive_and_rejects_overlaps() {
     assert_eq!(idx, 1);
     assert_eq!(m.grids.len(), 2);
     assert_eq!(m.grids[1].base_channel, m.channels - 4);
-    // Requesting a range past CH32 is rejected before creating a device.
+    // An overflowing explicit channel range is rejected before creating a device.
     let mut m2 = build_demo_song();
-    let err = create_from_kit(&mut m2, 0, Some(MAX_CHANNELS - 4)).unwrap_err();
-    assert!(err.contains("module limit"));
+    let err = create_from_kit(&mut m2, 0, Some(usize::MAX - 4)).unwrap_err();
+    assert!(err.contains("overflow"), "{err}");
     assert!(m2.grids.is_empty());
 }
 
@@ -1032,4 +1032,27 @@ fn transpose_acid_page_snaps_to_scale_when_non_chromatic() {
     transpose_acid_page(&mut m, gi, 0, 0, -1);
     assert_eq!(m.patterns[0].get(0, ch, m.channels).note, 37);
     assert_eq!(m.patterns[0].get(1, ch, m.channels).note, 40);
+}
+
+#[test]
+fn auto_grid_target_grows_channels_dynamically() {
+    let mut m = Module::new(32);
+    let idx = create_from_kit(&mut m, 0, None).unwrap();
+    let grid = &m.grids[idx];
+    assert_eq!(grid.columns.len(), 10);
+    assert_eq!(grid.base_channel, 32);
+    assert_eq!(m.channels, 42);
+    // Per-channel routing/mixer storage grows with the channel count.
+    assert_eq!(m.channel_send_a.len(), 42);
+    assert_eq!(m.channel_duck.len(), 42);
+    assert_eq!(m.mixer.channel_volume.len(), 42);
+}
+
+#[test]
+fn explicit_grid_target_also_grows_channels_dynamically() {
+    let mut m = Module::new(8);
+    let idx = create_from_kit(&mut m, 0, Some(40)).unwrap();
+    let grid = &m.grids[idx];
+    assert_eq!(grid.base_channel, 40);
+    assert_eq!(m.channels, 50);
 }

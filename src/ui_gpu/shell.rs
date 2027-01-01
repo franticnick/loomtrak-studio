@@ -203,41 +203,9 @@ fn title_scroll_offset(text_w: f32, avail: f32, elapsed: f32) -> f32 {
     }
 }
 
-fn fallback_hint(action: &Action) -> Option<&'static str> {
-    match action {
-        Action::OpenWelcome => Some("Open LoomTrak Studio welcome / quick-start dialog"),
-        Action::RescanMidi => Some("Rescan MIDI input devices"),
-        Action::ExportPatternWav => Some("Export current pattern to WAV"),
-        Action::OpenAiAssist => Some("Open AI Assist"),
-        Action::OpenAddInstrument => Some("Add a new instrument or sample"),
-        Action::InstrumentGroupSelect(_) => {
-            Some("Select instrument group (2x click=rename; drag onto header=append)")
-        }
-        Action::InstrumentGroupToggle(_) => Some("Collapse or expand this instrument group"),
-        Action::MixerMasterStep(d) if *d < 0 => Some("Decrease master volume (-5%)"),
-        Action::MixerMasterStep(_) => Some("Increase master volume (+5%)"),
-        Action::MixerMasterReset => Some("Reset master volume to 100%"),
-        Action::MixerMute(_) => Some("Mute or unmute this channel"),
-        Action::MixerSolo(_) => Some("Solo or unsolo this channel"),
-        Action::InstrPrev => Some("Select previous instrument"),
-        Action::InstrNext => Some("Select next instrument"),
-        Action::SamplePrev => Some("Select previous sample layer"),
-        Action::SampleNext => Some("Select next sample layer"),
-        Action::OrderAdd => Some("Add order slot"),
-        Action::OrderRemove => Some("Remove selected order slot"),
-        Action::NewPattern => Some("Create a new empty pattern"),
-        Action::OrderPatternDec => Some("Decrement pattern number for selected order"),
-        Action::OrderPatternInc => Some("Increment pattern number for selected order"),
-        Action::OrderSelect(_) => Some("Select order slot"),
-        _ => None,
-    }
-}
-
 fn set_hover_hint(app: &mut App, resp: &Response, action: &Action) {
     if resp.hovered() {
-        app.hover_hint = app
-            .hotspot_hint(action)
-            .or_else(|| fallback_hint(action).map(str::to_string));
+        app.hover_hint = app.hotspot_hint(action);
         app.hover_action = Some(action.clone());
     }
 }
@@ -499,7 +467,7 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
     let tok = Tokens::from_scale(ui_scale);
     let top_h = (26.0 * ui_scale).round();
     let status_h = (22.0 * ui_scale).round();
-    let interactive_splits = app.dialog.is_none() && app.context_help.is_none();
+    let interactive_splits = app.dialog.is_none() && app.help.overlay.is_none();
     let mut layout = load_panel_layout(ctx);
     let mut layout_changed = false;
 
@@ -655,7 +623,7 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
         draw_status_bar(&p, status_rect, app, eng, &pal, ui_scale);
     }
 
-    if app.dialog.is_none() && app.context_help.is_none() {
+    if app.dialog.is_none() && app.help.overlay.is_none() {
         dirty |= draw_open_popups(ctx, app, eng, &pal, ui_scale);
     }
     if app.dialog.is_some() {
@@ -663,7 +631,7 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
     }
     dirty |= super::dialogs::draw_fit_scale_dialog(ctx, app, eng, &pal, ui_scale);
     dirty |= super::dialogs::draw_vis_and_manual_dialogs(ctx, app, eng, &pal, ui_scale);
-    if app.context_help.is_some() {
+    if app.help.overlay.is_some() {
         dirty |= super::dialogs::draw_context_help(ctx, app, &pal, ui_scale);
     }
     dirty
@@ -1075,7 +1043,7 @@ fn draw_top_bar(
     let paused = transport_playing && eng.paused;
     let play_fg = if app.screen == Screen::Grid {
         Some(pal.lcyan)
-    } else if app.screen == Screen::Pattern && app.pattern_sel_loop {
+    } else if app.screen == Screen::Pattern && app.pattern.sel_loop {
         Some(pal.yellow)
     } else {
         None
@@ -1340,7 +1308,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     let avail_w = (w - 2.0 * gap).max(3.0);
     let col_min = (150.0_f32).min(avail_w / 3.0);
     let mut layout = load_panel_layout(ui.ctx());
-    let interactive_splits = app.dialog.is_none() && app.context_help.is_none();
+    let interactive_splits = app.dialog.is_none() && app.help.overlay.is_none();
 
     let inst_default_w = (w * 0.30).clamp(210.0, 380.0).round();
     let mod_default_w = (w * 0.28).clamp(190.0, 360.0).round();
@@ -1738,7 +1706,11 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         module.pattern_for_order(disp_order)
     };
     let disp_rows = module.pattern_at(disp_pat).map(|p| p.rows).unwrap_or(64);
-    let disp_row = if eng.playing { eng.row } else { app.cursor_row };
+    let disp_row = if eng.playing {
+        eng.row
+    } else {
+        app.pattern.cursor_row
+    };
     let speed = if eng.playing {
         eng.speed
     } else {
@@ -1844,7 +1816,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         act = Some(Action::OpenMasterFx);
     }
 
-    if app.live_record || app.edit_mode {
+    if app.live_record || app.pattern.edit_mode {
         let (badge_txt, badge_fg) = if app.live_record {
             let fg = if beat1_pulse { pal.white } else { pal.lred };
             ("REC", fg)
@@ -1950,7 +1922,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     } else if app.selected_order >= ord_scroll + ord_rows_vis {
         ord_scroll = (app.selected_order + 1).saturating_sub(ord_rows_vis);
     }
-    if app.follow_playback {
+    if app.pattern.follow_playback {
         if let Some(po) = playing_order {
             if po < ord_scroll {
                 ord_scroll = po;
@@ -2031,8 +2003,8 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                 let next = (app.selected_order as i32 + steps)
                     .clamp(0, max_ord.saturating_sub(1) as i32) as usize;
                 if next != app.selected_order {
-                    if eng.transport_playing() && app.follow_playback {
-                        app.follow_playback = false;
+                    if eng.transport_playing() && app.pattern.follow_playback {
+                        app.pattern.follow_playback = false;
                         app.set_status(FOLLOW_PAUSED_HINT);
                     }
                     app.select_order(next);
@@ -2335,7 +2307,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                             (note_count as f32 / (total_rows as f32 * 0.45)).clamp(0.18, 1.0);
                         let vu_boost =
                             if is_playing_ord && !eng.mute.get(ch).copied().unwrap_or(false) {
-                                (eng.vu_l[ch].max(eng.vu_r[ch]) * 0.35).clamp(0.0, 0.35)
+                                (eng.channel_vu(ch) * 0.35).clamp(0.0, 0.35)
                             } else {
                                 0.0
                             };
@@ -2441,8 +2413,8 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         dirty = true;
     }
     if let Some((r, ch)) = pending_jump_cell {
-        if eng.transport_playing() && app.follow_playback {
-            app.follow_playback = false;
+        if eng.transport_playing() && app.pattern.follow_playback {
+            app.pattern.follow_playback = false;
         }
         app.select_order(r);
         app.cursor_channel = ch;
@@ -2513,8 +2485,8 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     );
     if let Some(next_scroll) = scrollbar_v(ui, vscroll_rect, max_ord, ord_rows_vis, ord_scroll, pal)
     {
-        if eng.transport_playing() && app.follow_playback {
-            app.follow_playback = false;
+        if eng.transport_playing() && app.pattern.follow_playback {
+            app.pattern.follow_playback = false;
             app.set_status(FOLLOW_PAUSED_HINT);
         }
         app.deck_order_scroll = next_scroll;
@@ -2634,10 +2606,14 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
             format!(
                 "P{:02X} R{:02X} C{} O{} {}",
                 pat_idx,
-                app.cursor_row.min(rows.saturating_sub(1)),
+                app.pattern.cursor_row.min(rows.saturating_sub(1)),
                 app.cursor_channel + 1,
                 app.octave,
-                if app.edit_mode { "EDIT" } else { "JAZZ" }
+                if app.pattern.edit_mode {
+                    "EDIT"
+                } else {
+                    "JAZZ"
+                }
             )
         }
         Screen::Instrument => {
@@ -2651,7 +2627,7 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
                 app.selected_instrument,
                 if n == 0 { 0 } else { app.selected_sample + 1 },
                 n,
-                match app.env_edit {
+                match app.instrument.env_edit {
                     EnvKind::Vol => "VOL",
                     EnvKind::Pan => "PAN",
                 }
@@ -2690,7 +2666,7 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
             let pages = app.jam_page_count(total);
             format!(
                 "JAM PG {}/{} CLIPS {}",
-                app.jam_page.min(pages - 1) + 1,
+                app.jam.page.min(pages - 1) + 1,
                 pages,
                 total
             )
@@ -2699,7 +2675,7 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
             if app.grid_setup_visible(module) {
                 "GRD SETUP".to_string()
             } else {
-                let gidx = app.grid_index.min(module.grids.len().saturating_sub(1));
+                let gidx = app.grid.index.min(module.grids.len().saturating_sub(1));
                 let grid = &module.grids[gidx];
                 let pat_idx = app.current_pattern_index(module);
                 let rows = module
@@ -2712,7 +2688,7 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
                     gidx + 1,
                     module.grids.len(),
                     grid.columns.len(),
-                    app.grid_page.min(pages - 1) + 1,
+                    app.grid.page.min(pages - 1) + 1,
                     pages
                 )
             }
@@ -2724,7 +2700,7 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
             let total = tutorial::step_count();
             format!(
                 "GUIDE {:02}/{:02}",
-                app.tutorial_step.min(total.saturating_sub(1)) + 1,
+                app.help.tutorial_step.min(total.saturating_sub(1)) + 1,
                 total
             )
         }
@@ -2799,7 +2775,7 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
             let (slot_rect, _) =
                 child_ui.allocate_exact_size(Vec2::new(pat_slot_w, btn_h), Sense::hover());
             if app.screen == Screen::Pattern {
-                let detached = app.pattern_edit.is_some();
+                let detached = app.pattern.edit.is_some();
                 let pat_lbl = if detached {
                     format!("PAT {pat_idx:02X}*  ")
                 } else {
@@ -2820,7 +2796,7 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                     &mut pat_ui,
                     &pat_lbl,
                     pal,
-                    app.pattern_menu_open || detached,
+                    app.pattern.menu_open || detached,
                     Some(pat_fg),
                     Some(pat_bg),
                     slot_rect.size(),
@@ -2831,7 +2807,7 @@ fn draw_tabs(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                     pat_ui.painter(),
                     Pos2::new(pat_resp.rect.max.x - 9.0 * sc, pat_resp.rect.center().y),
                     (fs * 0.65).clamp(5.5, 8.5),
-                    if app.pattern_menu_open || detached {
+                    if app.pattern.menu_open || detached {
                         pal.yellow
                     } else {
                         pat_fg
@@ -2901,7 +2877,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
     let mix_min = (96.0_f32).min(avail_h / 3.0);
     let insp_min = (88.0_f32).min(avail_h / 3.0);
     let mut layout = load_panel_layout(ui.ctx());
-    let interactive_splits = app.dialog.is_none() && app.context_help.is_none();
+    let interactive_splits = app.dialog.is_none() && app.help.overlay.is_none();
 
     let ins_default_h = (h * 0.36).clamp(150.0, 320.0).round();
     let insp_default_h = (h * 0.25).clamp(120.0, 220.0).round();
@@ -3104,7 +3080,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                         .unwrap_or(vis_ins[0])
                 };
                 if next_idx != selected_idx {
-                    app.select_instrument((next_idx + 1) as u8);
+                    app.select_instrument((next_idx + 1) as u16);
                     dirty = true;
                 }
             }
@@ -3452,7 +3428,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                     clicked_any_ins_row = true;
                     app.last_instrument_click = None;
                     app.instrument_list_focus = true;
-                    app.select_instrument((idx + 1) as u8);
+                    app.select_instrument((idx + 1) as u16);
                     app.open_rename_instrument();
                     dirty = true;
                 } else if resp.clicked() {
@@ -3838,11 +3814,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
             );
         }
         // Subtle hit-flash when a channel triggers hard during playback or jamming.
-        let ch_vu = if eng.playing {
-            eng.vu_l[ch].max(eng.vu_r[ch])
-        } else {
-            0.0
-        };
+        let ch_vu = if eng.playing { eng.channel_vu(ch) } else { 0.0 };
         if ch_vu > 0.72 && !muted && !app.reduced_motion {
             let flash_col = voice_accent.unwrap_or(pal.lgreen);
             p.rect_filled(
@@ -3868,7 +3840,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
 
         let (frac, val_txt, val_col, bar_col) = match app.mixer_mode {
             MixerMode::Volume => {
-                let v = eng.channel_volume[ch];
+                let v = eng.channel_volume_at(ch);
                 let vc = if v == 0 {
                     pal.dgray
                 } else if muted {
@@ -3895,7 +3867,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                 )
             }
             MixerMode::Pan => {
-                let v = eng.channel_pan[ch];
+                let v = eng.channel_pan_at(ch);
                 let vc = if muted {
                     pal.red
                 } else if v == DEFAULT_CHANNEL_PAN {
@@ -3908,7 +3880,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                 (v as f32 / 255.0, format!("{v:3}"), vc, pal.lcyan)
             }
             MixerMode::Width => {
-                let v = eng.channel_width[ch];
+                let v = eng.channel_width_at(ch);
                 let vc = if muted {
                     pal.red
                 } else if v > DEFAULT_CHANNEL_WIDTH {
@@ -4027,7 +3999,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
             }
         }
         let level = if eng.playing && !eng.is_muted_by_user(ch) {
-            eng.vu_l[ch].max(eng.vu_r[ch])
+            eng.channel_vu(ch)
         } else {
             0.0
         };
@@ -4341,7 +4313,7 @@ fn draw_sidebar_inspector(
             let pat_idx = app.current_pattern_index(module);
             let pat = module.pattern_at(pat_idx);
             let rows = pat.map(|pt| pt.rows).unwrap_or(64);
-            let row = app.cursor_row.min(rows.saturating_sub(1));
+            let row = app.pattern.cursor_row.min(rows.saturating_sub(1));
             let ch = app.cursor_channel.min(module.channels.saturating_sub(1));
             let cell = pat
                 .map(|pt| pt.get(row, ch, module.channels))
@@ -4361,16 +4333,20 @@ fn draw_sidebar_inspector(
             info.push(format!(
                 "CELL {ctext}  OCT {}  {}",
                 app.octave,
-                if app.edit_mode { "EDIT" } else { "JAZZ" }
+                if app.pattern.edit_mode {
+                    "EDIT"
+                } else {
+                    "JAZZ"
+                }
             ));
-            let sel_txt = match app.pattern_sel {
+            let sel_txt = match app.pattern.sel {
                 Some(sel) => {
                     let (r0, r1, c0, c1) = sel.bounds();
                     format!("{}x{}", r1 - r0 + 1, c1 - c0 + 1)
                 }
                 None => "--".into(),
             };
-            let clip_txt = match &app.pattern_clip {
+            let clip_txt = match &app.pattern.clip {
                 Some(clip) if clip.scope != CopyScope::All => {
                     format!("{}x{} {}", clip.rows, clip.cols, clip.scope.label())
                 }
@@ -4383,8 +4359,12 @@ fn draw_sidebar_inspector(
             ));
             info.push(format!(
                 "FOLLOW {}  PAT {rows}  CP {}",
-                if app.follow_playback { "ON" } else { "OFF" },
-                app.copy_scope.label()
+                if app.pattern.follow_playback {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                app.pattern.copy_scope.label()
             ));
             &[
                 "Shift+Arrows select block",
@@ -4400,7 +4380,7 @@ fn draw_sidebar_inspector(
             let n = ins.map(|i| i.samples.len()).unwrap_or(0);
             info.push(format!(
                 "INS {ins_num:02X}  SAMPLES {n}/16  ENV {}",
-                match app.env_edit {
+                match app.instrument.env_edit {
                     EnvKind::Vol => "VOL",
                     EnvKind::Pan => "PAN",
                 }
@@ -4453,7 +4433,7 @@ fn draw_sidebar_inspector(
                     if s.is_stereo() { "  STEREO" } else { "" }
                 ));
                 info.push(format!("LOOP {:?}  {}..{end}", s.loop_type, s.loop_start));
-                match app.wave_sel {
+                match app.sample.wave_sel {
                     Some((a, b)) if b > a => info.push(format!("SEL {a}..{b} ({} fr)", b - a)),
                     _ => info.push("SEL none (drag waveform)".into()),
                 }
@@ -4510,7 +4490,7 @@ fn draw_sidebar_inspector(
                 "SLOT {slot:02X}/{total:02X}  PRIMARY P{primary:02X}"
             ));
             info.push(format!("LANE CH{:02X} -> {lane_txt}", ch + 1));
-            let clip_txt = match &app.arranger_clip {
+            let clip_txt = match &app.arranger.clip {
                 Some(clip) => {
                     let ovr = clip
                         .lanes
@@ -4549,7 +4529,7 @@ fn draw_sidebar_inspector(
         Screen::Jam => {
             let total = module.orders.len().max(1);
             let pages = app.jam_page_count(total);
-            let page = app.jam_page.min(pages - 1);
+            let page = app.jam.page.min(pages - 1);
             let scale_name = module.scale_name();
             let root_name = JAM_ROOT_NAMES[module.scale_root_pc() as usize];
             info.push(format!(
@@ -4575,7 +4555,7 @@ fn draw_sidebar_inspector(
             ));
             info.push(format!(
                 "PREVIEW {}",
-                match app.jam_last_note {
+                match app.jam.last_note {
                     Some(n) if n > 0 && n < NOTE_OFF => note_to_string(n),
                     _ => "---".to_string(),
                 }
@@ -4595,7 +4575,7 @@ fn draw_sidebar_inspector(
                     if module.grids.len() == 1 { "" } else { "s" }
                 ));
             } else {
-                let grid_idx = app.grid_index.min(module.grids.len().saturating_sub(1));
+                let grid_idx = app.grid.index.min(module.grids.len().saturating_sub(1));
                 let grid = &module.grids[grid_idx];
                 let pat_idx = app.current_pattern_index(module);
                 let rows = module
@@ -4603,9 +4583,9 @@ fn draw_sidebar_inspector(
                     .map(|pt| pt.rows)
                     .unwrap_or(DEFAULT_ROWS);
                 let pages = crate::grid::page_count(rows);
-                let page = app.grid_page.min(pages.saturating_sub(1));
+                let page = app.grid.page.min(pages.saturating_sub(1));
                 let row =
-                    (page * crate::grid::GRID_STEPS + app.grid_row).min(rows.saturating_sub(1));
+                    (page * crate::grid::GRID_STEPS + app.grid.row).min(rows.saturating_sub(1));
                 info.push(format!(
                     "GRID {}/{} {}  COLS {:02}",
                     grid_idx + 1,
@@ -4641,7 +4621,7 @@ fn draw_sidebar_inspector(
         }
         Screen::Tutorial => {
             let total = tutorial::step_count();
-            let step = app.tutorial_step.min(total.saturating_sub(1));
+            let step = app.help.tutorial_step.min(total.saturating_sub(1));
             let item = &tutorial::STEPS[step];
             info.push(format!("LESSON {:02}/{total:02}", step + 1));
             info.push(format!("TOPIC {}", take_chars(item.title, 28)));
@@ -4826,7 +4806,7 @@ fn draw_status_bar(p: &egui::Painter, rect: Rect, app: &App, eng: &Engine, pal: 
 
     let right = match app.screen {
         Screen::Pattern => {
-            let scope = match app.copy_scope {
+            let scope = match app.pattern.copy_scope {
                 CopyScope::All => String::new(),
                 s => format!(" CP:{}", s.label()),
             };
@@ -4835,8 +4815,12 @@ fn draw_status_bar(p: &egui::Painter, rect: Rect, app: &App, eng: &Engine, pal: 
                 app.octave,
                 app.cursor_channel + 1,
                 app.selected_instrument,
-                app.edit_step,
-                if app.edit_mode { "EDIT" } else { "JAZZ" },
+                app.pattern.edit_step,
+                if app.pattern.edit_mode {
+                    "EDIT"
+                } else {
+                    "JAZZ"
+                },
                 if app.live_record { " REC" } else { "" },
                 scope
             )
@@ -4872,14 +4856,14 @@ fn draw_status_bar(p: &egui::Painter, rect: Rect, app: &App, eng: &Engine, pal: 
             format!(
                 "JAM {:02X}/{total:02X} PG {}/{pages}",
                 app.selected_order.min(total - 1),
-                app.jam_page.min(pages - 1) + 1
+                app.jam.page.min(pages - 1) + 1
             )
         }
         Screen::Grid => {
             if app.grid_setup_visible(&eng.module) {
                 "GRD setup".to_string()
             } else {
-                let gidx = app.grid_index.min(eng.module.grids.len().saturating_sub(1));
+                let gidx = app.grid.index.min(eng.module.grids.len().saturating_sub(1));
                 let grid = &eng.module.grids[gidx];
                 let pat_idx = app.current_pattern_index(&eng.module);
                 let rows = eng
@@ -4888,14 +4872,14 @@ fn draw_status_bar(p: &egui::Painter, rect: Rect, app: &App, eng: &Engine, pal: 
                     .map(|pt| pt.rows)
                     .unwrap_or(DEFAULT_ROWS);
                 let pages = crate::grid::page_count(rows);
-                let page = app.grid_page.min(pages.saturating_sub(1));
+                let page = app.grid.page.min(pages.saturating_sub(1));
                 let row =
-                    (page * crate::grid::GRID_STEPS + app.grid_row).min(rows.saturating_sub(1));
+                    (page * crate::grid::GRID_STEPS + app.grid.row).min(rows.saturating_sub(1));
                 format!(
                     "GRD {}/{} C{:02} R{row:02X}",
                     gidx + 1,
                     eng.module.grids.len(),
-                    app.grid_col.min(grid.columns.len().saturating_sub(1)) + 1
+                    app.grid.col.min(grid.columns.len().saturating_sub(1)) + 1
                 )
             }
         }
@@ -4910,7 +4894,7 @@ fn draw_status_bar(p: &egui::Painter, rect: Rect, app: &App, eng: &Engine, pal: 
             let total = tutorial::step_count();
             format!(
                 "TOUR {:02}/{total:02}",
-                app.tutorial_step.min(total.saturating_sub(1)) + 1
+                app.help.tutorial_step.min(total.saturating_sub(1)) + 1
             )
         }
     };
@@ -5037,7 +5021,7 @@ fn draw_open_popups(
     }
 
     // ── Pattern picker menu ─────────────────────────────────────────────
-    if app.pattern_menu_open {
+    if app.pattern.menu_open {
         if popup_backdrop(ctx, "lt_pat_backdrop") {
             app.close_pattern_menu();
             dirty = true;
@@ -5047,10 +5031,11 @@ fn draw_open_popups(
         let cur = app.current_pattern_index(module);
         let vis = PATTERN_MENU_VISIBLE.min(total.max(1));
         let max_scroll = total.saturating_sub(PATTERN_MENU_VISIBLE);
-        let mut scroll = app.pattern_menu_scroll.min(max_scroll);
-        app.pattern_menu_scroll = scroll;
+        let mut scroll = app.pattern.menu_scroll.min(max_scroll);
+        app.pattern.menu_scroll = scroll;
         let selected_hdr = app
-            .pattern_menu_hover
+            .pattern
+            .menu_hover
             .unwrap_or(cur)
             .min(total.saturating_sub(1));
         let info = if total > 0 {
@@ -5094,7 +5079,7 @@ fn draw_open_popups(
                     let steps = scroll_wheel_steps(ui, "pat_menu_wheel", -sy);
                     if steps != 0 {
                         scroll = (scroll as i32 + steps).clamp(0, max_scroll as i32) as usize;
-                        app.pattern_menu_scroll = scroll;
+                        app.pattern.menu_scroll = scroll;
                         dirty = true;
                     }
                 }
@@ -5110,13 +5095,13 @@ fn draw_open_popups(
                     let resp = ui.allocate_rect(rr, Sense::click());
                     if resp.hovered() {
                         any_hovered = true;
-                        if ptr_moved || app.pattern_menu_hover.is_none() {
-                            app.pattern_menu_hover = Some(idx);
+                        if ptr_moved || app.pattern.menu_hover.is_none() {
+                            app.pattern.menu_hover = Some(idx);
                         }
                     }
-                    let hovered = app.pattern_menu_hover == Some(idx);
+                    let hovered = app.pattern.menu_hover == Some(idx);
                     let is_cur = idx == cur;
-                    let marked = app.pattern_menu_marks.contains(&idx);
+                    let marked = app.pattern.menu_marks.contains(&idx);
                     let bg = if hovered {
                         pal.btn_bg_hover
                     } else if is_cur {
@@ -5227,13 +5212,13 @@ fn draw_open_popups(
                     if let Some(next_scroll) =
                         scrollbar_v(ui, sb_rect, total, PATTERN_MENU_VISIBLE, scroll, pal)
                     {
-                        app.pattern_menu_scroll = next_scroll;
+                        app.pattern.menu_scroll = next_scroll;
                         dirty = true;
                     }
                 }
                 ui.add_space(3.0);
-                let marked_count = app.pattern_menu_marks.len();
-                let can_delete = marked_count > 0 || app.pattern_menu_hover.is_some();
+                let marked_count = app.pattern.menu_marks.len();
+                let can_delete = marked_count > 0 || app.pattern.menu_hover.is_some();
                 let del_lbl = if marked_count > 0 {
                     format!("DELETE {marked_count}")
                 } else {
@@ -5278,15 +5263,15 @@ fn draw_open_popups(
             },
         );
         if ptr_moved && !any_hovered {
-            app.pattern_menu_hover = None;
+            app.pattern.menu_hover = None;
         }
     }
 
     // ── Chord type menu ─────────────────────────────────────────────────
-    if app.chord_type_menu_open && app.screen == Screen::Pattern {
+    if app.pattern.chord_type_menu_open && app.screen == Screen::Pattern {
         if popup_backdrop(ctx, "lt_chord_backdrop") {
-            app.chord_type_menu_open = false;
-            app.chord_type_menu_hover = None;
+            app.pattern.chord_type_menu_open = false;
+            app.pattern.chord_type_menu_hover = None;
             dirty = true;
         }
         let w = (160.0 * sc).round();
@@ -5309,16 +5294,16 @@ fn draw_open_popups(
             |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for (idx, (name, _)) in CHORD_TYPES.iter().enumerate() {
-                    let selected = idx == app.chord_type % CHORD_TYPES.len();
+                    let selected = idx == app.pattern.chord_type % CHORD_TYPES.len();
                     let (rr, resp) =
                         ui.allocate_exact_size(Vec2::new(w - 4.0, row_h), Sense::click());
                     if resp.hovered() {
                         any_hovered = true;
-                        if ptr_moved || app.chord_type_menu_hover.is_none() {
-                            app.chord_type_menu_hover = Some(idx);
+                        if ptr_moved || app.pattern.chord_type_menu_hover.is_none() {
+                            app.pattern.chord_type_menu_hover = Some(idx);
                         }
                     }
-                    let highlighted = app.chord_type_menu_hover == Some(idx);
+                    let highlighted = app.pattern.chord_type_menu_hover == Some(idx);
                     let bg = if highlighted {
                         pal.btn_bg_hover
                     } else if selected {
@@ -5363,7 +5348,7 @@ fn draw_open_popups(
             },
         );
         if ptr_moved && !any_hovered {
-            app.chord_type_menu_hover = None;
+            app.pattern.chord_type_menu_hover = None;
         }
     }
 

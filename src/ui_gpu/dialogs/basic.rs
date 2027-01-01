@@ -2563,7 +2563,12 @@ pub(super) fn draw_song_info(
             };
             row(ui, "Name", name, pal.lcyan);
             row(ui, "Author/Tracker", tracker, pal.white);
-            row(ui, "Format", source_format_label(m), pal.lgray);
+            row(
+                ui,
+                "Format",
+                source_format_label(m, app.imported_from.as_deref()),
+                pal.lgray,
+            );
             if let Some(path) = &m.path {
                 row(ui, "Source", &path.display().to_string(), pal.lcyan);
                 let size = std::fs::metadata(path)
@@ -2575,6 +2580,14 @@ pub(super) fn draw_song_info(
                     "saved"
                 };
                 row(ui, "File", &format!("{size}   -   {st}"), pal.lgray);
+            } else if let Some(source) = app.imported_from.as_deref() {
+                row(ui, "Source", &source.display().to_string(), pal.lcyan);
+                row(
+                    ui,
+                    "File",
+                    "converted import - F10 saves as .ltstudio",
+                    pal.lgray,
+                );
             } else {
                 row(ui, "Source", "(not saved yet)", pal.dgray);
                 row(
@@ -2588,13 +2601,14 @@ pub(super) fn draw_song_info(
                     pal.lgray,
                 );
             }
-            let folder_text = match (&m.path, app.song_folder_nav) {
-                (Some(_), Some((idx, total))) if total > 1 => {
+            let has_source_folder = m.path.is_some() || app.imported_from.is_some();
+            let folder_text = match (has_source_folder, app.song_folder_nav) {
+                (true, Some((idx, total))) if total > 1 => {
                     format!("song {} of {}  (Ctrl+PgUp / Ctrl+PgDn)", idx + 1, total)
                 }
-                (Some(_), Some(_)) => "only song in this folder".to_string(),
-                (Some(_), None) => "folder unavailable".to_string(),
-                (None, _) => "(not saved yet)".to_string(),
+                (true, Some(_)) => "only song in this folder".to_string(),
+                (true, None) => "folder unavailable".to_string(),
+                (false, _) => "(not saved yet)".to_string(),
             };
             row(ui, "Folder", &folder_text, pal.lgray);
             ui.add_space(2.0);

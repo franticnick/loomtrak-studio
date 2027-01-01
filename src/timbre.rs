@@ -120,9 +120,9 @@ fn render_pattern_channel(
     let mut m = module.clone();
     m.master_fx.enabled = false;
     let mut mix = MixSnapshot::default();
-    mix.mute = [false; crate::model::MAX_CHANNELS];
-    mix.solo = [false; crate::model::MAX_CHANNELS];
-    if ch < crate::model::MAX_CHANNELS {
+    mix.mute = vec![false; m.channels];
+    mix.solo = vec![false; m.channels];
+    if ch < m.channels {
         mix.solo[ch] = true;
     }
     let (pcm, _) = render_song_or_pattern(m, &mix, rate, seconds.min(8.0), Some(pat_idx), Some(ch));
@@ -381,7 +381,7 @@ impl crate::agent_api::AgentSession {
             .get("slot")
             .and_then(crate::agent_api::parse_instrument_slot)
             .ok_or(
-                "missing/invalid 1-based 'slot' (decimal 1..=128 or UI hex like \"0D\" = slot 13)",
+                "missing/invalid 1-based 'slot' (decimal 1..=255 or UI hex like \"0D\" = slot 13)",
             )?;
         let rate = args
             .get("rate")
@@ -406,7 +406,7 @@ impl crate::agent_api::AgentSession {
             if pat_idx >= self.module.patterns.len() {
                 return Err(format!("pattern {pat_idx} not found"));
             }
-            let channels = self.module.channels.min(crate::model::MAX_CHANNELS);
+            let channels = self.module.channels;
             let ch = args
                 .get("ch")
                 .or_else(|| args.get("channel"))

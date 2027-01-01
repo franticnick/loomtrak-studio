@@ -32,7 +32,7 @@ fn tone_module() -> Module {
             2,
             Cell {
                 note,
-                instrument: (ch + 1) as u8,
+                instrument: (ch + 1) as u16,
                 ..Cell::default()
             },
         );
@@ -107,8 +107,7 @@ fn mix_analysis_reports_metrics_spectrum_clipping_and_feedback() {
     // Hot master triggers clipping feedback in the bypass pass.
     let mut hot = mix;
     hot.master_volume = 200;
-    hot.channel_volume[0] = 200;
-    hot.channel_volume[1] = 200;
+    hot.channel_volume = vec![200, 200];
     let hot_report = analyze_mix(
         &m,
         &hot,
@@ -272,8 +271,7 @@ fn clipping_tool_reports_clean_and_overloaded_cases() {
 
     let mut hot = MixSnapshot::default();
     hot.master_volume = 200;
-    hot.channel_volume[0] = 200;
-    hot.channel_volume[1] = 200;
+    hot.channel_volume = vec![200, 200];
     let overload = analyze_clipping(
         &m,
         &hot,

@@ -186,14 +186,14 @@ pub fn draw_sample_screen(
     let mut undo_commits: Vec<(crate::model::Module, &'static str)> = Vec::new();
     let mut set_loop: Option<(u32, u32, LoopType)> = None;
     let modal_or_popup = app.dialog.is_some()
-        || app.context_help.is_some()
+        || app.help.overlay.is_some()
         || app.theme_menu_open
-        || app.pattern_menu_open
-        || app.chord_type_menu_open
+        || app.pattern.menu_open
+        || app.pattern.chord_type_menu_open
         || app.jam_scale_menu_open
-        || app.arr_slot_menu.is_some()
-        || app.grid_note_picker.is_some()
-        || app.grid_palette_popup.is_some();
+        || app.arranger.slot_menu.is_some()
+        || app.grid.note_picker.is_some()
+        || app.grid.palette_popup.is_some();
 
     let module = &eng.module;
     let ins_num = app.current_instrument_number();
@@ -462,7 +462,7 @@ pub fn draw_sample_screen(
         Pos2::new(rect.max.x - 4.0, rect.max.y - 2.0),
     );
 
-    let zoom = app.sample_zoom.max(1);
+    let zoom = app.sample.zoom.max(1);
     let (view_start, view_end) = app.sample_view_range(sample_len);
     let view_span = view_end.saturating_sub(view_start).max(1);
     let zoom_idx = SAMPLE_ZOOM_STEPS
@@ -748,7 +748,10 @@ pub fn draw_sample_screen(
             }
 
             // Selection lane visualization
-            let sel = app.wave_sel.filter(|(a, b)| *b <= sample_len && b > a);
+            let sel = app
+                .sample
+                .wave_sel
+                .filter(|(a, b)| *b <= sample_len && b > a);
             if let Some((a, b)) = sel {
                 let x0 = frame_to_px(a, sel_rect, view_start, view_span);
                 let x1 = frame_to_px(b, sel_rect, view_start, view_span);
@@ -964,14 +967,14 @@ pub fn draw_sample_screen(
             );
             let sel_anchor_id = ui.id().with("lt_smp_sel_anchor");
             if wave_resp.clicked() {
-                app.wave_sel = None;
+                app.sample.wave_sel = None;
                 dirty = true;
             }
             if wave_resp.drag_started() {
                 if let Some(pos) = wave_resp.interact_pointer_pos() {
                     let f = px_to_frame(pos.x, body_rect, view_start, view_span, sample_len);
                     ui.ctx().data_mut(|d| d.insert_temp(sel_anchor_id, f));
-                    app.wave_sel = None;
+                    app.sample.wave_sel = None;
                     dirty = true;
                 }
             }
@@ -987,15 +990,15 @@ pub fn draw_sample_screen(
                         (cur, anchor)
                     };
                     if b > a {
-                        app.wave_sel = Some((a, b));
+                        app.sample.wave_sel = Some((a, b));
                         dirty = true;
                     }
                 }
             }
             if wave_resp.drag_stopped() {
-                if let Some((a, b)) = app.wave_sel {
+                if let Some((a, b)) = app.sample.wave_sel {
                     if b <= a + 1 {
-                        app.wave_sel = None;
+                        app.sample.wave_sel = None;
                         dirty = true;
                     }
                 }
@@ -1060,7 +1063,7 @@ pub fn draw_sample_screen(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, tab) in SampleTab::ALL.iter().enumerate() {
-                let active = app.sample_tab == *tab;
+                let active = app.sample.tab == *tab;
                 let tr = bevel_button(
                     ui,
                     tab.label(),
@@ -1078,7 +1081,7 @@ pub fn draw_sample_screen(
             }
         });
 
-        match app.sample_tab {
+        match app.sample.tab {
             SampleTab::Edit => {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -1277,7 +1280,7 @@ pub fn draw_sample_screen(
                                 format!("LOOP {}  {}+{} (end {end})", s.loop_type.label(), s.loop_start, s.loop_length)
                             };
                             cols[1].label(egui::RichText::new(loop_line).font(font_mono(mono_fs - 0.5)).color(pal.lcyan));
-                            let sel_line = match app.wave_sel.filter(|(a, b)| b > a && *b <= len) {
+                            let sel_line = match app.sample.wave_sel.filter(|(a, b)| b > a && *b <= len) {
                                 Some((a, b)) => format!("SEL {a}..{b}  {} fr ({:.1}%)", b - a, (b - a) as f32 * 100.0 / len as f32),
                                 None => "SELECTION none (drag waveform)".into(),
                             };

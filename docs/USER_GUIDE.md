@@ -2,9 +2,9 @@
 
 Welcome to **LoomTrak Studio**, a modern music tracker studio with legacy tracker
 support, built from scratch in Rust. Compose and arrange native `.ltstudio`
-songs in a native GPU editor, with FastTracker II XM and ProTracker MOD
-editing/playback, S3M/IT/SID import, Sound Lab (including the built-in Studio
-synth with dual LFOs), Live Jam, and WAV/MIDI export. This guide teaches the workflow from first launch to arranging and
+songs in a native GPU editor, with legacy XM, ProTracker MOD, S3M, IT and C64
+SID/PSID import into editable native projects, Sound Lab (including the built-in
+Studio synth with dual LFOs), Live Jam, and WAV/MIDI export. This guide teaches the workflow from first launch to arranging and
 exporting a song.
 
 There are four ways to learn:
@@ -34,7 +34,7 @@ There are four ways to learn:
 2. **Edit a note:** press **`F2`** (Pattern), **`Ctrl+Space`** to turn on **EDIT** (amber border), move with arrows, and press piano keys (`Z S X D…` / `Q 2 W 3…`). Press **`Ctrl+Enter`** to jump straight to the instrument under the cursor.
 3. **Add an effect without hex:** press **`Enter`** on a row to open **FX Assist**, pick an effect by name or preset, and press **`Enter`** to apply (or **`Shift+Enter`** to step to the next row).
 4. **Build a beat:** press **`F4`** (or **`Ctrl+Shift+B`**) for the **GRID** step sequencer. Pick a drum kit or group, click steps, and press **`Space`** / **`F5`** (the top-bar play button switches label to **`GRID`**) to loop just that page.
-  5. **Save safely:** press **`F10`** (or **`Ctrl+S`**) to save a lossless native `.ltstudio` v3 project (keeps arranger lanes, groups, GRID layouts, Sound Lab / Studio / SID recipes, embedded audio and exact stereo samples), or **`F11`** to export WAV. XM, MOD, S3M, IT and SID are import/playback formats; all saving uses `.ltstudio`.
+  5. **Save safely:** press **`F10`** (or **`Ctrl+S`**) to save a lossless native `.ltstudio` project (keeps arranger lanes, groups, GRID layouts, Sound Lab / Studio / SID recipes, embedded audio and exact stereo samples), or **`F11`** to export WAV. XM, MOD, S3M, IT and SID are import/playback formats; all saving uses `.ltstudio`.
 
 ---
 
@@ -100,7 +100,7 @@ pause/resume, and **`F8`** to stop.
   **`? F1`** (`MANUAL` footer button); the guided tour is on **`Ctrl+T`**.
 - **Main editor (left, 686 px logical):** the active screen.
 - **Persistent right sidebar:**
-  - **INSTRUMENTS** — scrollable list of all 128 instrument slots (`01`–`80`
+  - **INSTRUMENTS** — scrollable list of all 255 instrument slots (`01`–`FF`
     hex) with each instrument's name (or its first sample name when unnamed)
     and non-empty sample count. Live generator / SID instruments show a tiny
     3×4 colour marker dot: magenta (**SID**), cyan (**Synth**), orange
@@ -501,7 +501,7 @@ Knobs (CC 21–28; absolute 0–127):
 | 3 | **Speed** (ticks per row, live) | 1–31 |
 | 4 | **Global volume** (XM song global; `Shift` = **Master volume**) | 0–64 (`Shift`: 0–200%) |
 | 5 | **Edit step** | 0–64 rows |
-| 6 | **Instrument** | 1–128 |
+| 6 | **Instrument** | 1–255 |
 | 7 | **Channel** (pattern cursor channel; `Shift` = selected channel's **mixer volume**) | 1–channels (`Shift`: 0–200%) |
 | 8 | **Order** (selected pattern order) | all orders |
 
@@ -696,13 +696,13 @@ snapshot.
 ### Instrument editor
 
 - **Screen layout:** F3 opens with a full-width **instrument bar** at the top
-  (instrument number `INS xx/80`, `<`/`>` arrows, name, **Rename INS**, **New
+  (instrument number `INS xx/FF`, `<`/`>` arrows, name, **Rename INS**, **New
   INS**, **Dup INS** and **Starter Kit**), a left **INSTRUMENT** panel with
   **ENVELOPE** and **MAP** tabs, a right **layer workspace** (16-slot vertical
   **LAYERS** list, action toolbar and adaptive **layer inspector**), and the
   **LAYER PREVIEW** strip at the bottom. `PgUp`/`PgDn` switch the ENVELOPE and
   MAP tabs; the instrument bar controls stay separate from layer editing.
-- 128 instrument slots (displayed in hex `01`–`80`); `Ctrl+Up/Down`, the
+- 255 instrument slots (displayed in hex `01`–`FF`); `Ctrl+Up/Down`, the
   instrument bar `<` / `>` buttons, or clicking/wheeling the sidebar
   **INSTRUMENTS** list change instrument; clicking a sidebar instrument row
   selects it and previews its C-4 mapped sample (or first non-empty sample);
@@ -918,17 +918,17 @@ snapshot.
     Chip/Clock (6581/8580 PAL/NTSC). Space, piano keys and MIDI preview the live SID voice.
     Imported SID patches keep their `legato` pitch behaviour and ring/sync
     flags when edited and still play their hidden per-cell exact SID
-    automation (including captured modulator frequencies from `SIDM`, plus
-    ADSR and waveform/control changes from `SIDR`). Imported SID voices open as
-    ordinary SID layers (editable in Sound Lab, stored as `SNDG` recipes); new
-    instruments created through Sound Lab's legacy SID new-instrument path
-    install a live patch (`SIDI` chunk) plus 16 baked 44.65 kHz multisamples for
-    waveform preview/fallback; `.ltstudio` keeps exact live automation
-    (`SIDA`/`SIDM`/`SIDR`) and recipes (`SNDG`).
+    automation (including captured modulator frequencies plus ADSR and
+    waveform/control changes). Imported SID voices open as ordinary SID layers
+    (editable in Sound Lab, stored as generator recipes in `.ltstudio` `INST`);
+    new instruments created through Sound Lab's legacy SID new-instrument path
+    install a live patch plus 16 baked 44.65 kHz multisamples for waveform
+    preview/fallback; `.ltstudio` keeps exact live automation inline in `PATT`
+    and recipes in `INST`.
 
   Synth/Drum/FX/SID layers are ordinary samples under the hood (live SID
   layers play through the SID engine at runtime), plus a `.ltstudio`-only
-  generator recipe (`SNDG` chunk) so they reopen editable in mixed instruments.
+  generator recipe (`INST` chunk) so they reopen editable in mixed instruments.
   When adding a later sample layer to an instrument, the status reminds you to
   map notes via the **MAP** tab or **MAP ALL**. Create, Apply, Save As New, Add
   Layer/Add Sample and edits are undoable with the global undo/redo history.
@@ -1028,8 +1028,8 @@ you can see them on first launch.
   tinted. Collapsed members are hidden and `Ctrl+Up/Down` plus sidebar wheel
   skip them. The panel title switches to `INSTRUMENTS LN …` lane numbering
   when groups exist.
-- **Persistence:** groups (names, ranges, collapsed state) are stored as a
-  trailing `IGRP` chunk in `.ltstudio` projects; create/remove/rename join the
+- **Persistence:** groups (names, ranges, collapsed state) are stored in the
+  `.ltstudio` `IGRP` chunk; create/remove/rename join the
   undo history and collapse is a view state. Instrument groups do **not**
   automatically create channel groups — instruments and channels stay
   independent in XM.
@@ -1209,7 +1209,7 @@ non-destructive draft audio preview.
   notes in the span appear as GRID steps. When the span is free of existing
   channel groups, a collapsible channel group named after the GRID instrument
   is added so the channels appear grouped (and foldable) in Pattern view. A
-  span that overlaps another GRID instrument is refused; spans past CH32 are
+  span that overlaps another GRID instrument is refused; channel count grows dynamically and
   refused. If the target runs past the current channel count, only the missing
   trailing channels are added empty. Everything is one undoable module change
   (recording insert and slice pass are separate undo steps).
@@ -1481,7 +1481,7 @@ non-destructive draft audio preview.
   show their note name over the bar. Click **ROOT** for the selected column and
   press a piano key to set its default/root note — existing hits keep their own
   notes, while new clicks and generators use the root. Root notes are stored in
-  the `.ltstudio` `GRID`/`GRDS` chunk; the resulting notes are ordinary
+  the `.ltstudio` `GRDS` chunk; the resulting notes are ordinary
   pattern cells for playback and WAV export.
 - **Rhythm tools:** operations target the selected block if there is one, or
   the current column across the current page otherwise (except horizontal
@@ -1533,13 +1533,10 @@ non-destructive draft audio preview.
   and `Shift+Tab` cycle GRID instruments too.
 - **Pages:** 16 steps map to 16 consecutive pattern rows (`page * 16 + step`).
   A 64-row pattern has four pages; steps beyond a shorter pattern are disabled.
-- **Persistence:** `.ltstudio` stores one GRID instrument in the trailing `GRID`
-  chunk (legacy-compatible) or multiple GRID instruments in a trailing `GRDS`
-  list chunk with per-column root notes and optional per-GRID key/scale bytes,
-  alongside `GRPS`/`IGRP`; older projects without root notes or scale bytes load
-  with `C-4` roots and C Chromatic. The GRID view binding stays native to
-  `.ltstudio`; its resulting channels, notes and velocities are ordinary pattern
-  data. Changing the
+- **Persistence:** `.ltstudio` stores GRID instruments in the `GRDS` chunk
+  alongside `GRPS`/`IGRP`, with per-column root notes and per-GRID key/scale
+  bytes. The GRID view binding stays native to `.ltstudio`; its resulting
+  channels, notes and velocities are ordinary pattern data. Changing the
   module channel count below a GRID span clamps or drops invalid spans
   (overlapping devices are dropped on sanitize).
 
@@ -1989,7 +1986,7 @@ LoomTrak Studio includes nine built-in palette presets:
   be revisited, mixed or copied like any other layer) and `Yxx` pulse-width /
   `Zxx` filter-cutoff automation. Exact captured SID frequency, pulse-width,
   ADSR and waveform/control registers are also stored as hidden per-cell
-  automation (saved in `.ltstudio` as `SIDA`/`SIDR`), so fractional arpeggios,
+  automation (saved in `.ltstudio` `PATT` cells), so fractional arpeggios,
   PWM, mid-note timbre changes and drum release cutoffs keep their original
   sound instead of being rounded to notes/percentages.
   The capture follows the tune until its loop is detected (full songs, not
@@ -1998,22 +1995,23 @@ LoomTrak Studio includes nine built-in palette presets:
   the PSID header is imported. Generated SID patch instruments are grouped in
   the sidebar under the SID song title. Ring modulation and oscillator sync
   control bits are captured along with the source oscillator's hidden per-row
-  frequency every row (`SIDM` chunk, including pre-note automation), played
-  per voice through an internal muted modulator oscillator so ring/sync timbre
-  and phase stay stable across patterns. Conversion notes report the subtune
-  count and approximation limits (shared-filter routing and per-voice
-  filter/modulator modelling). `.ltstudio` keeps the imported SID layer recipes (`SNDG`) and
-  automation (native projects keep the live recipes and SID automation). RSID files
+  frequency every row (in `.ltstudio` `PATT` cells, including pre-note
+  automation), played per voice through an internal muted modulator oscillator
+  so ring/sync timbre and phase stay stable across patterns. Conversion notes
+  report the subtune count and approximation limits (shared-filter routing and
+  per-voice filter/modulator modelling). `.ltstudio` keeps the imported SID
+  layer generator recipes (`INST`) and hidden automation (`PATT`). RSID files
   that require copyrighted C64 KERNAL/BASIC ROMs are rejected with a clear
   error. See [SID import](REFERENCE.md#sid-psid-import).
-- **`F10` Save:** saves the song as a lossless native `.ltstudio` v3 project
+- **`F10` Save:** saves the song as a lossless native `.ltstudio` project
   (typed `HEAD`/`PATT`/`INST` chunks plus groups, GRID, scales, Master FX,
   routing/automation, mixer/limiter state and exact stereo PCM); pressing it with
   no path opens the Save dialog.
 - **`Ctrl+Shift+S` / `Ctrl+S` Save Project:** `Ctrl+Shift+S` opens Save As and
   `Ctrl+S` quick-saves to the current path, always as native `.ltstudio`. Songs
-  opened from `.xm`, `.mod`, `.s3m`, `.it` or `.sid` are never overwritten in
-  place: Save opens `.ltstudio` with `<name>.ltstudio` in the same folder.
+  opened from `.xm`, `.mod`, `.s3m`, `.it` or `.sid` are converted immediately
+  into unsaved native projects (never overwritten in place): the first Save
+  opens `.ltstudio` with `<name>.ltstudio` in the same folder.
   Legacy XM/MOD export was removed in 1.0.2; those formats remain import/playback
   and WAV/MIDI are the sharing exports.
 - **`MIDI` Export MIDI:** Orders `MIDI` opens the Song/Pattern/Selection
@@ -2045,7 +2043,7 @@ LoomTrak Studio includes nine built-in palette presets:
   samples (kept losslessly in `.ltstudio`).
   There is no internal frame cap: WAV/MP3/FLAC imports decode the full file;
   native `.ltstudio` projects keep full-length stereo samples without a legacy cap.
-- **Recording & resampling:** **Record** captures a live audio input into a new instrument or current instrument (remembered input device; **SLICE AFTER** opens the planner right after stopping, default ON; New Layer -> RECORD records directly into the current instrument as a layer); **Render** bounces the current pattern, one channel or the full song to a stereo sample; **Trim** cleans silence in place; **Slice** plans transient, beat-grid, equal or manual cuts with click/Space slice audition and click-select + Delete/REMOVE SLICE removal before applying, and writes a merged sample-map instrument, a GRID-ready instrument group, or replaces the source layer with multiple layers in the same instrument. The Sample editor now has a zoomable waveform workspace (time ruler, loop/selection lanes, wheel/keys zoom+scroll) and tabbed EDIT / LOOP-FX / PARAMS / INFO inspector. All are undoable and embed normally (`STRS` keeps stereo and long PCM in `.ltstudio`; native `.ltstudio` keeps exact stereo/long PCM).
+- **Recording & resampling:** **Record** captures a live audio input into a new instrument or current instrument (remembered input device; **SLICE AFTER** opens the planner right after stopping, default ON; New Layer -> RECORD records directly into the current instrument as a layer); **Render** bounces the current pattern, one channel or the full song to a stereo sample; **Trim** cleans silence in place; **Slice** plans transient, beat-grid, equal or manual cuts with click/Space slice audition and click-select + Delete/REMOVE SLICE removal before applying, and writes a merged sample-map instrument, a GRID-ready instrument group, or replaces the source layer with multiple layers in the same instrument. The Sample editor now has a zoomable waveform workspace (time ruler, loop/selection lanes, wheel/keys zoom+scroll) and tabbed EDIT / LOOP-FX / PARAMS / INFO inspector. All are undoable and embed normally (`.ltstudio` keeps exact stereo/long PCM).
 - **Stereo sample editing:** the Sample child editor draws stereo samples as
   stacked L (cyan) / R (green) waveform lanes, reports per-channel RMS/DC and
   L/R correlation, and adds whole-sample tools: **Mono** (downmix L+R), **Swap**
@@ -2185,7 +2183,7 @@ GUI options: `--screen pattern|instrument|sample|orders|arranger|grid|jam|export
 
 | Format | Open | Save / Export | What is preserved |
 |---|:---:|:---:|---|
-| **`.ltstudio` v3** | Yes | Yes (`F10` / `Ctrl+Shift+S`) | Lossless native project: `HEAD`/`PATT`/`INST` + Arranger lanes, groups, GRID, scales, Master FX, routing/automation, mixer/limiter state, Sound Lab/Studio/SID recipes, exact `f32` stereo PCM, atomic save |
+| **`.ltstudio` v1** | Yes | Yes (`F10` / `Ctrl+Shift+S`) | Lossless native project: `HEAD`/`PATT`/`INST` + Arranger lanes, groups, GRID, scales, Master FX, routing/automation, mixer/limiter state, Sound Lab/Studio/SID recipes, exact `f32` stereo PCM, atomic save |
 | **`.xm`** | Yes | Import / playback only | FastTracker II 1.04; stereo-flag samples import as stereo; save to `.ltstudio` |
 | **`.mod`** | Yes | Import / playback only | 4-channel ProTracker 31-sample module; save to `.ltstudio` |
 | **`.s3m` / `.it`** | Yes | Import → `.ltstudio` | Scream Tracker 3 / Impulse Tracker (incl. IT2.14/2.15 compression), converted to the internal engine with import notes; IT stereo samples stay stereo |

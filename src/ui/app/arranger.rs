@@ -5,19 +5,19 @@ use super::*;
 impl App {
     pub fn ensure_arranger_visible(&mut self) {
         let total = self.lock().module.orders.len().max(1);
-        if self.selected_order < self.arr_scroll {
-            self.arr_scroll = self.selected_order;
-        } else if self.selected_order >= self.arr_scroll + ARR_VISIBLE {
-            self.arr_scroll = self.selected_order + 1 - ARR_VISIBLE;
+        if self.selected_order < self.arranger.scroll {
+            self.arranger.scroll = self.selected_order;
+        } else if self.selected_order >= self.arranger.scroll + ARR_VISIBLE {
+            self.arranger.scroll = self.selected_order + 1 - ARR_VISIBLE;
         }
         let max_scroll = total.saturating_sub(ARR_VISIBLE);
-        if self.arr_scroll > max_scroll {
-            self.arr_scroll = max_scroll;
+        if self.arranger.scroll > max_scroll {
+            self.arranger.scroll = max_scroll;
         }
     }
 
     pub fn select_arranger_slot(&mut self, slot: usize) {
-        self.pattern_edit = None;
+        self.pattern.edit = None;
         self.close_pattern_menu();
         let len = self.lock().module.orders.len().max(1);
         self.selected_order = slot.min(len - 1);
@@ -25,7 +25,7 @@ impl App {
     }
 
     pub fn select_arranger_cell(&mut self, slot: usize, ch: usize) {
-        self.pattern_edit = None;
+        self.pattern.edit = None;
         self.close_pattern_menu();
         let (len, channels) = {
             let eng = self.lock();
@@ -339,7 +339,7 @@ impl App {
             self.jump_to_order(slot_row);
         } else {
             self.clear_live_record_state();
-            self.follow_playback = true;
+            self.pattern.follow_playback = true;
             let (slot_row, pat) = {
                 let arc = Arc::clone(&self.engine);
                 let mut eng = arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -376,7 +376,7 @@ impl App {
             (slot, ArrangerSlotClip { primary, lanes }, ovr)
         };
         let primary = clip.primary;
-        self.arranger_clip = Some(clip);
+        self.arranger.clip = Some(clip);
         self.set_status(format!(
             "Copied slot {:02X} (P{:02X}, {} ovr)",
             slot, primary, ovr
@@ -413,7 +413,7 @@ impl App {
     }
 
     pub fn paste_arranger_slot(&mut self) {
-        let Some(clip) = self.arranger_clip.clone() else {
+        let Some(clip) = self.arranger.clip.clone() else {
             self.set_status("No slot copied - press Ctrl+C or Copy first");
             return;
         };
@@ -446,7 +446,7 @@ impl App {
     }
 
     pub fn paste_insert_arranger_slot(&mut self) {
-        let Some(clip) = self.arranger_clip.clone() else {
+        let Some(clip) = self.arranger.clip.clone() else {
             self.set_status("No slot copied - press Ctrl+C or Copy first");
             return;
         };
@@ -492,11 +492,12 @@ impl App {
 
     pub fn run_arranger_slot_menu_action(&mut self, idx: usize) {
         let slot = self
-            .arr_slot_menu
+            .arranger
+            .slot_menu
             .map(|(s, _, _)| s)
             .unwrap_or(self.selected_order);
-        self.arr_slot_menu = None;
-        self.arr_slot_menu_hover = None;
+        self.arranger.slot_menu = None;
+        self.arranger.slot_menu_hover = None;
         self.select_arranger_slot(slot);
         match idx {
             0 => self.play_arranger_slot(slot),
@@ -659,7 +660,7 @@ impl App {
         }
         let has_order = insert_at.is_some();
         self.record_module_undo_labeled(before, "new pattern");
-        self.pattern_edit = if has_order { None } else { Some(idx) };
+        self.pattern.edit = if has_order { None } else { Some(idx) };
         self.clamp_all();
         self.set_status(format!(
             "Created pattern {:02X}{}",
@@ -708,17 +709,10 @@ impl App {
                 }
             }
             "channels" => {
-                let new_ch =
-                    (eng.module.channels as i32 + delta).clamp(1, MAX_CHANNELS as i32) as usize;
+                let new_ch = (eng.module.channels as i32 + delta).max(1) as usize;
                 if new_ch != eng.module.channels {
-                    let old = eng.module.channels;
-                    for pat in &mut eng.module.patterns {
-                        pat.resize_channels(new_ch, old);
-                    }
-                    eng.module.channels = new_ch;
-                    eng.module.arranger_sync();
-                    eng.module.sanitize_channel_groups();
-                    eng.module.sanitize_grids();
+                    eng.module.set_channels(new_ch);
+                    eng.ensure_channel_state();
                     changed = true;
                 }
             }
@@ -748,208 +742,9 @@ impl App {
         if self.cursor_channel >= ch {
             self.cursor_channel = ch - 1;
         }
-        if self.cursor_row >= rows {
-            self.cursor_row = rows - 1;
+        if self.pattern.cursor_row >= rows {
+            self.pattern.cursor_row = rows - 1;
         }
         self.clamp_all();
-    }
-
-    pub fn jam_page_count(&self, order_count: usize) -> usize {
-        order_count.div_ceil(JAM_PER_PAGE).max(1)
-    }
-
-    /// Point the Jam page at the playing clip (when Jam is active) or at the
-    /// selected order otherwise.
-    pub fn sync_jam_page_to_focus(&mut self) {
-        let (playing_jam, song_pos, len) = {
-            let a = Arc::clone(&self.engine);
-            let eng = a.lock().unwrap_or_else(|p| p.into_inner());
-            (
-                eng.playing && eng.mode == PlayMode::Jam,
-                eng.song_pos,
-                eng.module.orders.len().max(1),
-            )
-        };
-        let focus = if playing_jam {
-            song_pos
-        } else {
-            self.selected_order
-        };
-        let pages = self.jam_page_count(len);
-        self.jam_page = (focus / JAM_PER_PAGE).min(pages - 1);
-    }
-
-    pub fn jam_change_page(&mut self, delta: i32) {
-        let len = self.lock().module.orders.len().max(1);
-        let pages = self.jam_page_count(len).max(1);
-        let new_page = (self.jam_page as i32 + delta).clamp(0, pages as i32 - 1) as usize;
-        if new_page != self.jam_page {
-            if self.lock().playing && self.follow_playback {
-                self.follow_playback = false;
-                self.set_status(FOLLOW_PAUSED_HINT);
-            }
-            self.jam_page = new_page;
-            self.set_status(format!("Jam page {}/{}", new_page + 1, pages));
-        }
-    }
-
-    pub fn jam_clip(&mut self, order: usize, immediate: bool) {
-        let len = self.lock().module.orders.len().max(1);
-        let target = order.min(len - 1);
-        let pages = self.jam_page_count(len);
-        let already_jam = {
-            let a = Arc::clone(&self.engine);
-            let eng = a.lock().unwrap_or_else(|p| p.into_inner());
-            eng.playing && eng.mode == PlayMode::Jam
-        };
-        if already_jam && !immediate && self.jam_quantize != crate::engine::JamQuantize::Immediate {
-            let a = Arc::clone(&self.engine);
-            let mut eng = a.lock().unwrap_or_else(|p| p.into_inner());
-            eng.jam_quantize = self.jam_quantize;
-            eng.jam_auto_chain = self.jam_auto_chain;
-            eng.queue_jam_order(target);
-            drop(eng);
-            let pat = self.lock().module.pattern_for_order(target);
-            self.set_status(format!(
-                "Queued clip {:02X} (P{:02X}) at next {}",
-                target,
-                pat,
-                self.jam_quantize.label()
-            ));
-        } else {
-            let a = Arc::clone(&self.engine);
-            let mut eng = a.lock().unwrap_or_else(|p| p.into_inner());
-            eng.jam_quantize = self.jam_quantize;
-            eng.jam_auto_chain = self.jam_auto_chain;
-            eng.stop();
-            eng.play_jam(target);
-            let seq = eng.jam_launch_seq;
-            drop(eng);
-            self.selected_order = target;
-            self.jam_page = (target / JAM_PER_PAGE).min(pages - 1);
-            self.follow_playback = true;
-            if self.jam_capture && self.jam_captured.len() < MAX_ORDERS {
-                self.jam_captured.push(target);
-                self.jam_last_launch_seq = seq;
-            }
-            let pat = self.lock().module.pattern_for_order(target);
-            self.set_status(format!(
-                "Jam: playing clip {:02X} (pattern {:02X})",
-                target, pat
-            ));
-        }
-    }
-
-    /// Poll engine launch transitions to record live clip changes when Capture
-    /// Performance is armed.
-    pub fn jam_poll_capture(&mut self) {
-        if !self.jam_capture {
-            return;
-        }
-        let (playing_jam, seq, pos) = {
-            let eng = self.lock();
-            (
-                eng.playing && eng.mode == PlayMode::Jam,
-                eng.jam_launch_seq,
-                eng.song_pos,
-            )
-        };
-        if playing_jam && seq != self.jam_last_launch_seq {
-            self.jam_last_launch_seq = seq;
-            if self.jam_captured.len() < MAX_ORDERS {
-                self.jam_captured.push(pos);
-            }
-        }
-    }
-
-    /// Commit the captured Jam clip sequence as the song's order list
-    /// (undoable, preserving each source slot's arranger lane overrides).
-    pub fn jam_commit_capture(&mut self) {
-        if self.jam_captured.is_empty() {
-            self.set_status("No Jam clips captured yet - toggle CAP ON and play clips");
-            return;
-        }
-        let captured = self.jam_captured.clone();
-        let count = {
-            let arc = Arc::clone(&self.engine);
-            let mut eng = arc.lock().unwrap_or_else(|p| p.into_inner());
-            let old_orders = eng.module.orders.clone();
-            if old_orders.is_empty() {
-                return;
-            }
-            let before = eng.module.clone();
-            let channels = eng.module.channels.max(1);
-            let old_lanes: Vec<Vec<LaneRef>> = (0..old_orders.len())
-                .map(|slot| {
-                    (0..channels)
-                        .map(|ch| eng.module.lane_ref(slot, ch))
-                        .collect()
-                })
-                .collect();
-            let mut new_orders = Vec::with_capacity(captured.len().min(MAX_ORDERS));
-            let mut new_sources = Vec::with_capacity(captured.len().min(MAX_ORDERS));
-            for &src in captured.iter().take(MAX_ORDERS) {
-                let s = src.min(old_orders.len() - 1);
-                new_orders.push(old_orders[s]);
-                new_sources.push(s);
-            }
-            eng.module.orders = new_orders;
-            eng.module.arranger_sync();
-            for (dst, src) in new_sources.iter().enumerate() {
-                for (ch, &lane) in old_lanes[*src].iter().enumerate() {
-                    eng.module.set_lane_ref(dst, ch, lane);
-                }
-            }
-            eng.module.sanitize_arranger();
-            if eng.module.restart_pos as usize >= eng.module.orders.len() {
-                eng.module.restart_pos = 0;
-            }
-            eng.module.modified = true;
-            let count = eng.module.orders.len();
-            drop(eng);
-            self.record_module_undo_labeled(before, "capture jam performance");
-            count
-        };
-        self.jam_capture = false;
-        self.jam_captured.clear();
-        self.selected_order = 0;
-        self.set_status(format!(
-            "Committed {count} captured Jam clip(s) to song orders"
-        ));
-    }
-
-    /// Preview a note in the Jam screen using the shared song scale-lock settings.
-    pub fn jam_preview_note(&mut self, raw_note: u8) {
-        let a = Arc::clone(&self.engine);
-        let mut eng = a.lock().unwrap_or_else(|p| p.into_inner());
-        let note = eng.module.snap_note(raw_note);
-        eng.preview_note_on(self.selected_instrument, note);
-        drop(eng);
-        self.jam_last_note = Some(note);
-        self.begin_held_preview(note);
-    }
-
-    /// Preview a note from a mouse-clicked Jam pad / scale audition button.
-    /// Uses one-shot voice tracking so `update_preview_hold` does not cut the
-    /// note off on the next frame when no keyboard or MIDI key is held.
-    pub fn jam_preview_pad_note(&mut self, raw_note: u8) {
-        let (note, started) = {
-            let a = Arc::clone(&self.engine);
-            let mut eng = a.lock().unwrap_or_else(|p| p.into_inner());
-            let note = eng.module.snap_note(raw_note);
-            eng.preview_note_oneshot(self.selected_instrument, note, 1.5);
-            (note, eng.preview_voice_active())
-        };
-        self.jam_last_note = Some(note);
-        if started {
-            self.begin_oneshot_preview();
-        } else {
-            self.clear_preview_flags();
-            self.set_status(format!(
-                "Instrument {:02X} has no sound for {}",
-                self.selected_instrument,
-                note_to_string(note)
-            ));
-        }
     }
 }

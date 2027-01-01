@@ -6,7 +6,7 @@
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
 
 use crate::engine::Engine;
-use crate::model::{JAM_ROOT_NAMES, MAX_CHANNELS};
+use crate::model::JAM_ROOT_NAMES;
 use crate::synth::{self, SoundModel};
 use crate::ui::app::{App, ExportMode, ExportPreset, ExportRange, ExportSfxSource, ExportStemMode};
 use crate::ui_gpu::theme::{font_mono, font_ui, font_ui_bold, mix, Palette};
@@ -1107,7 +1107,7 @@ pub fn draw_export_screen(
                     egui::RichText::new(format!(
                         "{} BPM  ·  {} CH  ·  {} {}\nORDERS {:02X}..{:02X}  ·  ~{:.1}s  ·  ~{:.1} MB WAV",
                         module.bpm,
-                        module.channels.min(MAX_CHANNELS),
+                        module.channels,
                         root_name,
                         module.scale_name(),
                         start_o,

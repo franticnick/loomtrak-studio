@@ -114,12 +114,6 @@ fn find_sid_preset_by_name(name: &str) -> Option<usize> {
 }
 
 fn grow_channels(module: &mut Module, need: usize) -> Result<(), String> {
-    if need > MAX_CHANNELS {
-        return Err(format!(
-            "GRID needs {} channels, but the module limit is {}",
-            need, MAX_CHANNELS
-        ));
-    }
     if need > module.channels {
         let old = module.channels;
         for pat in &mut module.patterns {
@@ -128,6 +122,7 @@ fn grow_channels(module: &mut Module, need: usize) -> Result<(), String> {
         module.channels = need;
         module.arranger_sync();
     }
+    module.sync_channel_storage();
     Ok(())
 }
 
@@ -144,26 +139,17 @@ pub(crate) fn group_overlaps_instrument(
 pub(crate) fn grid_layout(
     module: &Module,
     name: String,
-    instruments: &[u8],
+    instruments: &[u16],
     base_channel: Option<usize>,
 ) -> Result<GridDevice, String> {
-    let columns: Vec<u8> = instruments.to_vec();
+    let columns: Vec<u16> = instruments.to_vec();
     let n = columns.len();
     if n == 0 {
         return Err("Choose a non-empty instrument group for GRID".to_string());
     }
-    if n > MAX_CHANNELS {
-        return Err(format!(
-            "GRID needs {n} channels, but the module limit is {MAX_CHANNELS}"
-        ));
-    }
     let base = base_channel.unwrap_or(module.channels);
-    if base >= MAX_CHANNELS || base + n > MAX_CHANNELS {
-        return Err(format!(
-            "GRID needs {n} channels starting at CH{:02} (module limit CH{:02})",
-            base + 1,
-            MAX_CHANNELS
-        ));
+    if base.checked_add(n).is_none() {
+        return Err("GRID channel range overflow".to_string());
     }
     Ok(GridDevice {
         name,
@@ -182,9 +168,9 @@ pub fn grid_span(grid: &GridDevice) -> (usize, usize) {
 
 /// Distinct instrument slots (1-based) bound to a GRID's columns, in column
 /// order. This is the GRID's sound palette and defines the paint choices.
-pub fn palette_instruments(grid: &GridDevice) -> Vec<u8> {
-    let max = MAX_INSTRUMENTS as u8;
-    let mut out: Vec<u8> = Vec::new();
+pub fn palette_instruments(grid: &GridDevice) -> Vec<u16> {
+    let max = MAX_INSTRUMENTS as u16;
+    let mut out: Vec<u16> = Vec::new();
     for &ins in &grid.columns {
         if (1..=max).contains(&ins) && !out.contains(&ins) {
             out.push(ins);
@@ -242,14 +228,14 @@ pub fn source_instrument_group<'a>(
 /// the instrument group the GRID was created from. Adding a new instrument to
 /// that group makes it selectable in the right-click SOUND PALETTE without
 /// rewriting existing GRID columns.
-pub fn grid_palette_instruments(module: &Module, grid: &GridDevice) -> Vec<u8> {
+pub fn grid_palette_instruments(module: &Module, grid: &GridDevice) -> Vec<u16> {
     let mut out = palette_instruments(grid);
     if let Some(group) = source_instrument_group(module, grid) {
         let total = module.instruments.len().min(MAX_INSTRUMENTS).max(1);
         let start = group.start.min(total);
         let end = group.start.saturating_add(group.count).min(total);
         for slot in start..end {
-            let ins = (slot + 1) as u8;
+            let ins = (slot + 1) as u16;
             if !out.contains(&ins) {
                 out.push(ins);
             }
@@ -264,9 +250,9 @@ pub fn grid_palette_instruments(module: &Module, grid: &GridDevice) -> Vec<u8> {
 pub fn resolve_paint_instrument(
     module: &Module,
     grid: &GridDevice,
-    selected: Option<u8>,
+    selected: Option<u16>,
     col: usize,
-) -> Option<u8> {
+) -> Option<u16> {
     let palette = grid_palette_instruments(module, grid);
     if let Some(ins) = selected {
         if palette.contains(&ins) {
@@ -321,7 +307,7 @@ pub(crate) fn install_grid(
     module: &mut Module,
     name: String,
     base_channel: usize,
-    columns: Vec<u8>,
+    columns: Vec<u16>,
 ) -> Result<usize, String> {
     let n = columns.len();
     let need = base_channel + n;
@@ -394,7 +380,7 @@ pub fn create_from_instrument_group(
     if end <= start {
         return Err("Instrument group is empty".to_string());
     }
-    let instruments: Vec<u8> = (start..end).map(|i| (i + 1) as u8).collect();
+    let instruments: Vec<u16> = (start..end).map(|i| (i + 1) as u16).collect();
     let layout = grid_layout(module, group.name.clone(), &instruments, base_channel)?;
     install_grid(module, layout.name, layout.base_channel, layout.columns)
 }
@@ -498,7 +484,7 @@ pub fn create_from_kit(
 ) -> Result<usize, String> {
     let kit = &KITS[kit_idx % KITS.len()];
     let start = kit_free_slot(module, kit.name)?;
-    let instruments: Vec<u8> = (0..VOICE_COUNT).map(|i| (start + i + 1) as u8).collect();
+    let instruments: Vec<u16> = (0..VOICE_COUNT).map(|i| (start + i + 1) as u16).collect();
     let group_name = unique_instrument_group_name(module, kit.name);
     let layout = grid_layout(module, group_name.clone(), &instruments, base_channel)?;
     // Validate channel overlap before mutating instruments so a failed attach
@@ -603,7 +589,7 @@ fn create_sid_grid(
         base
     };
     let start = sid_kit_free_slot(module, &base, count)?;
-    let instruments: Vec<u8> = (0..count).map(|i| (start + i + 1) as u8).collect();
+    let instruments: Vec<u16> = (0..count).map(|i| (start + i + 1) as u16).collect();
     let group_name = unique_instrument_group_name(module, &base);
     let layout = grid_layout(module, group_name.clone(), &instruments, base_channel)?;
     // Validate channel overlap before mutating instruments so a failed attach
@@ -751,7 +737,7 @@ fn voice_display_name(voice: DrumVoice) -> &'static str {
 pub fn append_column(
     module: &mut Module,
     grid_idx: usize,
-    instrument: u8,
+    instrument: u16,
 ) -> Result<usize, String> {
     let grid = module
         .grids
@@ -760,12 +746,6 @@ pub fn append_column(
         .ok_or_else(|| "Create a GRID instrument first".to_string())?;
     let old_len = grid.columns.len();
     let base = grid.base_channel;
-    if old_len >= MAX_CHANNELS - base {
-        return Err(format!(
-            "GRID channel limit reached ({} columns / {} channels)",
-            old_len, MAX_CHANNELS
-        ));
-    }
     let new_ch = base + old_len;
     if let Some(other) = module
         .grids
@@ -790,7 +770,7 @@ pub fn append_column(
             grid.notes.resize(old_len, DEFAULT_GRID_NOTE);
         }
         grid.columns
-            .push(instrument.clamp(1, MAX_INSTRUMENTS as u8));
+            .push(instrument.clamp(1, MAX_INSTRUMENTS as u16));
         grid.notes.push(DEFAULT_GRID_NOTE);
     }
     // Keep a matching GRID-owned Pattern channel group in sync with the span.
@@ -816,7 +796,7 @@ pub fn append_column(
 /// Detach the last (rightmost) column from a GRID instrument. The channel and
 /// its pattern data are left untouched; removing the final column removes the
 /// GRID instrument itself.
-pub fn remove_last_column(module: &mut Module, grid_idx: usize) -> Result<(usize, u8), String> {
+pub fn remove_last_column(module: &mut Module, grid_idx: usize) -> Result<(usize, u16), String> {
     let grid = module
         .grids
         .get(grid_idx)
@@ -864,7 +844,7 @@ pub fn set_column_instrument(
     module: &mut Module,
     grid_idx: usize,
     column: usize,
-    instrument: u8,
+    instrument: u16,
 ) -> Result<(), String> {
     let grid = module
         .grids
@@ -874,7 +854,7 @@ pub fn set_column_instrument(
     if column >= grid.columns.len() {
         return Err("GRID column out of range".to_string());
     }
-    let new_ins = instrument.clamp(1, MAX_INSTRUMENTS as u8);
+    let new_ins = instrument.clamp(1, MAX_INSTRUMENTS as u16);
     let old_ins = grid.columns[column];
     if old_ins == new_ins {
         return Ok(());

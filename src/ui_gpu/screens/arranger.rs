@@ -9,7 +9,7 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::engine::{Engine, PlayMode};
-use crate::model::{LaneRef, Module, MAX_CHANNELS, NOTE_OFF};
+use crate::model::{LaneRef, Module, NOTE_OFF};
 use crate::synth::SoundModel;
 use crate::ui::app::{Action, App, Screen, FOLLOW_PAUSED_HINT};
 use crate::ui::layout::ARR_SLOT_MENU_COUNT;
@@ -62,7 +62,7 @@ struct LaneSummary {
     steps: [Option<f32>; LANE_STEPS],
 }
 
-fn instrument_voice(module: &Module, inst_1based: u8) -> ArrVoice {
+fn instrument_voice(module: &Module, inst_1based: u16) -> ArrVoice {
     if inst_1based == 0 {
         return ArrVoice::None;
     }
@@ -465,10 +465,10 @@ pub fn draw_arranger_screen(
 
     let module = &eng.module;
     let orders = module.orders.len();
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let channels = module.channels.max(1);
     let slot = app.selected_order.min(orders.saturating_sub(1));
     let overrides = module.arranger_override_count();
-    let has_clip = app.arranger_clip.is_some();
+    let has_clip = app.arranger.clip.is_some();
     let restart_pos = module.restart_pos as usize;
     let ppp = ui.ctx().pixels_per_point();
 
@@ -717,7 +717,7 @@ pub fn draw_arranger_screen(
         app.selected_order,
         app.cursor_channel,
         playing_order,
-        app.follow_playback,
+        app.pattern.follow_playback,
     );
     let prev_nav = ui
         .ctx()
@@ -727,25 +727,25 @@ pub fn draw_arranger_screen(
         let slot_moved = prev_nav.map(|p| p.0) != Some(app.selected_order);
         let ch_moved = prev_nav.map(|p| p.1) != Some(app.cursor_channel);
         let play_moved = prev_nav.map(|p| p.2) != Some(playing_order)
-            || prev_nav.map(|p| p.3) != Some(app.follow_playback);
+            || prev_nav.map(|p| p.3) != Some(app.pattern.follow_playback);
         if slot_moved {
-            let mut s = app.arr_scroll.min(max_scroll_y);
+            let mut s = app.arranger.scroll.min(max_scroll_y);
             if app.selected_order < s {
                 s = app.selected_order;
             } else if app.selected_order >= s + vis_rows {
                 s = app.selected_order + 1 - vis_rows;
             }
-            app.arr_scroll = s.min(max_scroll_y);
+            app.arranger.scroll = s.min(max_scroll_y);
         }
-        if app.follow_playback && play_moved {
+        if app.pattern.follow_playback && play_moved {
             if let Some(po) = playing_order {
-                let mut s = app.arr_scroll.min(max_scroll_y);
+                let mut s = app.arranger.scroll.min(max_scroll_y);
                 if po < s {
                     s = po;
                 } else if po >= s + vis_rows {
                     s = po + 1 - vis_rows;
                 }
-                app.arr_scroll = s.min(max_scroll_y);
+                app.arranger.scroll = s.min(max_scroll_y);
             }
         }
         if ch_moved {
@@ -759,7 +759,7 @@ pub fn draw_arranger_screen(
         }
     }
 
-    let scroll_y_idx = app.arr_scroll.min(max_scroll_y);
+    let scroll_y_idx = app.arranger.scroll.min(max_scroll_y);
     let scroll_x_idx = app.scroll_channel.min(max_scroll_x);
     let scroll_x = scroll_x_idx as f32 * cell_w;
     let scroll_y = scroll_y_idx as f32 * row_h;
@@ -768,7 +768,7 @@ pub fn draw_arranger_screen(
     p.rect_filled(grid_rect, 0.0, pal.scope_bg);
 
     // Mouse wheel scrolling over grid.
-    if app.arr_slot_menu.is_none() && ui.rect_contains_pointer(grid_rect) {
+    if app.arranger.slot_menu.is_none() && ui.rect_contains_pointer(grid_rect) {
         let (sx, sy, shift) = ui.input(|i| {
             (
                 i.smooth_scroll_delta.x,
@@ -794,10 +794,10 @@ pub fn draw_arranger_screen(
             let steps = scroll_wheel_steps(ui, "arr_wheel_y", -sy);
             if steps != 0 {
                 let next = (scroll_y_idx as i32 + steps).clamp(0, max_scroll_y as i32) as usize;
-                if next != app.arr_scroll {
-                    app.arr_scroll = next;
-                    if eng.transport_playing() && app.follow_playback {
-                        app.follow_playback = false;
+                if next != app.arranger.scroll {
+                    app.arranger.scroll = next;
+                    if eng.transport_playing() && app.pattern.follow_playback {
+                        app.pattern.follow_playback = false;
                         app.set_status(FOLLOW_PAUSED_HINT);
                     }
                     dirty = true;
@@ -1037,8 +1037,8 @@ pub fn draw_arranger_screen(
                 act = Some(Action::ArrangerPlaySlot(s_idx));
             } else if g_resp.clicked() {
                 app.select_arranger_slot(s_idx);
-                if eng.transport_playing() && app.follow_playback {
-                    app.follow_playback = false;
+                if eng.transport_playing() && app.pattern.follow_playback {
+                    app.pattern.follow_playback = false;
                     app.set_status(FOLLOW_PAUSED_HINT);
                 }
                 dirty = true;
@@ -1125,7 +1125,7 @@ pub fn draw_arranger_screen(
             let cell_clip = cell_rect.intersect(body_rect);
             let hov = dragging_from.is_none() && ptr_pos.is_some_and(|pp| cell_clip.contains(pp));
             let vu = if !eng.mute.get(ch).copied().unwrap_or(false) {
-                eng.vu_l[ch].max(eng.vu_r[ch])
+                eng.channel_vu(ch)
             } else {
                 0.0
             };
@@ -1315,10 +1315,10 @@ pub fn draw_arranger_screen(
                     .unwrap_or(thumb_h * 0.5);
                 let f = ((pos.y - track.min.y - offset) / travel.max(1.0)).clamp(0.0, 1.0);
                 let next = (f * max_scroll_y as f32).round() as usize;
-                if next != app.arr_scroll {
-                    app.arr_scroll = next;
-                    if eng.transport_playing() && app.follow_playback {
-                        app.follow_playback = false;
+                if next != app.arranger.scroll {
+                    app.arranger.scroll = next;
+                    if eng.transport_playing() && app.pattern.follow_playback {
+                        app.pattern.follow_playback = false;
                         app.set_status(FOLLOW_PAUSED_HINT);
                     }
                     dirty = true;
@@ -1459,7 +1459,7 @@ pub fn draw_arranger_screen(
     }
 
     // ── Slot Context Menu Popup ─────────────────────────────────────────
-    if let Some((menu_slot, px, py)) = app.arr_slot_menu {
+    if let Some((menu_slot, px, py)) = app.arranger.slot_menu {
         if let Some((dismissed, hit_pos, secondary)) =
             popup_backdrop_pos(ui.ctx(), "lt_arr_slot_backdrop")
         {
@@ -1473,12 +1473,12 @@ pub fn draw_arranger_screen(
                             open_slot_menu = Some((s_idx, pos));
                         }
                     } else {
-                        app.arr_slot_menu = None;
-                        app.arr_slot_menu_hover = None;
+                        app.arranger.slot_menu = None;
+                        app.arranger.slot_menu_hover = None;
                     }
                 } else {
-                    app.arr_slot_menu = None;
-                    app.arr_slot_menu_hover = None;
+                    app.arranger.slot_menu = None;
+                    app.arranger.slot_menu_hover = None;
                 }
                 dirty = true;
             }
@@ -1519,9 +1519,9 @@ pub fn draw_arranger_screen(
                         Sense::click(),
                     );
                     if resp.hovered() {
-                        app.arr_slot_menu_hover = Some(idx);
+                        app.arranger.slot_menu_hover = Some(idx);
                     }
-                    let hovered = app.arr_slot_menu_hover == Some(idx);
+                    let hovered = app.arranger.slot_menu_hover == Some(idx);
                     let bg = if hovered && *enabled {
                         mapped(app.theme, 0x1B4076)
                     } else if idx % 2 == 0 {
@@ -1563,11 +1563,11 @@ pub fn draw_arranger_screen(
     });
     if let Some(pop) = cell_pop {
         let invalid = app.dialog.is_some()
-            || app.context_help.is_some()
+            || app.help.overlay.is_some()
             || app.jam_scale_menu_open
-            || app.chord_type_menu_open
-            || app.pattern_menu_open
-            || app.arr_slot_menu.is_some()
+            || app.pattern.chord_type_menu_open
+            || app.pattern.menu_open
+            || app.arranger.slot_menu.is_some()
             || app.screen != Screen::Arranger;
         if invalid {
             channel_header::clear_cell_popover(ui.ctx());
@@ -1614,8 +1614,8 @@ pub fn draw_arranger_screen(
     }
     if let Some((s, pos)) = open_slot_menu {
         app.select_arranger_slot(s);
-        app.arr_slot_menu = Some((s, pos.x.round() as i32, pos.y.round() as i32));
-        app.arr_slot_menu_hover = Some(0);
+        app.arranger.slot_menu = Some((s, pos.x.round() as i32, pos.y.round() as i32));
+        app.arranger.slot_menu_hover = Some(0);
         dirty = true;
     }
     if let Some(a) = act {

@@ -478,7 +478,7 @@ mod tests {
         assert!(peak > 0.01, "unity export should contain audio: {peak}");
 
         let mut half_mix = MixSnapshot::default();
-        half_mix.channel_volume[0] = 50;
+        half_mix.channel_volume = vec![50];
         let half = render("half.wav", half_mix);
         let half_peak = half.iter().fold(0.0f32, |a, b| a.max(b.abs()));
         assert!(

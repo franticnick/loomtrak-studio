@@ -14,7 +14,7 @@ impl App {
     // ---- Audio input recording -------------------------------------------
 
     pub fn open_audio_record(&mut self) {
-        self.grid_record_intent = false;
+        self.grid.record_intent = false;
         // Stop transport and previews first so microphone capture does not
         // pick up LoomTrak Studio playing back through the speakers, and the record
         // dialog's modal keys cannot leave unseen audio running.
@@ -97,7 +97,7 @@ impl App {
     /// and applying lands in the new GRID.
     pub fn open_audio_record_for_grid(&mut self) {
         self.open_audio_record();
-        self.grid_record_intent = true;
+        self.grid.record_intent = true;
         if let Some(Dialog::AudioRecord(st)) = self.dialog.as_mut() {
             st.target_new = true;
             st.slice_after = true;
@@ -109,7 +109,7 @@ impl App {
 
     /// Close the record dialog, discarding any take in progress.
     pub fn close_audio_record(&mut self) {
-        self.grid_record_intent = false;
+        self.grid.record_intent = false;
         if let Some(rec) = self.recorder.take() {
             Self::discard_recorder_bg(rec);
         }
@@ -275,7 +275,7 @@ impl App {
     }
 
     pub fn recorder_toggle_slice_after(&mut self) {
-        if self.grid_record_intent {
+        if self.grid.record_intent {
             if let Some(Dialog::AudioRecord(st)) = self.dialog.as_mut() {
                 st.slice_after = true;
                 st.message = "GRID recording always opens Slice after stopping".into();
@@ -325,7 +325,7 @@ impl App {
     }
 
     pub fn recorder_set_target(&mut self, target_new: bool) {
-        if self.grid_record_intent && !target_new {
+        if self.grid.record_intent && !target_new {
             if let Some(Dialog::AudioRecord(st)) = self.dialog.as_mut() {
                 st.target_new = true;
                 st.slice_after = true;
@@ -357,7 +357,7 @@ impl App {
             {
                 Ok(())
             } else {
-                Err("All 128 instruments are in use".into())
+                Err("All 255 instruments are in use".into())
             }
         } else if module
             .instruments
@@ -737,7 +737,7 @@ impl App {
         target_new: bool,
         slice_after: bool,
     ) -> Result<(usize, usize, usize), String> {
-        let for_grid = std::mem::replace(&mut self.grid_record_intent, false);
+        let for_grid = std::mem::replace(&mut self.grid.record_intent, false);
         let inserted =
             self.insert_sample_targeted(sample, target_new, "record audio", "Recording")?;
         if slice_after {
@@ -748,7 +748,7 @@ impl App {
                 self.open_sample_slice_for_layer();
             }
             if for_grid && matches!(self.dialog, Some(Dialog::SampleSlice(_))) {
-                let target = self.grid_target_channel;
+                let target = self.grid.target_channel;
                 if let Some(Dialog::SampleSlice(st)) = self.dialog.as_mut() {
                     st.destination = SliceDestinationUi::InstrumentGroup;
                     st.create_grid = true;
@@ -756,7 +756,7 @@ impl App {
                 }
                 self.recompute_sample_slice();
                 self.screen = Screen::Grid;
-                self.grid_setup_mode = true;
+                self.grid.setup_mode = true;
                 self.set_status(
                     "Recorded - slice the take: Del removes a slice, Enter builds Group + GRID",
                 );
@@ -793,7 +793,7 @@ impl App {
                     cur
                 } else {
                     Self::first_empty_instrument_except(module, Some(cur))
-                        .ok_or_else(|| "All 128 instruments are in use".to_string())?
+                        .ok_or_else(|| "All 255 instruments are in use".to_string())?
                 };
                 let ins = &mut module.instruments[slot];
                 *ins = Instrument::default();
@@ -833,15 +833,15 @@ impl App {
             self.instrument_sel = None;
             self.instrument_multi.clear();
             self.selected_group = None;
-            self.apply_instrument_selection((slot + 1) as u8);
+            self.apply_instrument_selection((slot + 1) as u16);
             self.selected_sample = smp_idx;
         } else {
             self.selected_sample = smp_idx;
         }
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.preview_cursor = None;
         self.preview_scrub_active = false;
         self.reset_sample_view();
@@ -1156,14 +1156,14 @@ mod tests {
     fn finish_recorded_take_for_grid_opens_group_grid_planner() {
         let mut app = app_with_new_song();
         app.screen = Screen::Grid;
-        app.grid_setup_mode = true;
-        app.grid_target_channel = Some(2);
-        app.grid_record_intent = true;
+        app.grid.setup_mode = true;
+        app.grid.target_channel = Some(2);
+        app.grid.record_intent = true;
         app.finish_recorded_take(pulse_recording(), true, true)
             .unwrap();
         assert_eq!(app.screen, Screen::Grid);
-        assert!(app.grid_setup_mode);
-        assert!(!app.grid_record_intent, "intent consumed by the take");
+        assert!(app.grid.setup_mode);
+        assert!(!app.grid.record_intent, "intent consumed by the take");
         assert!(matches!(
             app.dialog.as_ref(),
             Some(Dialog::SampleSlice(st))
@@ -1177,7 +1177,7 @@ mod tests {
         app.slice_confirm();
         assert!(app.dialog.is_none());
         assert_eq!(app.screen, Screen::Grid);
-        assert!(!app.grid_setup_mode);
+        assert!(!app.grid.setup_mode);
         {
             let eng = app.lock();
             assert_eq!(eng.module.grids.len(), 1);
@@ -1191,21 +1191,21 @@ mod tests {
         // Cancelling Slice returns to GRID setup with the raw take kept.
         let mut app = app_with_new_song();
         app.screen = Screen::Grid;
-        app.grid_setup_mode = true;
-        app.grid_record_intent = true;
+        app.grid.setup_mode = true;
+        app.grid.record_intent = true;
         app.finish_recorded_take(pulse_recording(), true, true)
             .unwrap();
         app.slice_cancel();
         assert!(app.dialog.is_none());
         assert_eq!(app.screen, Screen::Grid);
-        assert!(app.grid_setup_mode);
+        assert!(app.grid.setup_mode);
         assert!(app.lock().module.grids.is_empty());
         assert_eq!(app.lock().module.instruments[0].samples.len(), 1);
 
         // Record-for-GRID locks target/Slice After and closes cleanly.
         let mut app = app_with_new_song();
         app.open_audio_record_for_grid();
-        assert!(app.grid_record_intent);
+        assert!(app.grid.record_intent);
         assert!(matches!(
             app.dialog.as_ref(),
             Some(Dialog::AudioRecord(st)) if st.target_new && st.slice_after
@@ -1217,7 +1217,7 @@ mod tests {
             Some(Dialog::AudioRecord(st)) if st.target_new && st.slice_after
         ));
         app.close_audio_record();
-        assert!(!app.grid_record_intent);
+        assert!(!app.grid.record_intent);
         assert!(app.dialog.is_none());
     }
 }

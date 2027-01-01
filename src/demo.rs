@@ -286,7 +286,7 @@ fn put(
         channels,
         Cell {
             note,
-            instrument: inst,
+            instrument: inst as u16,
             volume: vol,
             effect: fx,
             param,

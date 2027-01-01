@@ -5,7 +5,7 @@ use super::dsp::*;
 use super::feedback::*;
 use crate::engine::MixSnapshot;
 use crate::json::Json;
-use crate::model::{Module, MAX_CHANNELS, MAX_ORDERS};
+use crate::model::{Module, MAX_ORDERS};
 
 // ---------------------------------------------------------------------------
 // Public analysis entry points
@@ -115,7 +115,7 @@ pub fn channel_mix_summary(module: &Module, mix: &MixSnapshot, opts: AnalysisOpt
         limiter_ceiling_db: opts.limiter_ceiling_db,
         master_fx_enabled: false,
     };
-    let ch_count = module.channels.min(MAX_CHANNELS);
+    let ch_count = module.channels;
     let candidates = audible_channels(mix, ch_count);
     struct Row {
         ch: usize,
@@ -224,7 +224,7 @@ pub fn export_preview_wav(
         preview_mod.bpm = module.bpm.max(60);
         preview_mod.speed = module.speed.max(1);
         if slot == 0 || slot > module.instruments.len() {
-            return Err(format!("instrument slot {slot} out of range (1..=128)"));
+            return Err(format!("instrument slot {slot} out of range (1..=255)"));
         }
         let ins = &module.instruments[slot - 1];
         if ins.samples.is_empty() && ins.sid.is_none() {
@@ -255,9 +255,10 @@ pub fn export_preview_wav(
     } else if let Some(solo) = solo_channels {
         let mut eng = crate::engine::Engine::new(module.clone(), rate);
         eng.apply_mix_snapshot(mix);
-        let ch_count = module.channels.min(MAX_CHANNELS);
-        eng.mute = [false; MAX_CHANNELS];
-        eng.solo = [false; MAX_CHANNELS];
+        let ch_count = module.channels;
+        eng.ensure_channel_state();
+        eng.mute.fill(false);
+        eng.solo.fill(false);
         for &ch in solo {
             if ch < ch_count {
                 eng.solo[ch] = true;
@@ -566,7 +567,7 @@ pub fn analyze_masking(
     opts: AnalysisOpts,
 ) -> Result<Json, String> {
     let opts = opts.sanitized(15.0);
-    let ch_count = module.channels.min(MAX_CHANNELS);
+    let ch_count = module.channels;
     let candidates = audible_channels(mix, ch_count);
     let render_opts = RenderOpts {
         rate: opts.rate,
@@ -816,7 +817,7 @@ pub fn compare_stems(
     };
     let master = render_with(module, mix, &heard_opts, None);
     let premaster = render_with(module, mix, &premaster_opts, None);
-    let ch_count = module.channels.min(MAX_CHANNELS);
+    let ch_count = module.channels;
     let candidates = audible_channels(mix, ch_count);
     let mut sum: Vec<f64> = vec![0.0; premaster.pcm.len()];
     struct StemInfo {
@@ -1102,7 +1103,7 @@ pub fn analyze_arrangement(
         let mut active_notes_per_ch = vec![0usize; module.channels];
         let mut active_orders = vec![false; module.channels];
         for row in 0..rows {
-            for ch in 0..module.channels.min(MAX_CHANNELS) {
+            for ch in 0..module.channels {
                 let cell = module.arranger_cell(slot, ch, row);
                 if !cell.is_empty() {
                     cell_count += 1;
@@ -1185,7 +1186,7 @@ pub fn analyze_arrangement(
     }
     let mut channel_json = Vec::new();
     let mut sparse_channels = Vec::new();
-    for ch in 0..module.channels.min(MAX_CHANNELS) {
+    for ch in 0..module.channels {
         let notes = channel_note_counts(module, ch);
         let mut slots_active = 0usize;
         for slot in 0..orders {
@@ -1232,7 +1233,7 @@ pub fn analyze_arrangement(
                 .map(|p| p.rows)
                 .unwrap_or(0);
             for row in 0..rows {
-                for ch in 0..module.channels.min(MAX_CHANNELS) {
+                for ch in 0..module.channels {
                     let c = module.arranger_cell(slot, ch, row);
                     if (1..=96).contains(&c.note) {
                         set.insert(c.note);

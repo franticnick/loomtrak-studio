@@ -11,7 +11,7 @@ use crate::model::{
     apply_automation_curve, channel_fx_stage_label, sanitize_channel_fx_order, AutomationLane,
     AutomationParam, AutomationPoint, MidiTarget, Module, DEFAULT_CHANNEL_FX_ORDER, DUCK_OFF,
     FX_STAGE_COUNT, FX_STAGE_DRIVE, FX_STAGE_DUCK, FX_STAGE_EQ, FX_STAGE_HPF, FX_STAGE_LPF,
-    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS,
+    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_MACROS,
 };
 use crate::ui::app::{Action, App, RoutingState, ROUTING_TABS};
 use crate::ui::shared::{routing_knob_range, routing_knob_value, set_routing_knob_value};
@@ -72,7 +72,7 @@ fn ensure_auto_lane(
     if let Some(i) = module
         .automation
         .iter()
-        .position(|l| l.channel as usize == target.0 && l.param == target.1)
+        .position(|l| l.channel == target.0 && l.param == target.1)
     {
         return Some(i);
     }
@@ -80,7 +80,7 @@ fn ensure_auto_lane(
         return None;
     }
     module.automation.push(AutomationLane {
-        channel: target.0 as u8,
+        channel: target.0,
         param: target.1,
         points: Vec::new(),
     });
@@ -252,8 +252,8 @@ fn duck_source_label(module: &Module, ch: usize) -> String {
         .get(ch)
         .map(|d| d.source)
         .unwrap_or(DUCK_OFF);
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
-    if src == DUCK_OFF || src as usize >= channels {
+    let channels = module.channels.max(1);
+    if src == DUCK_OFF || src >= channels {
         "OFF".to_string()
     } else {
         format!("CH{:02}", src + 1)
@@ -319,27 +319,27 @@ enum FlowJump {
 }
 
 fn count_duck_targets(module: &Module, src_ch: usize) -> usize {
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let channels = module.channels.max(1);
     (0..channels)
         .filter(|&c| {
             c != src_ch
                 && module
                     .channel_duck
                     .get(c)
-                    .is_some_and(|d| d.source == src_ch as u8 && d.depth > 0)
+                    .is_some_and(|d| d.source == src_ch && d.depth > 0)
         })
         .count()
 }
 
 fn duck_targets_for(module: &Module, src_ch: usize) -> Vec<usize> {
-    let channels = module.channels.clamp(1, MAX_CHANNELS);
+    let channels = module.channels.max(1);
     (0..channels)
         .filter(|&c| {
             c != src_ch
                 && module
                     .channel_duck
                     .get(c)
-                    .is_some_and(|d| d.source == src_ch as u8 && d.depth > 0)
+                    .is_some_and(|d| d.source == src_ch && d.depth > 0)
         })
         .collect()
 }
@@ -356,7 +356,7 @@ fn draw_signal_flow_strip(
     let mut jump: Option<FlowJump> = None;
     let mut new_order: Option<[u8; FX_STAGE_COUNT]> = None;
     let m = &eng.module;
-    let channels = m.channels.clamp(1, MAX_CHANNELS);
+    let channels = m.channels.max(1);
     let order = sanitize_channel_fx_order(m.channel_fx_order[ch]);
     let drv_on = m.channel_drive[ch] > 0;
     let hpf_on = m.channel_hpf[ch] > 0;
@@ -364,8 +364,7 @@ fn draw_signal_flow_strip(
     let eq_on =
         m.channel_eq_low[ch] != 0 || m.channel_eq_mid[ch] != 0 || m.channel_eq_high[ch] != 0;
     let duck_src = m.channel_duck.get(ch).map(|d| d.source).unwrap_or(DUCK_OFF);
-    let duck_on =
-        duck_src != DUCK_OFF && (duck_src as usize) < channels && m.channel_duck[ch].depth > 0;
+    let duck_on = duck_src != DUCK_OFF && duck_src < channels && m.channel_duck[ch].depth > 0;
     let duck_lbl = if duck_on {
         format!("<-{:02}", duck_src + 1)
     } else {
@@ -396,7 +395,7 @@ fn draw_signal_flow_strip(
                 duck_lbl.clone(),
                 duck_on,
                 pal.lmagenta,
-                duck_on.then_some(FlowJump::Channel(duck_src as usize)),
+                duck_on.then_some(FlowJump::Channel(duck_src)),
             ),
             _ => ("?".to_string(), false, pal.dgray, None),
         };
@@ -915,7 +914,7 @@ fn draw_interactive_automation_canvas(
 ) -> bool {
     let mut dirty = false;
     let empty_lane = AutomationLane {
-        channel: target.0 as u8,
+        channel: target.0,
         param: target.1,
         points: Vec::new(),
     };
@@ -1697,7 +1696,7 @@ pub(super) fn draw_routing(
             match state.tab {
                 // ── TAB 1: CHANNELS — Signal-Flow Console ──────────────────────
                 0 => {
-                    let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+                    let channels = eng.module.channels.max(1);
                     let sel_ch = state.channel.min(channels - 1);
                     let lw = (240.0 * sc).round();
                     ui.horizontal_top(|ui| {
@@ -1734,7 +1733,7 @@ pub(super) fn draw_routing(
                                             let orange = mapped(app.theme, 0xFF8833);
                                             for ch in 0..channels {
                                                 let active = ch == sel_ch;
-                                                let vol = eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME);
+                                                let vol = eng.channel_volume_at(ch).min(MAX_CHANNEL_VOLUME);
                                                 let sa = eng.module.channel_send_a[ch];
                                                 let sb = eng.module.channel_send_b[ch];
                                                 let flt_on = eng.module.channel_filter[ch] < 100
@@ -1745,12 +1744,12 @@ pub(super) fn draw_routing(
                                                 let drv_on = eng.module.channel_drive[ch] > 0;
                                                 let d = &eng.module.channel_duck[ch];
                                                 let duck_on = d.source != DUCK_OFF
-                                                    && (d.source as usize) < channels
+                                                    && d.source < channels
                                                     && d.depth > 0;
                                                 let explicit_mute = eng.mute.get(ch).copied().unwrap_or(false);
                                                 let soloed = eng.solo.get(ch).copied().unwrap_or(false);
                                                 let lvl = if eng.playing {
-                                                    eng.vu_l[ch].max(eng.vu_r[ch]).clamp(0.0, 1.0)
+                                                    eng.channel_vu(ch).clamp(0.0, 1.0)
                                                 } else {
                                                     0.0
                                                 };
@@ -1991,7 +1990,7 @@ pub(super) fn draw_routing(
                                     section_card(ui, pal, "MIX & SENDS", pal.lcyan, fs, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 18.0 * sc;
-                                            let vol = eng.channel_volume[sel_ch].min(MAX_CHANNEL_VOLUME);
+                                            let vol = eng.channel_volume_at(sel_ch).min(MAX_CHANNEL_VOLUME);
                                             let ev_v = rotary_knob_ex(
                                                 ui,
                                                 ("rt_mix_vol", sel_ch),
@@ -2012,7 +2011,7 @@ pub(super) fn draw_routing(
                                                 dirty = true;
                                             }
 
-                                            let pan = eng.channel_pan[sel_ch];
+                                            let pan = eng.channel_pan_at(sel_ch);
                                             let ev_p = rotary_knob_ex(
                                                 ui,
                                                 ("rt_mix_pan", sel_ch),
@@ -2169,7 +2168,7 @@ pub(super) fn draw_routing(
                                     // Row 3: SIDECHAIN DUCKING (source chip + depth/release knobs + live envelope).
                                     section_card(ui, pal, "SIDECHAIN DUCKING", pal.lmagenta, fs, |ui| {
                                         let d = eng.module.channel_duck[sel_ch];
-                                        let duck_off = d.source == DUCK_OFF || (d.source as usize) >= channels;
+                                        let duck_off = d.source == DUCK_OFF || d.source >= channels;
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 12.0 * sc;
                                             ui.vertical(|ui| {
@@ -2290,7 +2289,7 @@ pub(super) fn draw_routing(
                 // ── TAB 2: BUSES — Side-by-Side Hardware FX Rack ───────────────
                 1 => {
                     let bpm = eng.bpm.clamp(32, 255) as u16;
-                    let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+                    let channels = eng.module.channels.max(1);
                     let half_w = ((ui.available_width() - 10.0) * 0.5).floor();
                     let card_inner_w = (half_w - 22.0).max(200.0);
                     let k_r = (20.0 * sc).clamp(15.0, 24.0);
@@ -2872,7 +2871,7 @@ pub(super) fn draw_routing(
                         state.edit_row
                     };
                     let lanes = &eng.module.automation;
-                    let channels = eng.module.channels.clamp(1, MAX_CHANNELS);
+                    let channels = eng.module.channels.max(1);
                     let lw = (214.0 * sc).round();
                     ui.horizontal_top(|ui| {
                         // Left lane sidebar with sparklines.
@@ -2907,7 +2906,7 @@ pub(super) fn draw_routing(
                                                 .is_some_and(|(tc, tp)| {
                                                     tc < channels
                                                         && !lanes.iter().any(|l| {
-                                                            l.channel as usize == tc && l.param == tp
+                                                            l.channel == tc && l.param == tp
                                                         })
                                                 });
                                             let sel_l = if lanes.is_empty() || viewing_empty {
@@ -3010,7 +3009,7 @@ pub(super) fn draw_routing(
                                     let (sel_l_opt, ch_val, cur_param) = if let Some((tc, tp)) = pending_target {
                                         if let Some(found) = lanes
                                             .iter()
-                                            .position(|l| l.channel as usize == tc && l.param == tp)
+                                            .position(|l| l.channel == tc && l.param == tp)
                                         {
                                             ctx.data_mut(|d| {
                                                 d.remove_temp::<Option<(usize, AutomationParam)>>(target_id);
@@ -3022,7 +3021,7 @@ pub(super) fn draw_routing(
                                     } else {
                                         let li = state.lane.min(lanes.len() - 1);
                                         let l = &lanes[li];
-                                        (Some(li), l.channel as usize, l.param)
+                                        (Some(li), l.channel, l.param)
                                     };
                                     let active_pts: &[AutomationPoint] = sel_l_opt
                                         .and_then(|li| lanes.get(li))
@@ -3055,7 +3054,7 @@ pub(super) fn draw_routing(
                                             let active = param == cur_param;
                                             let has_lane = lanes
                                                 .iter()
-                                                .any(|l| l.channel as usize == ch_val && l.param == param);
+                                                .any(|l| l.channel == ch_val && l.param == param);
                                             let pc = param_color(param, pal);
                                             let resp = bevel_button(
                                                 ui,
@@ -3120,7 +3119,7 @@ pub(super) fn draw_routing(
                                     });
                                     if let Some((next_ch, next_param)) = switch_target_req {
                                         if let Some(idx) = lanes.iter().position(|l| {
-                                            l.channel as usize == next_ch && l.param == next_param
+                                            l.channel == next_ch && l.param == next_param
                                         }) {
                                             ctx.data_mut(|d| {
                                                 d.remove_temp::<Option<(usize, AutomationParam)>>(
@@ -3386,7 +3385,7 @@ pub(super) fn draw_routing(
                                                             == crate::model::MacroTargetKind::ChannelFilter
                                                         {
                                                             app.record_live_automation(
-                                                                mac.target.index as usize,
+                                                                mac.target.index,
                                                                 AutomationParam::Filter,
                                                                 val_u8,
                                                             );

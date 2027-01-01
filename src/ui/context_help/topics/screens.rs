@@ -59,7 +59,7 @@ pub(crate) static ARRANGER_DETAILS: &[HelpDetail] = &[
         steps: &[
             "Select a lane and press Enter or click it to choose Primary, OFF or a borrowed pattern.",
             "To bake a slot: select it, check its lanes, then press U or click To Pat. The status line names the new Pxx pattern.",
-            "To Pat is undoable with Ctrl+Z and needs a free pattern slot (limit 256).",
+            "To Pat is undoable with Ctrl+Z and needs a free pattern slot (limit 512).",
             "Use Save Proj / Ctrl+Shift+S instead when you want to keep the lane overrides editable later.",
         ],
         tip: "To Pat changes only the selected slot; with no overrides it still creates an independent copy of the primary pattern. Use it to materialize a mixed slot for editing in Pattern while native .ltstudio projects keep lanes editable.",
@@ -75,7 +75,7 @@ pub(crate) static ARRANGER_DETAILS: &[HelpDetail] = &[
         tip: "Lanes reuse columns non-destructively: one drum pattern can back many slots while a single lead lane changes.",
     },
     HelpDetail {
-        body: "The shared channel bar below the grid scrolls the visible channel window (8 channels at a time, up to 32). The < and > arrows page channels, clicking a track selects it and dragging the thumb scrolls continuously. Pattern and GRID use the same channel cursor, so moving here also changes the channel targeted by channel-wide Pattern/GRID actions.",
+        body: "The shared channel bar below the grid scrolls the visible channel window (8 channels at a time; channel count grows dynamically). The < and > arrows page channels, clicking a track selects it and dragging the thumb scrolls continuously. Pattern and GRID use the same channel cursor, so moving here also changes the channel targeted by channel-wide Pattern/GRID actions.",
         steps: &[
             "Click the < or > buttons to page through channels.",
             "Click a channel track number or drag the scrollbar thumb.",

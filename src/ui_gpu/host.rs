@@ -463,7 +463,7 @@ impl eframe::App for LoomTrakStudioShell {
         let text_edit_focused = ctx.wants_keyboard_input();
         let fx_value_popover_open = matches!(self.app.screen, Screen::Pattern | Screen::Arranger)
             && self.app.dialog.is_none()
-            && self.app.context_help.is_none()
+            && self.app.help.overlay.is_none()
             && ctx
                 .data(|d| {
                     d.get_temp::<bool>(egui::Id::new(
@@ -472,12 +472,12 @@ impl eframe::App for LoomTrakStudioShell {
                 })
                 .unwrap_or(false);
         let vis_dialog_open = self.app.dialog.is_none()
-            && self.app.context_help.is_none()
+            && self.app.help.overlay.is_none()
             && ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
                 .unwrap_or(false);
         let manual_dialog_open = self.app.dialog.is_none()
-            && self.app.context_help.is_none()
+            && self.app.help.overlay.is_none()
             && ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID)))
                 .unwrap_or(false);
@@ -487,7 +487,7 @@ impl eframe::App for LoomTrakStudioShell {
             && !shift
             && !alt
             && self.app.dialog.is_none()
-            && self.app.context_help.is_none()
+            && self.app.help.overlay.is_none()
             && !text_edit_focused
             && keys.contains(&Key::K)
         {

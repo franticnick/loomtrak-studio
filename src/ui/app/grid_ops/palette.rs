@@ -5,10 +5,10 @@ use super::*;
 impl App {
     /// Select a palette color (instrument slot) for painting and audition it at
     /// the matching column root note (C-4 fallback).
-    pub fn grid_select_palette(&mut self, instrument: u8) {
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_last_click = None;
+    pub fn grid_select_palette(&mut self, instrument: u16) {
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.last_click = None;
         self.grid_choose_palette(instrument, true);
     }
 
@@ -17,7 +17,7 @@ impl App {
     pub(super) fn grid_palette_preview_info(
         module: &Module,
         grid_idx: usize,
-        instrument: u8,
+        instrument: u16,
     ) -> Option<(String, u8, Option<usize>)> {
         let grid = module.grids.get(grid_idx)?;
         let palette = crate::grid::grid_palette_instruments(module, grid);
@@ -40,7 +40,7 @@ impl App {
     /// the engine actually started a preview.
     pub(super) fn grid_start_palette_preview(
         &mut self,
-        instrument: u8,
+        instrument: u16,
         note: u8,
         sample_idx: Option<usize>,
     ) -> bool {
@@ -66,13 +66,13 @@ impl App {
         }
     }
 
-    pub(crate) fn grid_choose_palette(&mut self, instrument: u8, preview: bool) {
-        if instrument == 0 || instrument > MAX_INSTRUMENTS as u8 {
+    pub(crate) fn grid_choose_palette(&mut self, instrument: u16, preview: bool) {
+        if instrument == 0 || instrument > MAX_INSTRUMENTS as u16 {
             return;
         }
         let info = {
             let eng = self.lock();
-            let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 drop(eng);
                 self.set_status("Create a GRID instrument first");
                 return;
@@ -83,12 +83,12 @@ impl App {
             self.set_status("That instrument is not in this GRID's palette");
             return;
         };
-        self.grid_paint = Some(instrument);
-        if self.grid_paint_note == Some(NOTE_OFF) {
-            self.grid_paint_note = None;
+        self.grid.paint = Some(instrument);
+        if self.grid.paint_note == Some(NOTE_OFF) {
+            self.grid.paint_note = None;
         }
-        self.grid_note_latch = false;
-        self.grid_last_click = None;
+        self.grid.note_latch = false;
+        self.grid.last_click = None;
         self.selected_instrument = instrument;
         if preview {
             if sample_idx.is_some() {
@@ -124,11 +124,11 @@ impl App {
     /// Choose the OFF entry in the right-click SOUND PALETTE: painting with it
     /// writes key-off cells that stop sustained notes (SID, pads, etc.).
     pub fn grid_choose_palette_off(&mut self) {
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_paint_note = Some(NOTE_OFF);
-        self.grid_note_latch = false;
-        self.grid_last_click = None;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.paint_note = Some(NOTE_OFF);
+        self.grid.note_latch = false;
+        self.grid.last_click = None;
         self.stop_preview_if_active();
         self.set_status("GRID paint OFF (key-off) - click/drag steps to stop sustained notes");
     }
@@ -141,7 +141,7 @@ impl App {
             if self.screen != Screen::Grid || self.grid_setup_visible(&eng.module) {
                 return false;
             }
-            let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid_index) else {
+            let Some(grid_idx) = Self::active_grid_index(&eng.module, self.grid.index) else {
                 return false;
             };
             let palette =
@@ -157,24 +157,24 @@ impl App {
             (px, py)
         };
         let (px, py) = info;
-        if self.grid_note_picker.take().is_some() {
+        if self.grid.note_picker.take().is_some() {
             self.stop_preview_if_active();
         }
-        self.grid_last_click = None;
-        self.grid_palette_popup = Some(GridPalettePopup {
+        self.grid.last_click = None;
+        self.grid.palette_popup = Some(GridPalettePopup {
             x: px,
             y: py,
             hover: None,
         });
-        self.grid_note_latch = false;
+        self.grid.note_latch = false;
         self.set_status("GRID palette: hover to preview, click to choose, Esc closes");
         true
     }
 
     /// Close the palette popup and stop any hover audition.
     pub(crate) fn grid_close_palette_popup(&mut self) {
-        self.grid_last_click = None;
-        if self.grid_palette_popup.take().is_some() {
+        self.grid.last_click = None;
+        if self.grid.palette_popup.take().is_some() {
             self.stop_preview_if_active();
             self.set_status("GRID palette closed");
         }
@@ -183,7 +183,7 @@ impl App {
     /// Track the pointer over the open palette popup; entering a swatch
     /// auditions its instrument. Called every mouse frame while the popup is up.
     pub(crate) fn update_grid_palette_popup_hover(&mut self, x: i32, y: i32) {
-        let Some(popup) = self.grid_palette_popup else {
+        let Some(popup) = self.grid.palette_popup else {
             return;
         };
         let entries = {
@@ -191,7 +191,7 @@ impl App {
             if self.screen != Screen::Grid || self.grid_setup_visible(&eng.module) {
                 Vec::new()
             } else {
-                Self::active_grid_index(&eng.module, self.grid_index)
+                Self::active_grid_index(&eng.module, self.grid.index)
                     .map(|gi| {
                         crate::grid::grid_palette_instruments(&eng.module, &eng.module.grids[gi])
                     })
@@ -199,7 +199,7 @@ impl App {
             }
         };
         if entries.is_empty() {
-            self.grid_palette_popup = None;
+            self.grid.palette_popup = None;
             self.stop_preview_if_active();
             return;
         }
@@ -214,7 +214,7 @@ impl App {
         if popup.hover == hit {
             return;
         }
-        if let Some(p) = self.grid_palette_popup.as_mut() {
+        if let Some(p) = self.grid.palette_popup.as_mut() {
             p.hover = hit;
         }
         if hit == Some(0) {
@@ -225,7 +225,7 @@ impl App {
         } else if let Some(ins) = hit {
             let info = {
                 let eng = self.lock();
-                Self::active_grid_index(&eng.module, self.grid_index)
+                Self::active_grid_index(&eng.module, self.grid.index)
                     .and_then(|gi| Self::grid_palette_preview_info(&eng.module, gi, ins))
             };
             if let Some((name, note, sample_idx)) = info {
@@ -248,17 +248,17 @@ impl App {
             if self.screen != Screen::Grid || self.grid_setup_visible(&eng.module) {
                 return;
             }
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|grid_idx| {
                 let grid = &eng.module.grids[grid_idx];
                 let total_cols = grid.columns.len();
                 if total_cols == 0 {
                     return None;
                 }
-                let col = self.grid_col.min(total_cols - 1);
+                let col = self.grid.col.min(total_cols - 1);
                 let resolved = match Self::resolve_grid_paint_note(
                     &eng.module,
                     grid_idx,
-                    self.grid_paint_note,
+                    self.grid.paint_note,
                     col,
                 ) {
                     Some(NOTE_OFF) | None => grid.root_note(col),
@@ -279,11 +279,11 @@ impl App {
             self.set_status("Create a GRID instrument first");
             return;
         };
-        self.grid_palette_popup = None;
-        self.grid_note_latch = false;
-        self.grid_last_click = None;
+        self.grid.palette_popup = None;
+        self.grid.note_latch = false;
+        self.grid.last_click = None;
         self.stop_preview_if_active();
-        self.grid_note_picker = Some(GridNotePicker {
+        self.grid.note_picker = Some(GridNotePicker {
             x: px,
             y: py,
             octave,
@@ -297,8 +297,8 @@ impl App {
     }
 
     pub(crate) fn grid_close_note_picker(&mut self) {
-        self.grid_last_click = None;
-        if self.grid_note_picker.take().is_some() {
+        self.grid.last_click = None;
+        if self.grid.note_picker.take().is_some() {
             self.stop_preview_if_active();
             self.set_status("GRID note picker closed");
         }
@@ -309,16 +309,17 @@ impl App {
     pub(in crate::ui::app) fn grid_resnap_paint_note(&mut self) {
         let snapped = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
                 .and_then(|gi| eng.module.grids.get(gi))
                 .and_then(|g| {
-                    self.grid_paint_note
+                    self.grid
+                        .paint_note
                         .filter(|n| (1..=96).contains(n))
                         .map(|n| eng.module.grid_snap_note(g, n))
                 })
         };
         if let Some(n) = snapped {
-            self.grid_paint_note = Some(n);
+            self.grid.paint_note = Some(n);
         }
     }
 
@@ -330,14 +331,14 @@ impl App {
         self.grid_close_note_picker();
         let snapped = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
                 .and_then(|gi| eng.module.grids.get(gi))
                 .map(|g| eng.module.grid_snap_note(g, note))
                 .unwrap_or(note)
         };
-        self.grid_paint_note = Some(snapped);
-        self.grid_note_latch = false;
-        self.grid_last_click = None;
+        self.grid.paint_note = Some(snapped);
+        self.grid.note_latch = false;
+        self.grid.last_click = None;
         self.set_status(format!(
             "GRID note: {} - click/drag cells to paint (AUTO follows column root)",
             note_to_string(snapped)
@@ -347,9 +348,9 @@ impl App {
     /// Clear the explicit paint pitch; new cells follow the column root note.
     pub fn grid_note_auto(&mut self) {
         self.grid_close_note_picker();
-        self.grid_paint_note = None;
-        self.grid_note_latch = false;
-        self.grid_last_click = None;
+        self.grid.paint_note = None;
+        self.grid.note_latch = false;
+        self.grid.last_click = None;
         self.set_status("GRID note: follow column root note");
     }
 
@@ -357,7 +358,7 @@ impl App {
     pub fn grid_note_root_step(&mut self, delta: i32) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).map(|gi| {
+            Self::active_grid_index(&eng.module, self.grid.index).map(|gi| {
                 let grid = &eng.module.grids[gi];
                 (gi, grid.scale_root_pc(), grid.scale_idx())
             })
@@ -377,9 +378,9 @@ impl App {
             before
         };
         self.record_module_undo_labeled(before, "GRID key");
-        self.grid_last_click = None;
+        self.grid.last_click = None;
         self.grid_resnap_paint_note();
-        if let Some(p) = self.grid_note_picker.as_mut() {
+        if let Some(p) = self.grid.note_picker.as_mut() {
             p.hover = None;
             p.scale_menu_open = false;
             p.scale_hover = None;
@@ -395,7 +396,7 @@ impl App {
     /// Open/close the note picker's scale dropdown (uses the unified popup).
     pub fn grid_note_scale_menu_toggle(&mut self) {
         self.stop_preview_if_active();
-        if let Some(p) = self.grid_note_picker.as_mut() {
+        if let Some(p) = self.grid.note_picker.as_mut() {
             p.scale_menu_open = false;
             p.scale_hover = None;
             p.hover = None;
@@ -414,7 +415,7 @@ impl App {
     pub(super) fn grid_note_scale_set(&mut self, scale: usize) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).map(|gi| {
+            Self::active_grid_index(&eng.module, self.grid.index).map(|gi| {
                 let grid = &eng.module.grids[gi];
                 (
                     gi,
@@ -432,7 +433,7 @@ impl App {
             self.scale_menu_anchor = None;
             self.jam_scale_menu_open = false;
             self.jam_scale_menu_hover = None;
-            if let Some(p) = self.grid_note_picker.as_mut() {
+            if let Some(p) = self.grid.note_picker.as_mut() {
                 p.scale_menu_open = false;
                 p.scale_hover = None;
             }
@@ -451,12 +452,12 @@ impl App {
             (before, name)
         };
         self.record_module_undo_labeled(before, "GRID scale");
-        self.grid_last_click = None;
+        self.grid.last_click = None;
         self.grid_resnap_paint_note();
         self.scale_menu_anchor = None;
         self.jam_scale_menu_open = false;
         self.jam_scale_menu_hover = None;
-        if let Some(p) = self.grid_note_picker.as_mut() {
+        if let Some(p) = self.grid.note_picker.as_mut() {
             p.hover = None;
             p.scale_menu_open = false;
             p.scale_hover = None;
@@ -472,7 +473,7 @@ impl App {
     pub fn grid_note_scale_step(&mut self, delta: i32) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
                 .map(|gi| (eng.module.grids[gi].scale_idx(), eng.module.scale_count()))
         };
         let Some((old_scale, count)) = info else {
@@ -484,7 +485,7 @@ impl App {
 
     /// Page the note picker's displayed two-octave range.
     pub fn grid_note_oct_step(&mut self, delta: i32) {
-        let Some(p) = self.grid_note_picker.as_mut() else {
+        let Some(p) = self.grid.note_picker.as_mut() else {
             return;
         };
         let next = ((p.octave as i32 + delta).rem_euclid(7)) as u8;
@@ -495,7 +496,7 @@ impl App {
         p.hover = None;
         p.scale_menu_open = false;
         p.scale_hover = None;
-        self.grid_last_click = None;
+        self.grid.last_click = None;
         self.stop_preview_if_active();
         self.set_status(format!(
             "GRID note picker octave {} (C-{}..B-{})",
@@ -510,12 +511,12 @@ impl App {
         let info = {
             let eng = self.lock();
             let module = &eng.module;
-            let Some(grid_idx) = Self::active_grid_index(module, self.grid_index) else {
+            let Some(grid_idx) = Self::active_grid_index(module, self.grid.index) else {
                 return;
             };
             let grid = &module.grids[grid_idx];
-            let col = self.grid_col.min(grid.columns.len().saturating_sub(1));
-            let Some(ins) = Self::resolve_grid_paint(module, grid_idx, self.grid_paint, col) else {
+            let col = self.grid.col.min(grid.columns.len().saturating_sub(1));
+            let Some(ins) = Self::resolve_grid_paint(module, grid_idx, self.grid.paint, col) else {
                 return;
             };
             let name = Self::grid_instrument_name(module, ins);
@@ -535,7 +536,7 @@ impl App {
     /// Track the pointer over the note picker; entering a note auditions the
     /// active paint sound at that pitch.
     pub(crate) fn update_grid_note_picker_hover(&mut self, x: i32, y: i32) {
-        let Some(popup) = self.grid_note_picker else {
+        let Some(popup) = self.grid.note_picker else {
             return;
         };
         let notes = {
@@ -543,7 +544,7 @@ impl App {
             if self.screen != Screen::Grid || self.grid_setup_visible(&eng.module) {
                 Vec::new()
             } else {
-                Self::active_grid_index(&eng.module, self.grid_index)
+                Self::active_grid_index(&eng.module, self.grid.index)
                     .map(|gi| {
                         let grid = &eng.module.grids[gi];
                         let mask = eng.module.scale_mask_at(grid.scale_idx());
@@ -553,7 +554,7 @@ impl App {
             }
         };
         if notes.is_empty() {
-            self.grid_note_picker = None;
+            self.grid.note_picker = None;
             return;
         }
         if popup.scale_menu_open {
@@ -561,7 +562,7 @@ impl App {
             if popup.scale_hover == hit && popup.hover.is_none() {
                 return;
             }
-            if let Some(p) = self.grid_note_picker.as_mut() {
+            if let Some(p) = self.grid.note_picker.as_mut() {
                 p.scale_hover = hit;
                 p.hover = None;
             }
@@ -573,7 +574,7 @@ impl App {
         if popup.hover == hit {
             return;
         }
-        if let Some(p) = self.grid_note_picker.as_mut() {
+        if let Some(p) = self.grid.note_picker.as_mut() {
             p.hover = hit;
         }
         if let Some(note) = hit {

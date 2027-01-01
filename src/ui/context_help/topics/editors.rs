@@ -40,7 +40,7 @@ pub(crate) static PATTERN_ITEMS: &[HelpItem] = &[
     i("Tabs / PAT picker", "Editors: F2 Pattern, F3 Inst, F4 GRID, F12 Orders, ARRANGER, JAM. PAT xx v picker: +NEW/DEL, Space marks."),
     i("Pattern grid", "Rows x channels (8 visible); follow band. Amber=EDIT, red=REC. Click or move cursor Up/Down for note+FX preview; drag cells/rows for a selection (Loop?+F5 loops; PLAY SEL/right-click loops and arms Loop?); header selects track."),
     i("Toolbar & channel bar", "TOOLS, STEP, WRAP, CP, CHORD, EDIT, PLAY SEL; bar scrolls channels (REC top bar, UNDO/REDO Inspector)."),
-    i("Sidebar Instruments", "All 128 slots with names/sample counts; click/wheel selects; + adds (audio/kits), - removes (confirm)."),
+    i("Sidebar Instruments", "All 255 slots with names/sample counts; click/wheel selects; + adds (audio/kits), - removes (confirm)."),
     i("Sidebar Mixer", "VOL/PAN/WID strips (0-200 / pan 0-255 / width 0-200), VU, M mute, S solo; MSTR + FX. AUDIO: DSP/peak/limiter."),
     i("Inspector", "Live state, selection, clipboard, follow, tools and UNDO/REDO buttons with counts."),
     i("Status bar", "Hints/messages on the left; octave, channel, instrument, edit step, EDIT/REC and copy scope on the right."),
@@ -110,7 +110,7 @@ pub(crate) static PATTERN_DETAILS: &[HelpDetail] = &[
         tip: "CP sets copy scope (all / note+instrument / note only) for track copy and paste operations.",
     },
     HelpDetail {
-        body: "The INSTRUMENTS sidebar lists all 128 slots with names and sample counts. Click/wheel scrolls and selects; click a row to preview, double-click to jump straight to its sound editor (Sound Lab, Sample editor, New Layer chooser, or the F3 layer hub for multi-layer instruments), right-click to rename, Shift-click a range, Ctrl-click to cherry-pick multiple rows, and press Del (with list focus) or - to remove all selected instruments after one confirmation. + adds blank/audio/Starter Kit/LOOM3/drum-kit instruments; collapsible groups organise slots (drag rows between groups or onto headers) and stay saved in .ltstudio projects.",
+        body: "The INSTRUMENTS sidebar lists all 255 slots with names and sample counts. Click/wheel scrolls and selects; click a row to preview, double-click to jump straight to its sound editor (Sound Lab, Sample editor, New Layer chooser, or the F3 layer hub for multi-layer instruments), right-click to rename, Shift-click a range, Ctrl-click to cherry-pick multiple rows, and press Del (with list focus) or - to remove all selected instruments after one confirmation. + adds blank/audio/Starter Kit/LOOM3/drum-kit instruments; collapsible groups organise slots (drag rows between groups or onto headers) and stay saved in .ltstudio projects.",
         steps: &[
             "Click an instrument row to select it; click again or use the Instrument tab to edit.",
             "Double-click a row or group to rename it.",
@@ -177,7 +177,7 @@ pub(crate) static INSTRUMENT_BLOCKS: &[HelpBlock] = &[
 ];
 pub(crate) static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Tabs/deck/F1; F3 Layers; F4 GRID; double-click a layer to edit."),
-    i("Instrument bar", "INS xx/80, < >, name and Rename INS; New INS, Dup INS and Starter Kit act on the instrument."),
+    i("Instrument bar", "INS xx/FF, < >, name and Rename INS; New INS, Dup INS and Starter Kit act on the instrument."),
     i("Envelope graph", "ENVELOPE tab: VOL/PAN select, ON/SUS/LOOP flags; click adds a point, drag moves, right-click deletes."),
     i("Fields & vibrato", "SUS/LPS/LPE/fadeout fields plus VIB waveform, sweep, depth, rate. PgUp/PgDn switch ENVELOPE/MAP tabs."),
     i("Sample map", "MAP tab: 96-note map, rows C-0..B-7. Click cycles layers, drag paints selected, MAP ALL maps all notes."),
@@ -210,7 +210,7 @@ pub(crate) static INSTRUMENT_DETAILS: &[HelpDetail] = &[
         tip: "Clicking an instrument row previews it; F1 never modifies the instrument.",
     },
     HelpDetail {
-        body: "The full-width instrument bar holds INS xx/80, previous/next arrows, the instrument name and Rename INS. New INS adds an instrument slot, Dup INS duplicates this instrument, and Starter Kit adds a ready-made sound as a new layer. These controls are instrument-level, separate from layer editing below.",
+        body: "The full-width instrument bar holds INS xx/FF, previous/next arrows, the instrument name and Rename INS. New INS adds an instrument slot, Dup INS duplicates this instrument, and Starter Kit adds a ready-made sound as a new layer. These controls are instrument-level, separate from layer editing below.",
         steps: &[
             "Click Rename INS or press the rename shortcut to edit the instrument name.",
             "Use < > or Ctrl+Up/Down to move between instruments.",
@@ -519,7 +519,7 @@ pub(crate) static ORDERS_DETAILS: &[HelpDetail] = &[
         tip: "Order pattern changes only the slot's primary pattern; Arranger lanes can override individual channels.",
     },
     HelpDetail {
-        body: "Export notes explain the limits when writing WAV: WAV renders the live mixer to 16-bit stereo at your chosen sample rate. Native .ltstudio v3 projects keep the full model, exact stereo PCM and editable recipes; XM/MOD remain import/playback formats.",
+        body: "Export notes explain the limits when writing WAV: WAV renders the live mixer to 16-bit stereo at your chosen sample rate. Native .ltstudio projects keep the full model, exact stereo PCM and editable recipes; XM/MOD remain import/playback formats.",
         steps: &[
             "Press F10 or Ctrl+S to save a native .ltstudio project.",
             "Press F11 or click Exp WAV for a 16-bit stereo WAV mixdown.",

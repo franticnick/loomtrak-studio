@@ -159,7 +159,7 @@ pub fn parse_mod(data: &[u8]) -> Result<Module> {
             String::from_utf8_lossy(sig)
         ))
     })?;
-    if channels == 0 || channels > MAX_CHANNELS {
+    if channels == 0 {
         return format_err("MOD channel count out of range");
     }
 
@@ -255,7 +255,7 @@ pub fn parse_mod(data: &[u8]) -> Result<Module> {
                     let cell = Cell {
                         note: period_to_xm_note(period),
                         instrument: if sample > 0 && sample <= 31 {
-                            sample
+                            sample as u16
                         } else {
                             0
                         },

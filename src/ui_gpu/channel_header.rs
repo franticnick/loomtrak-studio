@@ -6,7 +6,7 @@
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::engine::{Engine, VisTap, MAX_CHANNEL_VOLUME};
-use crate::model::{AutomationParam, Cell, LaneRef, Module, Pattern, DUCK_OFF, MAX_CHANNELS};
+use crate::model::{AutomationParam, Cell, LaneRef, Module, Pattern, DUCK_OFF};
 use crate::synth::SoundModel;
 use crate::ui::app::{Action, App};
 use crate::ui::fx_assist;
@@ -107,11 +107,11 @@ pub(crate) fn draw_quick_mix_popover(
     if esc || enter || dismissed {
         close = true;
     } else {
-        let ch = pop.ch.min(MAX_CHANNELS - 1);
+        let ch = pop.ch;
         let module = &eng.module;
-        let ch_count = module.channels.clamp(1, MAX_CHANNELS);
-        let cur_vol = eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME);
-        let cur_pan = eng.channel_pan[ch];
+        let ch_count = module.channels.max(1);
+        let cur_vol = eng.channel_volume_at(ch).min(MAX_CHANNEL_VOLUME);
+        let cur_pan = eng.channel_pan_at(ch);
         let pan_lbl = if cur_pan == 128 {
             "C".to_string()
         } else if cur_pan < 128 {
@@ -134,7 +134,7 @@ pub(crate) fn draw_quick_mix_popover(
             .get(ch)
             .map(|d| d.source)
             .unwrap_or(DUCK_OFF);
-        let duck_lbl = if duck_src == DUCK_OFF || duck_src as usize >= ch_count {
+        let duck_lbl = if duck_src == DUCK_OFF || duck_src >= ch_count {
             "OFF".to_string()
         } else {
             format!("CH{:02}", duck_src + 1)
@@ -190,7 +190,7 @@ pub(crate) fn draw_quick_mix_popover(
                     module
                         .automation
                         .iter()
-                        .any(|l| l.channel == ch as u8 && l.param == param)
+                        .any(|l| l.channel == ch && l.param == param)
                 };
                 ui.add_space(3.0);
                 if let Some(nv) = draw_popover_slider(
@@ -548,11 +548,11 @@ fn format_channel_pan(pan: u8) -> String {
 }
 
 fn format_channel_mix_summary(eng: &Engine, module: &Module, ch: usize) -> String {
-    let ch_count = module.channels.clamp(1, MAX_CHANNELS);
+    let ch_count = module.channels.max(1);
     let mut parts = vec![
         format!("CH{:02}", ch + 1),
-        format!("Vol {}%", eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME)),
-        format!("Pan {}", format_channel_pan(eng.channel_pan[ch])),
+        format!("Vol {}%", eng.channel_volume_at(ch).min(MAX_CHANNEL_VOLUME)),
+        format!("Pan {}", format_channel_pan(eng.channel_pan_at(ch))),
     ];
     if module.channel_send_a[ch] > 0 {
         parts.push(format!("Dly {}%", module.channel_send_a[ch]));
@@ -579,7 +579,7 @@ fn format_channel_mix_summary(eng: &Engine, module: &Module, ch: usize) -> Strin
         parts.push(format!("Drv {}%", module.channel_drive[ch]));
     }
     if let Some(d) = module.channel_duck.get(ch) {
-        if d.source != DUCK_OFF && (d.source as usize) < ch_count {
+        if d.source != DUCK_OFF && d.source < ch_count {
             parts.push(format!("Duck<-CH{:02}", d.source + 1));
         }
     }
@@ -1121,9 +1121,9 @@ pub(crate) fn draw_fx_value_popover(
         dirty = true;
     } else if open_full {
         clear_cell_popover(ctx);
-        app.cursor_row = pop.row;
+        app.pattern.cursor_row = pop.row;
         app.cursor_channel = pop.ch;
-        app.cursor_pos = 5;
+        app.pattern.cursor_pos = 5;
         app.open_fx_assist();
         dirty = true;
     } else if close_keep {
@@ -1524,7 +1524,7 @@ pub(crate) fn draw_channel_header(
     }
 
     // Right-of-CHxx slot: LaneRef override badge > explicit MUTE/SOLO badge > 5-seg VU meter.
-    let lane_ref = if app.pattern_edit.is_some() {
+    let lane_ref = if app.pattern.edit.is_some() {
         LaneRef::Primary
     } else {
         module.lane_ref(header_slot, ch)
@@ -1562,11 +1562,7 @@ pub(crate) fn draw_channel_header(
             pal.yellow,
         );
     } else {
-        let level = if eng.playing {
-            eng.vu_l[ch].max(eng.vu_r[ch])
-        } else {
-            0.0
-        };
+        let level = if eng.playing { eng.channel_vu(ch) } else { 0.0 };
         let voice = channel_voice_kind(module, voice_pat, ch);
         let wave_col = if level > 0.85 {
             pal.lred
@@ -1686,19 +1682,19 @@ pub(crate) fn draw_channel_header(
     }
 
     // Compact sidechain indicator pill on top-right edge when active (zero extra row height).
-    let sc_ch_count = module.channels.clamp(1, MAX_CHANNELS);
+    let sc_ch_count = module.channels.max(1);
     let sc_src = module
         .channel_duck
         .get(ch)
-        .filter(|d| d.source != DUCK_OFF && (d.source as usize) < sc_ch_count && d.depth > 0)
-        .map(|d| d.source as usize);
+        .filter(|d| d.source != DUCK_OFF && d.source < sc_ch_count && d.depth > 0)
+        .map(|d| d.source);
     let sc_targets: Vec<usize> = (0..sc_ch_count)
         .filter(|&c| {
             c != ch
                 && module
                     .channel_duck
                     .get(c)
-                    .is_some_and(|d| d.source == ch as u8 && d.depth > 0)
+                    .is_some_and(|d| d.source == ch && d.depth > 0)
         })
         .collect();
     let mut sc_pill_clicked = false;
@@ -1895,7 +1891,7 @@ pub(crate) fn draw_channel_header(
             Vec2::new(rt_w, inner_h),
         );
 
-        let ch_count = module.channels.clamp(1, MAX_CHANNELS);
+        let ch_count = module.channels.max(1);
         let dly_on = module.channel_send_a[ch] > 0;
         let rev_on = module.channel_send_b[ch] > 0;
         let flt_on = module.channel_filter[ch] < 100 || module.channel_hpf[ch] > 0;
@@ -1906,7 +1902,7 @@ pub(crate) fn draw_channel_header(
         let duck_on = module
             .channel_duck
             .get(ch)
-            .is_some_and(|d| d.source != DUCK_OFF && (d.source as usize) < ch_count);
+            .is_some_and(|d| d.source != DUCK_OFF && d.source < ch_count);
         let any_routing = dly_on || rev_on || flt_on || eq_on || drv_on || duck_on;
         let duck_gr = if eng.playing && duck_on {
             (1.0 - eng.channel_duck_gain(ch)).clamp(0.0, 1.0)
@@ -1946,7 +1942,7 @@ pub(crate) fn draw_channel_header(
                 ui.id().with(("ch_mix_pan", ch)),
                 Sense::click_and_drag(),
             );
-            let cur_pan = eng.channel_pan[ch];
+            let cur_pan = eng.channel_pan_at(ch);
             p.rect_filled(pan_r, 0.0, pal.scope_bg);
             p.rect_stroke(
                 pan_r,
@@ -2087,7 +2083,7 @@ pub(crate) fn draw_channel_header(
             .ctx()
             .data(|d| d.get_temp::<bool>(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID)))
             .unwrap_or(false);
-        let mut tip_open_ch = if popover_open || app.dialog.is_some() || app.context_help.is_some()
+        let mut tip_open_ch = if popover_open || app.dialog.is_some() || app.help.overlay.is_some()
         {
             None
         } else {
@@ -2412,7 +2408,8 @@ pub(crate) fn draw_channel_header(
                                         changed = true;
                                     } else if ch_count > 1 {
                                         let cur = if duck_on { d.source as i32 } else { 0 };
-                                        let next = (cur + wheel).rem_euclid(ch_count as i32) as u8;
+                                        let next =
+                                            (cur + wheel).rem_euclid(ch_count as i32) as usize;
                                         d.source = next;
                                         if d.depth == 0 {
                                             d.depth = 50;
@@ -2482,7 +2479,7 @@ pub(crate) fn draw_channel_header(
             Pos2::new(mix_r.min.x + 1.0, mix_r.max.y - vol_h),
             Pos2::new(mix_r.max.x - 1.0, mix_r.max.y),
         );
-        let vol_val = eng.channel_volume[ch].min(MAX_CHANNEL_VOLUME);
+        let vol_val = eng.channel_volume_at(ch).min(MAX_CHANNEL_VOLUME);
         let vol_frac = (vol_val as f32 / MAX_CHANNEL_VOLUME as f32).clamp(0.0, 1.0);
         p.rect_filled(vol_r, 0.0, pal.scope_bg);
         let vol_col = if explicit_mute {

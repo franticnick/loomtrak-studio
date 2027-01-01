@@ -15,7 +15,7 @@ impl App {
         if self.grid_acid_view_active(module) {
             return false;
         }
-        let Some(grid_idx) = Self::active_grid_index(module, self.grid_index) else {
+        let Some(grid_idx) = Self::active_grid_index(module, self.grid.index) else {
             return false;
         };
         let grid = &module.grids[grid_idx];
@@ -28,7 +28,7 @@ impl App {
         if !crate::grid::is_acid_instrument(module, ins) {
             return false;
         }
-        let (_, rows) = Self::grid_pattern_info(module, self.selected_order, self.pattern_edit);
+        let (_, rows) = Self::grid_pattern_info(module, self.selected_order, self.pattern.edit);
         crate::grid::page_count(rows) >= 2
     }
 
@@ -37,25 +37,25 @@ impl App {
     /// clears, and a lit cell with another instrument repaints (keeping note,
     /// velocity and effect).
     pub fn grid_toggle_step(&mut self, col: usize, row: usize) {
-        self.grid_last_click = None;
+        self.grid.last_click = None;
         let row = row.min(crate::grid::GRID_STEPS - 1);
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).and_then(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).and_then(|grid_idx| {
                 let grid = &eng.module.grids[grid_idx];
                 let (pat_idx, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows);
-                let page = self.grid_page.min(pages - 1);
+                let page = self.grid.page.min(pages - 1);
                 let total_cols = grid.columns.len();
                 if total_cols == 0 {
                     return None;
                 }
                 let col = col.min(total_cols - 1);
-                let paint = Self::resolve_grid_paint(&eng.module, grid_idx, self.grid_paint, col)
+                let paint = Self::resolve_grid_paint(&eng.module, grid_idx, self.grid.paint, col)
                     .unwrap_or(1);
                 let paint_note =
-                    Self::resolve_grid_paint_note(&eng.module, grid_idx, self.grid_paint_note, col);
+                    Self::resolve_grid_paint_note(&eng.module, grid_idx, self.grid.paint_note, col);
                 Some((
                     pat_idx, rows, page, grid_idx, col, total_cols, paint, paint_note,
                 ))
@@ -70,9 +70,9 @@ impl App {
             self.set_status("That step is past the end of the pattern");
             return;
         }
-        self.grid_col = col;
-        self.grid_row = row;
-        self.grid_page = page;
+        self.grid.col = col;
+        self.grid.row = row;
+        self.grid.page = page;
         self.grid_ensure_col_scroll(col, total_cols);
         let (before, before_data, changed) = {
             let mut eng = self.lock();
@@ -88,7 +88,7 @@ impl App {
                 row,
                 paint,
                 paint_note,
-                self.grid_paint_velocity,
+                self.grid.paint_velocity,
             );
             (before, before_data, changed)
         };

@@ -792,7 +792,12 @@ impl App {
     /// Rescan the current song's folder and remember its position among the
     /// supported module files there (None when the module has no path).
     pub fn refresh_song_folder_nav(&mut self) {
-        let path = self.lock().module.path.clone();
+        let path = self
+            .lock()
+            .module
+            .path
+            .clone()
+            .or_else(|| self.imported_from.clone());
         self.song_folder_nav = path.and_then(|p| {
             let files = sibling_module_files(&p);
             let idx = sibling_module_position(&files, &p)?;
@@ -807,7 +812,12 @@ impl App {
     /// last one that loaded: a corrupt or unreadable song is skipped on the
     /// next step instead of being retried forever.
     pub fn song_step(&mut self, delta: i32) {
-        let current = self.lock().module.path.clone();
+        let current = self
+            .lock()
+            .module
+            .path
+            .clone()
+            .or_else(|| self.imported_from.clone());
         let Some(base) = self
             .folder_nav_anchor
             .clone()
@@ -859,8 +869,15 @@ impl App {
     ) {
         let path = path.as_path();
         match result {
-            Ok((module, import_notes)) => {
+            Ok((mut module, import_notes)) => {
                 let name = module.name.clone();
+                // XM/MOD/S3M/IT/SID loads are converted into the native model;
+                // promote them to a native (unsaved) `.ltstudio` project right
+                // away so edits are never tied to the legacy source file.
+                let imported = !crate::path_is_native_save_format(path);
+                if imported {
+                    module.path = None;
+                }
                 let mut resumed = false;
                 {
                     let __engine_arc = Arc::clone(&self.engine);
@@ -887,6 +904,7 @@ impl App {
                         resumed = true;
                     }
                 }
+                self.imported_from = imported.then(|| path.to_path_buf());
                 if let Some(parent) = path.parent() {
                     if !parent.as_os_str().is_empty() {
                         self.last_dir = parent.to_path_buf();
@@ -904,7 +922,7 @@ impl App {
                 let dropped_audio = self.pending_drop_audio.take();
                 if resumed {
                     self.clear_live_record_state();
-                    self.follow_playback = true;
+                    self.pattern.follow_playback = true;
                 }
                 let note_count = import_notes.len();
                 self.import_notes = import_notes;
@@ -919,7 +937,19 @@ impl App {
                 } else {
                     name
                 };
-                if note_count == 0 {
+                if imported {
+                    if note_count == 0 {
+                        self.set_status(format!(
+                            "Loaded '{}' (converted to LoomTrak project - F10 saves as .ltstudio){}",
+                            shown, folder_suffix
+                        ));
+                    } else {
+                        self.set_status(format!(
+                            "Loaded '{}' (converted to LoomTrak project; {} import note(s) - Song Info NOTES){}",
+                            shown, note_count, folder_suffix
+                        ));
+                    }
+                } else if note_count == 0 {
                     self.set_status(format!("Loaded '{}'{}", shown, folder_suffix));
                 } else {
                     self.set_status(format!(
@@ -956,42 +986,42 @@ impl App {
         self.undo.clear();
         self.redo.clear();
         self.clear_pattern_block();
-        self.pattern_clip = None;
-        self.pattern_edit = None;
-        self.pattern_menu_open = false;
-        self.pattern_menu_hover = None;
-        self.pattern_menu_scroll = 0;
-        self.pattern_menu_marks.clear();
-        self.chord_type_menu_open = false;
-        self.chord_type_menu_hover = None;
+        self.pattern.clip = None;
+        self.pattern.edit = None;
+        self.pattern.menu_open = false;
+        self.pattern.menu_hover = None;
+        self.pattern.menu_scroll = 0;
+        self.pattern.menu_marks.clear();
+        self.pattern.chord_type_menu_open = false;
+        self.pattern.chord_type_menu_hover = None;
         self.selected_group = None;
         self.selected_instrument_group = None;
         self.instrument_sel = None;
         self.instrument_multi.clear();
         self.instrument_drag = None;
-        self.grid_index = 0;
-        self.grid_row = 0;
-        self.grid_col = 0;
-        self.grid_page = 0;
-        self.grid_col_scroll = 0;
-        self.grid_setup_mode = false;
-        self.grid_target_channel = None;
-        self.grid_note_latch = false;
-        self.grid_sel = None;
-        self.grid_clip = None;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_paint = None;
-        self.grid_paint_note = None;
-        self.grid_paint_velocity = 8;
-        self.grid_paint_drag = false;
-        self.grid_paint_last = None;
-        self.grid_paint_before = None;
+        self.grid.index = 0;
+        self.grid.row = 0;
+        self.grid.col = 0;
+        self.grid.page = 0;
+        self.grid.col_scroll = 0;
+        self.grid.setup_mode = false;
+        self.grid.target_channel = None;
+        self.grid.note_latch = false;
+        self.grid.sel = None;
+        self.grid.clip = None;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.paint = None;
+        self.grid.paint_note = None;
+        self.grid.paint_velocity = 8;
+        self.grid.paint_drag = false;
+        self.grid.paint_last = None;
+        self.grid.paint_before = None;
         self.drag = DragState::None;
         self.drag_undo_pushed = false;
-        self.num_edit_undo_pushed = false;
-        self.map_drag_active = false;
-        self.map_drag_before = None;
+        self.instrument.num_edit_undo_pushed = false;
+        self.sample.map_drag_active = false;
+        self.sample.map_drag_before = None;
         self.mixer_drag = None;
         self.scroll_drag = None;
         self.pat_ch_drag = None;
@@ -1002,18 +1032,18 @@ impl App {
         self.deck_ch_scroll = 0;
         self.deck_ch_drag = None;
         self.side_instr_scroll = 0;
-        self.cursor_row = 0;
+        self.pattern.cursor_row = 0;
         self.cursor_channel = 0;
-        self.cursor_pos = 0;
-        self.scroll_row = 0;
+        self.pattern.cursor_pos = 0;
+        self.pattern.scroll_row = 0;
         self.scroll_channel = 0;
-        self.arr_scroll = 0;
+        self.arranger.scroll = 0;
         self.selected_instrument = 1;
         self.selected_sample = 0;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.folder_nav_anchor = None;
     }
 
@@ -1029,6 +1059,7 @@ impl App {
                 }
                 match result {
                     Ok(()) => {
+                        self.imported_from = None;
                         if let Some(parent) = path.parent() {
                             if !parent.as_os_str().is_empty() {
                                 self.last_dir = parent.to_path_buf();
@@ -1060,6 +1091,7 @@ impl App {
                 }
                 match result {
                     Ok(()) => {
+                        self.imported_from = None;
                         if let Some(parent) = path.parent() {
                             if !parent.as_os_str().is_empty() {
                                 self.last_dir = parent.to_path_buf();
@@ -1098,13 +1130,25 @@ impl App {
 
     pub fn quick_save(&mut self) {
         let path = self.lock().module.path.clone();
-        if let Some(path) = path
+        if let Some(native) = path
             .as_ref()
-            .filter(|p| !crate::path_is_native_save_format(p))
+            .filter(|p| crate::path_is_native_save_format(p))
         {
-            // Imported MOD/S3M/IT/SID: never overwrite the source file with
-            // project data. Offer Save As with <stem>.ltstudio instead.
-            self.open_file_browser(FileMode::SaveModule);
+            let mode = if crate::project::is_project_path(native) {
+                FileMode::SaveProject
+            } else {
+                FileMode::SaveModule
+            };
+            self.perform_save(native.clone(), mode);
+            return;
+        }
+        // Never overwrite a legacy source module (or a hand-built module that
+        // still carries one): offer Save As with <stem>.ltstudio beside it.
+        let legacy = path.filter(|p| !crate::path_is_native_save_format(p));
+        let was_legacy_path = legacy.is_some();
+        let source = legacy.or_else(|| self.imported_from.clone());
+        self.open_file_browser(FileMode::SaveModule);
+        if let Some(path) = source {
             let stem = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
@@ -1117,18 +1161,11 @@ impl App {
                 let fname = Self::sanitize_filename(&stem, "untitled", ".ltstudio");
                 state.set_filename(fname);
             }
-            self.set_status("Imported module: choose a file name to save it as .ltstudio");
-            return;
-        }
-        if let Some(path) = path {
-            let mode = if crate::project::is_project_path(&path) {
-                FileMode::SaveProject
+            self.set_status(if was_legacy_path {
+                "Imported module: choose a file name to save it as .ltstudio"
             } else {
-                FileMode::SaveModule
-            };
-            self.perform_save(path, mode);
-        } else {
-            self.open_file_browser(FileMode::SaveModule);
+                "Converted module: choose a file name to save it as .ltstudio"
+            });
         }
     }
 
@@ -1237,6 +1274,7 @@ impl App {
             eng.set_module(module);
         }
         self.reset_song_edit_state();
+        self.imported_from = None;
         self.screen = Screen::Pattern;
         self.song_folder_nav = None;
         self.title_scroll_epoch = Instant::now();
@@ -1287,7 +1325,12 @@ impl App {
     /// Open the song/folder dialog (clicking the top-bar song title): song
     /// actions plus the folder picker when the module has a saved path.
     pub fn open_song_list(&mut self) {
-        let path = self.lock().module.path.clone();
+        let path = self
+            .lock()
+            .module
+            .path
+            .clone()
+            .or_else(|| self.imported_from.clone());
         let (files, current, selected, scroll, dir) = if let Some(path) = &path {
             let files = sibling_module_files(path);
             let pos = sibling_module_position(&files, path);
@@ -1486,5 +1529,34 @@ impl App {
             self.record_module_undo_labeled(before, undo_label);
         }
         self.set_status("Renamed");
+    }
+}
+
+impl App {
+    pub(crate) fn handle_files_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::SaveProject => self.open_file_browser(FileMode::SaveProject),
+            Action::ExportWav => self.open_file_browser(FileMode::ExportWav),
+            Action::ExportPatternWav => self.open_file_browser(FileMode::ExportPatternWav),
+            Action::FileEntry(i) => self.file_click_entry(i),
+            Action::FileUp => self.file_go_parent(),
+            Action::FileConfirm => self.file_confirm(),
+            Action::FileToggleGroup => self.file_toggle_group_import(),
+            Action::FileCancel => self.file_cancel(),
+            Action::FileFocusFilename => {
+                if let Some(Dialog::File(state)) = self.dialog.as_mut() {
+                    state.filename_focus = true;
+                    state.clamp_filename_cursor();
+                    state.error = None;
+                }
+            }
+            Action::FileFocusLocation => self.file_focus_location(),
+            Action::FileBookmarkToggle => self.file_bookmark_toggle(),
+            Action::FileBookmarkGo(idx) => self.file_bookmark_go(idx),
+            Action::FileBookmarkRemove(idx) => self.file_bookmark_remove(idx),
+            Action::FileSwitchLoad => self.file_switch_to_load(),
+            other => return Err(other),
+        }
+        Ok(())
     }
 }

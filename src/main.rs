@@ -15,7 +15,7 @@ use loomtrak_studio::{load_module, load_module_with_notes};
 const HELP: &str = "\
 LoomTrak Studio — a modern music tracker studio with legacy tracker support in Rust
 Opens XM, MOD, S3M (Scream Tracker 3), IT (Impulse Tracker), C64 SID (PSID) and
-.ltstudio files; S3M/IT/SID are imported and save as native .ltstudio projects.
+.ltstudio files; legacy formats convert into editable native .ltstudio projects.
 
 USAGE:
     loomtrak-studio [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.sid|FILE.ltstudio]

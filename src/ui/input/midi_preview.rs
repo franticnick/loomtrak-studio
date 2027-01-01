@@ -23,7 +23,10 @@ impl App {
         if !was_down {
             if self.live_recording_active() {
                 self.record_live_note_at(xm_note, LiveNoteSource::Midi(midi_note), received);
-            } else if self.screen == Screen::Pattern && self.edit_mode && self.cursor_pos == 0 {
+            } else if self.screen == Screen::Pattern
+                && self.pattern.edit_mode
+                && self.pattern.cursor_pos == 0
+            {
                 if self.step_entry_allowed() {
                     self.write_note_at_cursor(xm_note);
                 } else if !self.live_record {
@@ -110,7 +113,7 @@ impl App {
             note
         };
         if self.screen == Screen::Jam {
-            self.jam_last_note = Some(note);
+            self.jam.last_note = Some(note);
         }
         self.begin_midi_preview(note);
     }

@@ -10,7 +10,7 @@ impl App {
         self.scale_menu_anchor = None;
         self.jam_scale_menu_open = false;
         self.jam_scale_menu_hover = None;
-        if let Some(p) = self.grid_note_picker.as_mut() {
+        if let Some(p) = self.grid.note_picker.as_mut() {
             p.scale_menu_open = false;
             p.scale_hover = None;
         }
@@ -392,5 +392,32 @@ impl App {
             JAM_ROOT_NAMES[root as usize],
             note_to_string(note)
         ));
+    }
+}
+
+impl App {
+    pub(crate) fn handle_scale_editor_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenScaleEditor => self.open_scale_editor(),
+            Action::ScaleEditorSelect(idx) => self.scale_editor_select(idx),
+            Action::ScaleEditorNew => self.scale_editor_new(),
+            Action::ScaleEditorDuplicate => self.scale_editor_duplicate(),
+            Action::ScaleEditorDelete => self.scale_editor_delete(),
+            Action::ScaleEditorRenameToggle => self.scale_editor_rename_toggle(),
+            Action::ScaleEditorToggleSemi(semi) => self.scale_editor_toggle_semi(semi),
+            Action::ScaleEditorPresetStep(delta) => self.scale_editor_preset_step(delta),
+            Action::ScaleEditorCopyPreset => self.scale_editor_copy_preset(),
+            Action::ScaleEditorAll => self.scale_editor_set_mask(0x0FFF),
+            Action::ScaleEditorClear => self.scale_editor_set_mask(0x0001),
+            Action::ScaleEditorInvert => self.scale_editor_invert(),
+            Action::ScaleEditorUse => self.scale_editor_use_selected(),
+            Action::ScaleEditorPreview => self.scale_editor_preview_scale(),
+            Action::ScaleEditorClose => {
+                self.dialog = None;
+                self.stop_preview_if_active();
+            }
+            other => return Err(other),
+        }
+        Ok(())
     }
 }

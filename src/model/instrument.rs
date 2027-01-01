@@ -111,7 +111,7 @@ pub struct Pattern {
 impl Pattern {
     pub fn new(rows: usize, channels: usize) -> Self {
         let rows = rows.clamp(1, MAX_ROWS);
-        let channels = channels.clamp(1, MAX_CHANNELS);
+        let channels = channels.max(1);
         Pattern {
             rows,
             cells: vec![Cell::default(); rows * channels],
@@ -150,7 +150,7 @@ impl Pattern {
     /// Change the row count, preserving existing cell content.
     pub fn resize_rows(&mut self, new_rows: usize, channels: usize) {
         let new_rows = new_rows.clamp(1, MAX_ROWS);
-        let channels = channels.clamp(1, MAX_CHANNELS);
+        let channels = channels.max(1);
         let old_rows = self.rows;
         let mut cells = vec![Cell::default(); new_rows * channels];
         let copy_rows = old_rows.min(new_rows);
@@ -168,7 +168,7 @@ impl Pattern {
 
     /// Resize the channel count, preserving cell data by row/channel index.
     pub fn resize_channels(&mut self, new_channels: usize, old_channels: usize) {
-        let new_channels = new_channels.clamp(1, MAX_CHANNELS);
+        let new_channels = new_channels.max(1);
         let mut cells = vec![Cell::default(); self.rows * new_channels];
         for r in 0..self.rows {
             for c in 0..new_channels.min(old_channels) {
@@ -281,7 +281,7 @@ pub struct GridDevice {
     /// Default instrument number (1-based) per column, displayed left-to-right.
     /// Column `i` maps to channel `base_channel + i`; the last column is the
     /// rightmost (detachable/appended) column.
-    pub columns: Vec<u8>,
+    pub columns: Vec<u16>,
     /// Default note (1..=96) written by clicks/new steps per column, parallel
     /// to `columns`. `DEFAULT_GRID_NOTE` (C-4) when unset.
     pub notes: Vec<u8>,
@@ -312,7 +312,7 @@ pub struct InstrumentMove {
     /// New 0-based slot of the moved instrument.
     pub new_slot: usize,
     /// 1-based old slot -> new slot mapping (index 0 stays 0).
-    pub slot_map: Vec<u8>,
+    pub slot_map: Vec<u16>,
     /// False when the drop target was already the instrument's position/group.
     pub changed: bool,
 }

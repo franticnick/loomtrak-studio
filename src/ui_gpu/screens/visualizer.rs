@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use egui::{epaint::PathShape, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::engine::{Engine, VisTap, VIS_LEN};
-use crate::model::{note_to_string, MAX_CHANNELS, NOTE_OFF};
+use crate::model::{note_to_string, NOTE_OFF};
 use crate::ui::app::{Action, App};
 use crate::ui::visualizer::{channel_color, scope_grid, SPECTRUM_BARS};
 
@@ -952,7 +952,7 @@ fn draw_channel_ribbon(
     sc: f32,
     act: &mut Option<Action>,
 ) {
-    let n = eng.module.channels.clamp(1, MAX_CHANNELS);
+    let n = eng.module.channels.max(1);
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.panel_bg);
     p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
@@ -973,7 +973,7 @@ fn draw_channel_ribbon(
         let vu = if muted {
             0.0
         } else {
-            eng.vu_l[i].max(eng.vu_r[i]).clamp(0.0, 1.0)
+            eng.channel_vu(i).clamp(0.0, 1.0)
         };
         let cp = ui.painter();
         cp.rect_filled(cell, 0.0, pal.scope_bg);
@@ -1049,7 +1049,7 @@ fn draw_classic_vis(
         Rect::from_min_size(Pos2::new(rect.min.x, bottom_y), Vec2::new(spec_w, bottom_h));
     let vec_rect = Rect::from_min_max(Pos2::new(spec_rect.max.x + gap, bottom_y), rect.max);
 
-    let n = eng.module.channels.clamp(1, MAX_CHANNELS);
+    let n = eng.module.channels.max(1);
     let s_inner = panel_frame(
         ui,
         scopes_rect,

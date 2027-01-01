@@ -37,21 +37,21 @@ impl App {
                 _ => {}
             }
         }
-        if self.selected_field.is_some() {
+        if self.instrument.selected_field.is_some() {
             match key {
                 Key::Enter | Key::Escape => {
-                    self.num_edit = None;
-                    self.selected_field = None;
+                    self.instrument.num_edit = None;
+                    self.instrument.selected_field = None;
                 }
                 Key::Backspace => self.num_field_backspace(),
                 Key::Tab => {
-                    self.num_edit = None;
-                    self.selected_field = None;
-                    self.env_edit = match self.env_edit {
+                    self.instrument.num_edit = None;
+                    self.instrument.selected_field = None;
+                    self.instrument.env_edit = match self.instrument.env_edit {
                         EnvKind::Vol => EnvKind::Pan,
                         EnvKind::Pan => EnvKind::Vol,
                     };
-                    self.env_point_sel = None;
+                    self.instrument.env_point_sel = None;
                 }
                 Key::Delete => {
                     self.delete_selected_env_point();
@@ -71,7 +71,7 @@ impl App {
             return;
         }
         if key == Key::PageUp || key == Key::PageDown {
-            self.instrument_set_tab(1 - self.instrument_tab.index());
+            self.instrument_set_tab(1 - self.instrument.tab.index());
             return;
         }
         // Piano keys preview the selected instrument; envelope shortcuts use Shift
@@ -81,29 +81,29 @@ impl App {
                 let handled = match c {
                     'V' => {
                         self.instrument_set_tab(0);
-                        self.env_edit = EnvKind::Vol;
-                        self.env_point_sel = None;
+                        self.instrument.env_edit = EnvKind::Vol;
+                        self.instrument.env_point_sel = None;
                         true
                     }
                     'P' => {
                         self.instrument_set_tab(0);
-                        self.env_edit = EnvKind::Pan;
-                        self.env_point_sel = None;
+                        self.instrument.env_edit = EnvKind::Pan;
+                        self.instrument.env_point_sel = None;
                         true
                     }
                     'E' => {
                         self.instrument_set_tab(0);
-                        self.env_toggle_flag(self.env_edit, EnvelopeFlag::On as u8);
+                        self.env_toggle_flag(self.instrument.env_edit, EnvelopeFlag::On as u8);
                         true
                     }
                     'S' => {
                         self.instrument_set_tab(0);
-                        self.env_toggle_flag(self.env_edit, EnvelopeFlag::Sustain as u8);
+                        self.env_toggle_flag(self.instrument.env_edit, EnvelopeFlag::Sustain as u8);
                         true
                     }
                     'L' => {
                         self.instrument_set_tab(0);
-                        self.env_toggle_flag(self.env_edit, EnvelopeFlag::Loop as u8);
+                        self.env_toggle_flag(self.instrument.env_edit, EnvelopeFlag::Loop as u8);
                         true
                     }
                     _ => false,
@@ -122,14 +122,14 @@ impl App {
         }
         match key {
             Key::Tab => {
-                self.env_edit = match self.env_edit {
+                self.instrument.env_edit = match self.instrument.env_edit {
                     EnvKind::Vol => EnvKind::Pan,
                     EnvKind::Pan => EnvKind::Vol,
                 };
-                self.env_point_sel = None;
+                self.instrument.env_point_sel = None;
             }
             Key::Delete => {
-                if self.env_point_sel.is_some() {
+                if self.instrument.env_point_sel.is_some() {
                     self.delete_selected_env_point();
                 } else {
                     self.request_remove_instrument();
@@ -141,7 +141,7 @@ impl App {
     }
 
     pub fn delete_selected_env_point(&mut self) {
-        let Some(idx) = self.env_point_sel else {
+        let Some(idx) = self.instrument.env_point_sel else {
             return;
         };
         let ins_idx = (self.selected_instrument - 1) as usize;
@@ -152,7 +152,7 @@ impl App {
             .instruments
             .get(ins_idx)
             .map(|ins| {
-                let env = match self.env_edit {
+                let env = match self.instrument.env_edit {
                     EnvKind::Vol => &ins.vol_env,
                     EnvKind::Pan => &ins.pan_env,
                 };
@@ -165,7 +165,7 @@ impl App {
             None
         };
         if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-            let env = match self.env_edit {
+            let env = match self.instrument.env_edit {
                 EnvKind::Vol => &mut ins.vol_env,
                 EnvKind::Pan => &mut ins.pan_env,
             };
@@ -182,7 +182,7 @@ impl App {
         if let Some(before) = before {
             self.record_module_undo_labeled(before, "delete envelope point");
         }
-        self.env_point_sel = None;
+        self.instrument.env_point_sel = None;
     }
 
     // ---- Sample editor keys -------------------------------------------------
@@ -191,16 +191,16 @@ impl App {
         if ctrl {
             return;
         }
-        if self.selected_field.is_some() {
+        if self.instrument.selected_field.is_some() {
             match key {
                 Key::Enter | Key::Escape => {
-                    self.num_edit = None;
-                    self.selected_field = None;
+                    self.instrument.num_edit = None;
+                    self.instrument.selected_field = None;
                 }
                 Key::Backspace => self.num_field_backspace(),
                 Key::Tab => {
-                    self.num_edit = None;
-                    self.selected_field = None;
+                    self.instrument.num_edit = None;
+                    self.instrument.selected_field = None;
                     self.execute_action(Action::SampleNext);
                 }
                 _ => {
@@ -240,12 +240,12 @@ impl App {
             }
             Key::PageUp => {
                 let n = SampleTab::ALL.len();
-                self.sample_set_tab((self.sample_tab.index() + n - 1) % n);
+                self.sample_set_tab((self.sample.tab.index() + n - 1) % n);
                 return;
             }
             Key::PageDown => {
                 let n = SampleTab::ALL.len();
-                self.sample_set_tab((self.sample_tab.index() + 1) % n);
+                self.sample_set_tab((self.sample.tab.index() + 1) % n);
                 return;
             }
             _ => {}
@@ -257,7 +257,7 @@ impl App {
             Key::Left => self.execute_action(Action::SamplePrev),
             Key::Right => self.execute_action(Action::SampleNext),
             Key::Tab => self.execute_action(Action::SampleNext),
-            Key::Delete | Key::Backspace => self.wave_sel = None,
+            Key::Delete | Key::Backspace => self.sample.wave_sel = None,
             _ => {}
         }
     }
@@ -327,7 +327,7 @@ impl App {
                 _ => None,
             };
             if let Some(s) = slot {
-                let target = self.jam_page * JAM_PER_PAGE + s;
+                let target = self.jam.page * JAM_PER_PAGE + s;
                 if target < order_len {
                     self.jam_clip(target, shift);
                 }
@@ -379,8 +379,8 @@ impl App {
                 return;
             }
             Key::Up | Key::Down => {
-                if self.lock().playing && self.follow_playback {
-                    self.follow_playback = false;
+                if self.lock().playing && self.pattern.follow_playback {
+                    self.pattern.follow_playback = false;
                     self.set_status(FOLLOW_PAUSED_HINT);
                 }
                 let next = if key == Key::Up {
@@ -394,11 +394,11 @@ impl App {
                 };
                 self.select_order(next);
                 let pages = self.jam_page_count(order_len);
-                self.jam_page = (self.selected_order / JAM_PER_PAGE).min(pages - 1);
+                self.jam.page = (self.selected_order / JAM_PER_PAGE).min(pages - 1);
                 return;
             }
             Key::Left => {
-                if self.jam_stems_mode {
+                if self.jam.stems_mode {
                     self.scroll_channel = self.scroll_channel.saturating_sub(1);
                 } else {
                     self.execute_action(Action::JamPagePrev);
@@ -406,7 +406,7 @@ impl App {
                 return;
             }
             Key::Right => {
-                if self.jam_stems_mode {
+                if self.jam.stems_mode {
                     let chs = self.lock().module.channels;
                     let max_scroll = chs.saturating_sub(JAM_STEMS_COLS);
                     self.scroll_channel = (self.scroll_channel + 1).min(max_scroll);
@@ -447,8 +447,8 @@ impl App {
             Key::Right | Key::Down | Key::PageDown | Key::Space | Key::Enter => {
                 self.execute_action(Action::TutorialNext)
             }
-            Key::Home => self.tutorial_step = 0,
-            Key::End => self.tutorial_step = total - 1,
+            Key::Home => self.help.tutorial_step = 0,
+            Key::End => self.help.tutorial_step = total - 1,
             _ => {}
         }
     }
@@ -528,22 +528,22 @@ impl App {
         if acid_active {
             match key {
                 Key::Left => {
-                    self.grid_row = if self.grid_row == 0 {
+                    self.grid.row = if self.grid.row == 0 {
                         crate::grid::GRID_STEPS - 1
                     } else {
-                        self.grid_row - 1
+                        self.grid.row - 1
                     };
                 }
                 Key::Right => {
-                    self.grid_row = (self.grid_row + 1) % crate::grid::GRID_STEPS;
+                    self.grid.row = (self.grid.row + 1) % crate::grid::GRID_STEPS;
                 }
-                Key::Up => self.grid_acid_step_note(self.grid_row, if shift { 12 } else { 1 }),
-                Key::Down => self.grid_acid_step_note(self.grid_row, if shift { -12 } else { -1 }),
+                Key::Up => self.grid_acid_step_note(self.grid.row, if shift { 12 } else { 1 }),
+                Key::Down => self.grid_acid_step_note(self.grid.row, if shift { -12 } else { -1 }),
                 Key::Enter if shift => self.open_grid_fx_assist(),
-                Key::Enter => self.grid_acid_cycle_gate(self.grid_row),
-                Key::Delete | Key::Backspace => self.grid_acid_set_gate_off(self.grid_row),
-                Key::A if shift => self.grid_acid_toggle_accent(self.grid_row),
-                Key::S if shift => self.grid_acid_toggle_slide(self.grid_row),
+                Key::Enter => self.grid_acid_cycle_gate(self.grid.row),
+                Key::Delete | Key::Backspace => self.grid_acid_set_gate_off(self.grid.row),
+                Key::A if shift => self.grid_acid_toggle_accent(self.grid.row),
+                Key::S if shift => self.grid_acid_toggle_slide(self.grid.row),
                 Key::I => self.open_grid_acid_preset_picker(),
                 Key::PageUp => self.grid_page_step(-1),
                 Key::PageDown => self.grid_page_step(1),
@@ -560,7 +560,7 @@ impl App {
                     if let Some(semi) = piano_key_semitone(key) {
                         let raw = 1 + self.octave as i32 * 12 + semi;
                         if raw <= 96 {
-                            self.grid_acid_set_note(self.grid_row, raw as u8, true);
+                            self.grid_acid_set_note(self.grid.row, raw as u8, true);
                         }
                     }
                 }
@@ -569,7 +569,7 @@ impl App {
         }
         // Root-note latch: the next piano key sets the selected column's
         // default note; [ ] change the octave; Esc cancels globally.
-        if self.grid_note_latch {
+        if self.grid.note_latch {
             if let Some(semi) = piano_key_semitone(key) {
                 let raw = 1 + self.octave as i32 * 12 + semi;
                 if raw <= 96 {
@@ -591,7 +591,7 @@ impl App {
                     return;
                 }
                 _ => {
-                    self.grid_note_latch = false;
+                    self.grid.note_latch = false;
                 }
             }
         }
@@ -604,9 +604,9 @@ impl App {
         };
         if let Some((dr, dc)) = delta {
             if shift {
-                if self.grid_sel.is_none() {
-                    let (col, row) = (self.grid_col, self.grid_row);
-                    self.grid_sel = Some(GridSelection {
+                if self.grid.sel.is_none() {
+                    let (col, row) = (self.grid.col, self.grid.row);
+                    self.grid.sel = Some(GridSelection {
                         anchor_col: col,
                         anchor_row: row,
                         col,
@@ -614,12 +614,12 @@ impl App {
                     });
                 }
                 self.grid_move_selection(dr, dc);
-                if let Some(sel) = self.grid_sel.as_mut() {
-                    sel.col = self.grid_col;
-                    sel.row = self.grid_row;
+                if let Some(sel) = self.grid.sel.as_mut() {
+                    sel.col = self.grid.col;
+                    sel.row = self.grid.row;
                 }
             } else {
-                self.grid_sel = None;
+                self.grid.sel = None;
                 self.grid_move_selection(dr, dc);
             }
             return;
@@ -639,7 +639,7 @@ impl App {
                 self.open_grid_fx_assist();
             }
             Key::Enter => {
-                let (col, row) = (self.grid_col, self.grid_row);
+                let (col, row) = (self.grid.col, self.grid.row);
                 self.grid_toggle_step(col, row);
             }
             Key::A if shift => self.grid_toggle_selected_accent(),

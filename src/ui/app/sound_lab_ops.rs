@@ -61,7 +61,7 @@ impl App {
         self.midi_sustain = false;
         self.midi_active_note = None;
 
-        let sel_ins = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+        let sel_ins = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
         let sel_smp = self.selected_sample;
         let preset = self.last_sound_lab_preset;
         let (state, opened_status) = {
@@ -115,7 +115,7 @@ impl App {
                         "Sound Lab: new instrument -> I{:02X} - Enter=create Space=preview",
                         t + 1
                     ),
-                    None => "Sound Lab: all 128 instruments are in use".to_string(),
+                    None => "Sound Lab: all 255 instruments are in use".to_string(),
                 };
                 (SoundLabState::new_instrument(target, preset), status)
             }
@@ -141,7 +141,7 @@ impl App {
         self.midi_sustained.clear();
         self.midi_sustain = false;
         self.midi_active_note = None;
-        let sel_ins = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+        let sel_ins = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u16) - 1) as usize;
         let target = {
             let eng = self.lock();
             if eng
@@ -162,7 +162,7 @@ impl App {
                 "Sound Lab: new instrument -> I{:02X} - Enter=create Space=preview",
                 t + 1
             ),
-            None => "Sound Lab: all 128 instruments are in use".to_string(),
+            None => "Sound Lab: all 255 instruments are in use".to_string(),
         };
         self.set_status(status);
     }
@@ -241,7 +241,7 @@ impl App {
             None
         };
         if let Some((msg, presets)) = result {
-            self.acid_presets = presets;
+            self.grid.acid_presets = presets;
             self.set_status(msg);
         }
     }
@@ -436,7 +436,7 @@ impl App {
         let params = st.params.clone();
         let patch = st.params.sid;
         let Some(ins_idx) = target else {
-            self.sound_lab_fail("All 128 instruments are in use - free a slot first");
+            self.sound_lab_fail("All 255 instruments are in use - free a slot first");
             return;
         };
         let ins_idx = ins_idx.min(MAX_INSTRUMENTS - 1);
@@ -482,12 +482,12 @@ impl App {
             },
         );
         self.dialog = None;
-        self.apply_instrument_selection((ins_idx + 1) as u8);
+        self.apply_instrument_selection((ins_idx + 1) as u16);
         self.selected_sample = 0;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.set_status(format!(
             "Created '{}' in I{:02X} ({})",
             preset_name,
@@ -588,7 +588,7 @@ impl App {
         };
         self.record_module_undo_labeled(before, "Sound Lab edit sample");
         self.dialog = None;
-        self.wave_sel = None;
+        self.sample.wave_sel = None;
         self.set_status(format!(
             "Updated sample S{:02X} of I{:02X}",
             smp_idx + 1,
@@ -660,9 +660,9 @@ impl App {
         );
         if close {
             self.dialog = None;
-            self.apply_instrument_selection((ins_idx + 1) as u8);
+            self.apply_instrument_selection((ins_idx + 1) as u16);
             self.selected_sample = idx;
-            self.wave_sel = None;
+            self.sample.wave_sel = None;
             let kind = if model == synth::SoundModel::Sid {
                 "SID"
             } else {
@@ -703,7 +703,7 @@ impl App {
             Self::first_free_instrument_slot(&eng.module)
         };
         let Some(ins_idx) = target else {
-            self.sound_lab_fail("All 128 instruments are in use - free a slot first");
+            self.sound_lab_fail("All 255 instruments are in use - free a slot first");
             return;
         };
         let before = {
@@ -728,9 +728,9 @@ impl App {
         };
         self.record_module_undo_labeled(before, "Sound Lab save as new");
         self.dialog = None;
-        self.apply_instrument_selection((ins_idx + 1) as u8);
+        self.apply_instrument_selection((ins_idx + 1) as u16);
         self.selected_sample = 0;
-        self.wave_sel = None;
+        self.sample.wave_sel = None;
         self.status = None;
         self.set_status(format!(
             "Saved '{}' as new instrument I{:02X}",
@@ -767,7 +767,7 @@ impl App {
         self.sound_lab_stop_preview();
         let msg = match target {
             Some(t) => format!("Sound Lab: new instrument -> I{:02X}", t + 1),
-            None => "Sound Lab: all 128 instruments are in use".to_string(),
+            None => "Sound Lab: all 255 instruments are in use".to_string(),
         };
         self.set_status(msg);
     }
@@ -799,7 +799,7 @@ impl App {
             self.sound_lab_stop_preview();
             self.dialog = None;
             self.screen = Screen::Sample;
-            self.apply_instrument_selection((instrument + 1) as u8);
+            self.apply_instrument_selection((instrument + 1) as u16);
             self.selected_sample = sample;
             self.set_status(format!(
                 "Sample editor: I{:02X} S{:02X} (imported audio has no Sound Lab recipe)",
@@ -807,6 +807,36 @@ impl App {
                 sample + 1
             ));
         }
+    }
+}
+
+impl App {
+    pub(crate) fn handle_sound_lab_action(&mut self, action: Action) -> Result<(), Action> {
+        match action {
+            Action::OpenSoundLab => self.open_sound_lab(),
+            Action::SoundLabSelectPreset(idx) => self.sound_lab_select_preset(idx),
+            Action::SoundLabSelectModel(idx) => self.sound_lab_select_model(idx),
+            Action::SoundLabInit => self.sound_lab_init(),
+            Action::SoundLabStep(param, delta) => self.sound_lab_step(param, delta),
+            Action::SoundLabPreview => self.sound_lab_preview(),
+            Action::SoundLabReseed => self.sound_lab_reseed(),
+            Action::SoundLabAdd | Action::SoundLabApply => self.sound_lab_apply_primary(),
+            Action::SoundLabSaveAsNew => self.sound_lab_save_as_new(),
+            Action::SoundLabSavePreset => self.sound_lab_open_save_preset(),
+            Action::SoundLabSavePresetConfirm => self.sound_lab_confirm_save_preset(),
+            Action::SoundLabSavePresetCancel => self.sound_lab_cancel_save_preset(),
+            Action::SoundLabAddLayer => self.sound_lab_add_layer(),
+            Action::SoundLabResetToNew => self.sound_lab_reset_to_new(),
+            Action::SoundLabStartAddSample => self.sound_lab_start_add_sample(),
+            Action::SoundLabOpenSampleEditor => self.sound_lab_open_sample_editor(),
+            Action::SoundLabCancel => {
+                self.sound_lab_stop_preview();
+                self.dialog = None;
+                self.set_status("Sound Lab closed");
+            }
+            other => return Err(other),
+        }
+        Ok(())
     }
 }
 

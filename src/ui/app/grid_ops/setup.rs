@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    pub(super) fn grid_instrument_name(module: &Module, instrument: u8) -> String {
+    pub(super) fn grid_instrument_name(module: &Module, instrument: u16) -> String {
         module
             .instruments
             .get((instrument.saturating_sub(1)) as usize)
@@ -27,9 +27,9 @@ impl App {
     pub(super) fn resolve_grid_paint(
         module: &Module,
         grid_idx: usize,
-        selected: Option<u8>,
+        selected: Option<u16>,
         col: usize,
-    ) -> Option<u8> {
+    ) -> Option<u16> {
         let grid = module.grids.get(grid_idx)?;
         crate::grid::resolve_paint_instrument(module, grid, selected, col)
     }
@@ -54,7 +54,11 @@ impl App {
         Some(module.grid_snap_note(grid, note))
     }
 
-    pub(super) fn grid_sample_for_note(module: &Module, instrument: u8, note: u8) -> Option<usize> {
+    pub(super) fn grid_sample_for_note(
+        module: &Module,
+        instrument: u16,
+        note: u8,
+    ) -> Option<usize> {
         module.instrument(instrument).and_then(|ins| {
             let nonempty = |s: usize| ins.samples.get(s).is_some_and(|smp| !smp.data.is_empty());
             ins.sample_for_note(note)
@@ -78,13 +82,13 @@ impl App {
     }
 
     pub(crate) fn grid_ensure_col_scroll(&mut self, col: usize, total_cols: usize) {
-        if col < self.grid_col_scroll {
-            self.grid_col_scroll = col;
-        } else if col >= self.grid_col_scroll + crate::grid::GRID_VISIBLE_COLS {
-            self.grid_col_scroll = col + 1 - crate::grid::GRID_VISIBLE_COLS;
+        if col < self.grid.col_scroll {
+            self.grid.col_scroll = col;
+        } else if col >= self.grid.col_scroll + crate::grid::GRID_VISIBLE_COLS {
+            self.grid.col_scroll = col + 1 - crate::grid::GRID_VISIBLE_COLS;
         }
         let max_scroll = total_cols.saturating_sub(crate::grid::GRID_VISIBLE_COLS);
-        self.grid_col_scroll = self.grid_col_scroll.min(max_scroll);
+        self.grid.col_scroll = self.grid.col_scroll.min(max_scroll);
     }
 
     /// Clamped active GRID index helper shared by view operations.
@@ -100,7 +104,7 @@ impl App {
     /// editor: when no GRID instrument exists yet, or the user opened setup to
     /// add another one.
     pub fn grid_setup_visible(&self, module: &Module) -> bool {
-        module.grids.is_empty() || self.grid_setup_mode
+        module.grids.is_empty() || self.grid.setup_mode
     }
 
     /// Switch the active GRID instrument to `next_idx`, landing on `landing`
@@ -130,31 +134,31 @@ impl App {
         // A page preview belongs to the GRID it started on; switching to
         // another GRID must not leave Space pausing/resuming the old one.
         self.stop_grid_preview_if_active();
-        self.grid_index = next_idx;
-        self.grid_setup_mode = false;
-        self.grid_sel = None;
-        self.grid_drag_active = false;
-        self.grid_drag_moved = false;
-        self.grid_note_latch = false;
-        self.grid_paint = None;
-        self.grid_paint_note = None;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_last_click = None;
-        self.grid_clip = None;
-        self.grid_paint_drag = false;
-        self.grid_paint_last = None;
-        self.grid_paint_before = None;
-        self.grid_acid_view_override = None;
-        self.grid_acid_knob_drag = None;
-        self.grid_acid_note_drag = None;
-        self.grid_acid_lock_before = None;
+        self.grid.index = next_idx;
+        self.grid.setup_mode = false;
+        self.grid.sel = None;
+        self.grid.drag_active = false;
+        self.grid.drag_moved = false;
+        self.grid.note_latch = false;
+        self.grid.paint = None;
+        self.grid.paint_note = None;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.last_click = None;
+        self.grid.clip = None;
+        self.grid.paint_drag = false;
+        self.grid.paint_last = None;
+        self.grid.paint_before = None;
+        self.grid.acid_view_override = None;
+        self.grid.acid_knob_drag = None;
+        self.grid.acid_note_drag = None;
+        self.grid.acid_lock_before = None;
         let col = landing.unwrap_or(0).min(total.saturating_sub(1));
-        self.grid_col = col;
-        self.grid_col_scroll = 0;
+        self.grid.col = col;
+        self.grid.col_scroll = 0;
         self.grid_ensure_col_scroll(col, total);
         if row_delta != 0 {
-            self.grid_row = (self.grid_row as isize + row_delta)
+            self.grid.row = (self.grid.row as isize + row_delta)
                 .rem_euclid(crate::grid::GRID_STEPS as isize) as usize;
         }
         self.set_status(format!(
@@ -173,8 +177,8 @@ impl App {
         let (total, current) = {
             let eng = self.lock();
             let total = eng.module.grids.len();
-            let current = Self::active_grid_index(&eng.module, self.grid_index)
-                .unwrap_or(self.grid_index.min(total.saturating_sub(1)));
+            let current = Self::active_grid_index(&eng.module, self.grid.index)
+                .unwrap_or(self.grid.index.min(total.saturating_sub(1)));
             (total, current)
         };
         if total == 0 {
@@ -183,9 +187,9 @@ impl App {
         }
         let mut state = GridSelectState::default();
         state.select(current, total, crate::ui::layout::GRID_SELECT_VISIBLE);
-        self.grid_note_latch = false;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
+        self.grid.note_latch = false;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
         self.dialog = Some(Dialog::GridSelect(state));
     }
 
@@ -213,7 +217,7 @@ impl App {
     pub fn grid_cycle_grid(&mut self, delta: isize) {
         let cur = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
         };
         let Some(cur) = cur else {
             self.set_status("Create a GRID instrument first");
@@ -239,14 +243,14 @@ impl App {
     pub fn grid_move_selection(&mut self, row_delta: isize, col_delta: isize) {
         let info = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index).map(|grid_idx| {
+            Self::active_grid_index(&eng.module, self.grid.index).map(|grid_idx| {
                 let total_cols = eng.module.grids[grid_idx].columns.len();
                 let multipage = self.grid_multipage_step_active(&eng.module);
                 let (_, rows) =
-                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern_edit);
+                    Self::grid_pattern_info(&eng.module, self.selected_order, self.pattern.edit);
                 let pages = crate::grid::page_count(rows).max(1);
-                let neighbor = if !multipage && col_delta != 0 && self.grid_sel.is_none() {
-                    let target = self.grid_col as isize + col_delta;
+                let neighbor = if !multipage && col_delta != 0 && self.grid.sel.is_none() {
+                    let target = self.grid.col as isize + col_delta;
                     if target < 0 || target >= total_cols as isize {
                         let dir = if col_delta > 0 { 1 } else { -1 };
                         crate::grid::neighbor_grid(&eng.module, grid_idx, dir)
@@ -264,26 +268,26 @@ impl App {
         };
         if multipage {
             if row_delta != 0 {
-                if self.grid_sel.is_some() {
+                if self.grid.sel.is_some() {
                     // Selection stays on its page; wrap inside the page only.
-                    self.grid_row = (self.grid_row as isize + row_delta)
+                    self.grid.row = (self.grid.row as isize + row_delta)
                         .rem_euclid(crate::grid::GRID_STEPS as isize)
                         as usize;
                 } else {
-                    let page = self.grid_page.min(pages.saturating_sub(1));
+                    let page = self.grid.page.min(pages.saturating_sub(1));
                     let total_steps = pages * crate::grid::GRID_STEPS;
                     let linear =
-                        (page * crate::grid::GRID_STEPS + self.grid_row) as isize + row_delta;
+                        (page * crate::grid::GRID_STEPS + self.grid.row) as isize + row_delta;
                     let next = linear.rem_euclid(total_steps as isize) as usize;
-                    self.grid_page = next / crate::grid::GRID_STEPS;
-                    self.grid_row = next % crate::grid::GRID_STEPS;
-                    self.grid_sel = None;
+                    self.grid.page = next / crate::grid::GRID_STEPS;
+                    self.grid.row = next % crate::grid::GRID_STEPS;
+                    self.grid.sel = None;
                 }
             }
-            if col_delta != 0 && self.grid_sel.is_none() {
-                let next = (self.grid_page as isize + col_delta)
+            if col_delta != 0 && self.grid.sel.is_none() {
+                let next = (self.grid.page as isize + col_delta)
                     .clamp(0, pages.saturating_sub(1) as isize) as usize;
-                if next != self.grid_page {
+                if next != self.grid.page {
                     self.grid_page_select(next);
                 }
             }
@@ -301,18 +305,18 @@ impl App {
         }
         if total_cols > 0 {
             let next =
-                (self.grid_col as isize + col_delta).clamp(0, total_cols as isize - 1) as usize;
-            self.grid_col = next;
+                (self.grid.col as isize + col_delta).clamp(0, total_cols as isize - 1) as usize;
+            self.grid.col = next;
             self.grid_ensure_col_scroll(next, total_cols);
         }
-        self.grid_row = (self.grid_row as isize + row_delta)
+        self.grid.row = (self.grid.row as isize + row_delta)
             .rem_euclid(crate::grid::GRID_STEPS as isize) as usize;
     }
 
     pub fn grid_scroll_columns(&mut self, delta: isize) {
         let total = {
             let eng = self.lock();
-            Self::active_grid_index(&eng.module, self.grid_index)
+            Self::active_grid_index(&eng.module, self.grid.index)
                 .map(|idx| eng.module.grids[idx].columns.len())
                 .unwrap_or(0)
         };
@@ -320,15 +324,15 @@ impl App {
             return;
         }
         let max = total - crate::grid::GRID_VISIBLE_COLS;
-        let next = (self.grid_col_scroll as isize + delta).clamp(0, max as isize) as usize;
-        if next == self.grid_col_scroll {
+        let next = (self.grid.col_scroll as isize + delta).clamp(0, max as isize) as usize;
+        if next == self.grid.col_scroll {
             return;
         }
-        self.grid_col_scroll = next;
-        if self.grid_col < next {
-            self.grid_col = next;
-        } else if self.grid_col >= next + crate::grid::GRID_VISIBLE_COLS {
-            self.grid_col = next + crate::grid::GRID_VISIBLE_COLS - 1;
+        self.grid.col_scroll = next;
+        if self.grid.col < next {
+            self.grid.col = next;
+        } else if self.grid.col >= next + crate::grid::GRID_VISIBLE_COLS {
+            self.grid.col = next + crate::grid::GRID_VISIBLE_COLS - 1;
         }
     }
 
@@ -336,12 +340,13 @@ impl App {
         let (current, channels) = {
             let eng = self.lock();
             (
-                self.grid_target_channel.unwrap_or(eng.module.channels),
+                self.grid.target_channel.unwrap_or(eng.module.channels),
                 eng.module.channels,
             )
         };
-        let next = (current as isize + delta).clamp(0, MAX_CHANNELS as isize - 1) as usize;
-        self.grid_target_channel = Some(next);
+        let next = (current as isize + delta).max(0) as usize;
+        self.grid.target_channel = Some(next);
+        self.grid.setup_error = None;
         let mode = if next < channels {
             "attaches to existing channels (notes preserved)"
         } else if next == channels {
@@ -357,18 +362,13 @@ impl App {
     }
 
     pub fn grid_target_auto(&mut self) {
-        self.grid_target_channel = None;
+        self.grid.target_channel = None;
+        self.grid.setup_error = None;
         let next = self.lock().module.channels;
-        if next < MAX_CHANNELS {
-            self.set_status(format!(
-                "GRID target: append at CH{:02} (end of module)",
-                next + 1
-            ));
-        } else {
-            self.set_status(
-                "GRID target: append (module already has 32 channels - choose a start to attach)",
-            );
-        }
+        self.set_status(format!(
+            "GRID target: append at CH{:02} (end of module)",
+            next + 1
+        ));
     }
 
     pub(in crate::ui::app) fn grid_create_status(
@@ -400,43 +400,54 @@ impl App {
         }
     }
 
+    /// Record a failed GRID creation both in the status bar and inline on the
+    /// setup screen so the click never looks like a no-op.
+    pub(crate) fn grid_creation_failed(&mut self, msg: String) {
+        self.grid.setup_error = Some(msg.clone());
+        self.set_status(msg);
+    }
+
     pub fn create_grid_from_group(&mut self, group_idx: usize) {
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.clone();
             let res = crate::grid::create_from_instrument_group(&mut eng.module, group_idx, target);
+            if res.is_ok() {
+                eng.ensure_channel_state();
+            }
             (before, res)
         };
         match res {
             Ok(grid_idx) => {
                 let before_channels = before.channels;
+                self.grid.setup_error = None;
                 self.stop_grid_preview_if_active();
                 self.record_module_undo_labeled(before, "create GRID");
-                self.grid_index = grid_idx;
-                self.grid_setup_mode = false;
-                self.grid_row = 0;
-                self.grid_col = 0;
-                self.grid_page = 0;
-                self.grid_col_scroll = 0;
-                self.grid_target_channel = None;
-                self.grid_sel = None;
-                self.grid_clip = None;
-                self.grid_drag_active = false;
-                self.grid_drag_moved = false;
-                self.grid_note_latch = false;
-                self.grid_paint = None;
-                self.grid_paint_note = None;
-                self.grid_palette_popup = None;
-                self.grid_note_picker = None;
-                self.grid_last_click = None;
-                self.grid_paint_drag = false;
-                self.grid_paint_last = None;
-                self.grid_paint_before = None;
-                self.grid_acid_view_override = None;
-                self.grid_acid_knob_drag = None;
-                self.grid_acid_note_drag = None;
-                self.grid_acid_lock_before = None;
+                self.grid.index = grid_idx;
+                self.grid.setup_mode = false;
+                self.grid.row = 0;
+                self.grid.col = 0;
+                self.grid.page = 0;
+                self.grid.col_scroll = 0;
+                self.grid.target_channel = None;
+                self.grid.sel = None;
+                self.grid.clip = None;
+                self.grid.drag_active = false;
+                self.grid.drag_moved = false;
+                self.grid.note_latch = false;
+                self.grid.paint = None;
+                self.grid.paint_note = None;
+                self.grid.palette_popup = None;
+                self.grid.note_picker = None;
+                self.grid.last_click = None;
+                self.grid.paint_drag = false;
+                self.grid.paint_last = None;
+                self.grid.paint_before = None;
+                self.grid.acid_view_override = None;
+                self.grid.acid_knob_drag = None;
+                self.grid.acid_note_drag = None;
+                self.grid.acid_lock_before = None;
                 self.selected_group = None;
                 let info = {
                     let eng = self.lock();
@@ -450,38 +461,39 @@ impl App {
                     self.set_status(msg);
                 }
             }
-            Err(msg) => self.set_status(msg),
+            Err(msg) => self.grid_creation_failed(msg),
         }
     }
 
     fn grid_after_kit_create(&mut self, grid_idx: usize, before: Module, undo_label: &'static str) {
         let before_channels = before.channels;
+        self.grid.setup_error = None;
         self.stop_grid_preview_if_active();
         self.record_module_undo_labeled(before, undo_label);
-        self.grid_index = grid_idx;
-        self.grid_setup_mode = false;
-        self.grid_row = 0;
-        self.grid_col = 0;
-        self.grid_page = 0;
-        self.grid_col_scroll = 0;
-        self.grid_target_channel = None;
-        self.grid_sel = None;
-        self.grid_clip = None;
-        self.grid_drag_active = false;
-        self.grid_drag_moved = false;
-        self.grid_note_latch = false;
-        self.grid_paint = None;
-        self.grid_paint_note = None;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_last_click = None;
-        self.grid_paint_drag = false;
-        self.grid_paint_last = None;
-        self.grid_paint_before = None;
-        self.grid_acid_view_override = None;
-        self.grid_acid_knob_drag = None;
-        self.grid_acid_note_drag = None;
-        self.grid_acid_lock_before = None;
+        self.grid.index = grid_idx;
+        self.grid.setup_mode = false;
+        self.grid.row = 0;
+        self.grid.col = 0;
+        self.grid.page = 0;
+        self.grid.col_scroll = 0;
+        self.grid.target_channel = None;
+        self.grid.sel = None;
+        self.grid.clip = None;
+        self.grid.drag_active = false;
+        self.grid.drag_moved = false;
+        self.grid.note_latch = false;
+        self.grid.paint = None;
+        self.grid.paint_note = None;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.last_click = None;
+        self.grid.paint_drag = false;
+        self.grid.paint_last = None;
+        self.grid.paint_before = None;
+        self.grid.acid_view_override = None;
+        self.grid.acid_knob_drag = None;
+        self.grid.acid_note_drag = None;
+        self.grid.acid_lock_before = None;
         self.selected_group = None;
         self.selected_instrument_group = None;
         self.instrument_sel = None;
@@ -500,31 +512,37 @@ impl App {
     }
 
     pub fn create_grid_from_kit(&mut self, kit_idx: usize) {
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.clone();
             let res = crate::grid::create_from_kit(&mut eng.module, kit_idx, target);
+            if res.is_ok() {
+                eng.ensure_channel_state();
+            }
             (before, res)
         };
         match res {
             Ok(grid_idx) => self.grid_after_kit_create(grid_idx, before, "create GRID kit"),
-            Err(msg) => self.set_status(msg),
+            Err(msg) => self.grid_creation_failed(msg),
         }
     }
 
     pub fn create_grid_from_sid_kit(&mut self, kit_idx: usize) {
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         let (before, res) = {
             let mut eng = self.lock();
             eng.stop_preview();
             let before = eng.module.clone();
             let res = crate::grid::create_from_sid_kit(&mut eng.module, kit_idx, target);
+            if res.is_ok() {
+                eng.ensure_channel_state();
+            }
             (before, res)
         };
         match res {
             Ok(grid_idx) => self.grid_after_kit_create(grid_idx, before, "create SID kit"),
-            Err(msg) => self.set_status(msg),
+            Err(msg) => self.grid_creation_failed(msg),
         }
     }
 
@@ -719,7 +737,7 @@ impl App {
             let mut eng = self.lock();
             eng.stop_preview();
         }
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         let (before, res) = {
             let mut eng = self.lock();
             let before = eng.module.clone();
@@ -747,17 +765,18 @@ impl App {
 
     /// Open the setup chooser to add another GRID instrument.
     pub fn grid_open_setup(&mut self) {
-        self.grid_setup_mode = true;
-        self.grid_sel = None;
-        self.grid_drag_active = false;
-        self.grid_drag_moved = false;
-        self.grid_note_latch = false;
-        self.grid_palette_popup = None;
-        self.grid_note_picker = None;
-        self.grid_last_click = None;
-        self.grid_paint_drag = false;
-        self.grid_paint_last = None;
-        self.grid_paint_before = None;
+        self.grid.setup_mode = true;
+        self.grid.setup_error = None;
+        self.grid.sel = None;
+        self.grid.drag_active = false;
+        self.grid.drag_moved = false;
+        self.grid.note_latch = false;
+        self.grid.palette_popup = None;
+        self.grid.note_picker = None;
+        self.grid.last_click = None;
+        self.grid.paint_drag = false;
+        self.grid.paint_last = None;
+        self.grid.paint_before = None;
         self.set_status(
             "GRID setup: R record audio, S slice sample, C custom SID kit, A acid, or pick a group/kit",
         );
@@ -790,8 +809,9 @@ impl App {
             self.set_status("Create a GRID instrument first");
             return;
         }
-        self.grid_setup_mode = false;
-        self.grid_target_channel = None;
+        self.grid.setup_mode = false;
+        self.grid.setup_error = None;
+        self.grid.target_channel = None;
         self.set_status("GRID setup closed");
     }
 
@@ -811,12 +831,12 @@ impl App {
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
                 self.selected_group = None;
-                self.apply_instrument_selection((start + 1) as u8);
+                self.apply_instrument_selection((start + 1) as u16);
                 self.selected_sample = 0;
-                self.wave_sel = None;
-                self.env_point_sel = None;
-                self.selected_field = None;
-                self.num_edit = None;
+                self.sample.wave_sel = None;
+                self.instrument.env_point_sel = None;
+                self.instrument.selected_field = None;
+                self.instrument.num_edit = None;
                 self.ensure_instrument_scroll();
                 self.set_status(format!(
                     "Added {} kit instruments in I{:02X}-I{:02X} (grouped in sidebar)",

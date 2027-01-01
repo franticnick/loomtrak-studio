@@ -64,17 +64,17 @@ fn midi_keyboard_preview_recording_and_sustain() {
 
     // Pattern EDIT + note column records incoming MIDI notes and advances.
     app.screen = Screen::Pattern;
-    app.edit_mode = true;
-    app.cursor_row = 0;
+    app.pattern.edit_mode = true;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
     app.handle_midi_event(MidiEvent::NoteOn {
         channel: 0,
         note: 62,
         velocity: 100,
     });
     assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).note, 51); // D-4
-    assert_eq!(app.cursor_row, 1);
+    assert_eq!(app.pattern.cursor_row, 1);
     assert!(app.preview_active);
     app.handle_midi_event(MidiEvent::NoteOff {
         channel: 0,
@@ -108,8 +108,8 @@ fn live_record_button_midi_and_keyboard_while_playing() {
     let mut app = App::new(engine, false, "test".into(), None);
     app.screen = Screen::Pattern;
     app.cursor_channel = 1;
-    app.cursor_row = 10;
-    app.cursor_pos = 3; // live record works outside the note column
+    app.pattern.cursor_row = 10;
+    app.pattern.cursor_pos = 3; // live record works outside the note column
 
     // The top-bar REC button arms live recording.
     assert!(click_spot(&mut app, Action::ToggleRecord));
@@ -129,7 +129,7 @@ fn live_record_button_midi_and_keyboard_while_playing() {
         assert_eq!(cell.instrument, 1);
     }
     assert_eq!(
-        app.cursor_row, 10,
+        app.pattern.cursor_row, 10,
         "live record must not move the edit cursor"
     );
     assert!(app.preview_active);
@@ -157,7 +157,7 @@ fn live_record_button_midi_and_keyboard_while_playing() {
     app.handle_keys(&[Key::Z], false, false);
     assert_eq!(app.lock().module.patterns[0].get(2, 0, 2).note, 49);
     assert!(app.preview_active);
-    assert_eq!(app.cursor_row, 10);
+    assert_eq!(app.pattern.cursor_row, 10);
     {
         let mut buf = vec![0.0f32; 2 * (2 * 500 + 1)];
         app.lock().render(&mut buf);
@@ -198,8 +198,8 @@ fn live_record_targets_playing_pattern_and_waits_for_sustain_release() {
     app.screen = Screen::Pattern;
     app.selected_order = 0; // view deliberately left on pattern 0
     app.cursor_channel = 0;
-    app.cursor_row = 12;
-    app.cursor_pos = 0;
+    app.pattern.cursor_row = 12;
+    app.pattern.cursor_pos = 0;
 
     app.execute_action(Action::ToggleRecord);
     app.execute_action(Action::PlaySong);
@@ -264,7 +264,7 @@ fn launchkey_transport_navigation_and_knobs() {
     let engine = Arc::new(Mutex::new(Engine::new(m, 44100)));
     let mut app = App::new(engine, false, "test".into(), None);
     app.screen = Screen::Pattern;
-    app.cursor_row = 0;
+    app.pattern.cursor_row = 0;
     app.cursor_channel = 0;
 
     // Play toggles transport (Play from cursor; second press stops).
@@ -341,13 +341,13 @@ fn launchkey_transport_navigation_and_knobs() {
 
     // Knob 5: Edit step 0..64.
     app.handle_midi_input_event(launchkey_cc(25, 127));
-    assert_eq!(app.edit_step, MAX_EDIT_STEP);
+    assert_eq!(app.pattern.edit_step, MAX_EDIT_STEP);
     app.handle_midi_input_event(launchkey_cc(25, 0));
-    assert_eq!(app.edit_step, 0);
+    assert_eq!(app.pattern.edit_step, 0);
 
-    // Knob 6: Instrument 1..128.
+    // Knob 6: Instrument 1..255.
     app.handle_midi_input_event(launchkey_cc(26, 127));
-    assert_eq!(app.selected_instrument, MAX_INSTRUMENTS as u8);
+    assert_eq!(app.selected_instrument, MAX_INSTRUMENTS as u16);
     app.handle_midi_input_event(launchkey_cc(26, 0));
     assert_eq!(app.selected_instrument, 1);
 
@@ -643,7 +643,7 @@ fn midi_live_record_uses_the_arrival_time_and_the_record_offset() {
     app.settings_path = Some(temp_dir("recoffset").join("settings"));
     app.screen = Screen::Pattern;
     app.cursor_channel = 0;
-    app.cursor_pos = 0;
+    app.pattern.cursor_pos = 0;
     app.execute_action(Action::ToggleRecord);
     app.execute_action(Action::PlayPattern);
     // Let the playhead reach row 12 (exactly on a row boundary; a tick

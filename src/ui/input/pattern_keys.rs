@@ -99,10 +99,10 @@ impl App {
                 } else {
                     self.clear_pattern_block();
                 }
-                if self.cursor_row > 0 {
-                    self.cursor_row -= 1;
+                if self.pattern.cursor_row > 0 {
+                    self.pattern.cursor_row -= 1;
                 } else {
-                    self.cursor_row = rows.saturating_sub(1);
+                    self.pattern.cursor_row = rows.saturating_sub(1);
                 }
                 if shift {
                     self.update_pattern_selection();
@@ -119,7 +119,7 @@ impl App {
                 } else {
                     self.clear_pattern_block();
                 }
-                self.cursor_row = (self.cursor_row + 1) % rows.max(1);
+                self.pattern.cursor_row = (self.pattern.cursor_row + 1) % rows.max(1);
                 if shift {
                     self.update_pattern_selection();
                 }
@@ -136,7 +136,7 @@ impl App {
                     self.clear_pattern_block();
                 }
                 let step = 16.min(rows);
-                self.cursor_row = self.cursor_row.saturating_sub(step);
+                self.pattern.cursor_row = self.pattern.cursor_row.saturating_sub(step);
                 if shift {
                     self.update_pattern_selection();
                 }
@@ -153,7 +153,8 @@ impl App {
                     self.clear_pattern_block();
                 }
                 let step = 16.min(rows);
-                self.cursor_row = (self.cursor_row + step).min(rows.saturating_sub(1));
+                self.pattern.cursor_row =
+                    (self.pattern.cursor_row + step).min(rows.saturating_sub(1));
                 if shift {
                     self.update_pattern_selection();
                 }
@@ -169,7 +170,7 @@ impl App {
                 } else {
                     self.clear_pattern_block();
                 }
-                self.cursor_row = 0;
+                self.pattern.cursor_row = 0;
                 if shift {
                     self.update_pattern_selection();
                 }
@@ -185,7 +186,7 @@ impl App {
                 } else {
                     self.clear_pattern_block();
                 }
-                self.cursor_row = rows.saturating_sub(1);
+                self.pattern.cursor_row = rows.saturating_sub(1);
                 if shift {
                     self.update_pattern_selection();
                 }
@@ -205,12 +206,12 @@ impl App {
             }
             Key::Left => {
                 self.clear_pattern_block();
-                if self.cursor_pos > 0 {
-                    self.cursor_pos -= 1;
+                if self.pattern.cursor_pos > 0 {
+                    self.pattern.cursor_pos -= 1;
                 } else {
                     self.cursor_channel =
                         step_visible_channel(&visible_channels, self.cursor_channel, -1);
-                    self.cursor_pos = 7;
+                    self.pattern.cursor_pos = 7;
                 }
                 let _ = (channels, &lanes);
                 self.ensure_cursor_visible();
@@ -218,12 +219,12 @@ impl App {
             }
             Key::Right => {
                 self.clear_pattern_block();
-                if self.cursor_pos < 7 {
-                    self.cursor_pos += 1;
+                if self.pattern.cursor_pos < 7 {
+                    self.pattern.cursor_pos += 1;
                 } else {
                     self.cursor_channel =
                         step_visible_channel(&visible_channels, self.cursor_channel, 1);
-                    self.cursor_pos = 0;
+                    self.pattern.cursor_pos = 0;
                 }
                 let _ = (channels, &lanes);
                 self.ensure_cursor_visible();
@@ -240,16 +241,16 @@ impl App {
                 return;
             }
             Key::Insert => {
-                if self.edit_mode {
+                if self.pattern.edit_mode {
                     self.insert_pattern_row();
                 }
                 return;
             }
             Key::Delete => {
-                if self.edit_mode {
+                if self.pattern.edit_mode {
                     if shift {
                         self.delete_pattern_row();
-                    } else if self.pattern_sel.is_some() {
+                    } else if self.pattern.sel.is_some() {
                         self.pattern_clear_selection();
                     } else {
                         self.clear_current_cell();
@@ -261,7 +262,7 @@ impl App {
         }
 
         // Cursor position 0: note column.
-        if self.cursor_pos == 0 {
+        if self.pattern.cursor_pos == 0 {
             if let Some(semi) = piano_key_semitone(key) {
                 let raw = 1 + self.octave as i32 * 12 + semi;
                 if raw > 96 {
@@ -275,7 +276,7 @@ impl App {
                     note
                 };
                 self.begin_held_preview(note);
-                if self.edit_mode {
+                if self.pattern.edit_mode {
                     if self.step_entry_allowed() {
                         self.write_note_at_cursor(note);
                     } else if !self.live_record {
@@ -285,7 +286,7 @@ impl App {
                 return;
             }
             if key == Key::Key1 || key == Key::Backquote || key == Key::Backspace {
-                if self.edit_mode {
+                if self.pattern.edit_mode {
                     if self.step_entry_allowed() {
                         self.write_note_off_at_cursor();
                     } else if !self.live_record {
@@ -297,24 +298,24 @@ impl App {
             return;
         }
 
-        // Instrument column positions 1..=2.
-        if self.cursor_pos == 1 || self.cursor_pos == 2 {
+        // Instrument column positions 1..=2 (two hex digits, 01..FF).
+        if self.pattern.cursor_pos == 1 || self.pattern.cursor_pos == 2 {
             if let Some(d) = key_hex_digit(key) {
-                if self.edit_mode {
-                    self.edit_instrument_digit(self.cursor_pos, d);
+                if self.pattern.edit_mode {
+                    self.edit_instrument_digit(self.pattern.cursor_pos, d);
                 }
             }
             return;
         }
 
         // Volume column positions 3 (command/first char) and 4 (second char).
-        if self.cursor_pos == 3 || self.cursor_pos == 4 {
-            if self.edit_mode {
-                if self.cursor_pos == 3 {
+        if self.pattern.cursor_pos == 3 || self.pattern.cursor_pos == 4 {
+            if self.pattern.edit_mode {
+                if self.pattern.cursor_pos == 3 {
                     if let Some(d) = key_hex_digit(key) {
                         if d <= 4 {
                             self.edit_volume_digit(3, d);
-                            self.cursor_pos = 4;
+                            self.pattern.cursor_pos = 4;
                             return;
                         }
                     }
@@ -330,12 +331,12 @@ impl App {
         }
 
         // Effect command position 5.
-        if self.cursor_pos == 5 {
+        if self.pattern.cursor_pos == 5 {
             if let Some(ch) =
                 key_letter(key).or_else(|| key_hex_digit(key).map(|d| (b'0' + d) as char))
             {
                 if let Some(effect) = effect_from_char(ch) {
-                    if self.edit_mode {
+                    if self.pattern.edit_mode {
                         self.edit_effect_command(effect);
                     }
                 }
@@ -344,10 +345,10 @@ impl App {
         }
 
         // Effect parameter positions 6..=7.
-        if self.cursor_pos == 6 || self.cursor_pos == 7 {
+        if self.pattern.cursor_pos == 6 || self.pattern.cursor_pos == 7 {
             if let Some(d) = key_hex_digit(key) {
-                if self.edit_mode {
-                    self.edit_effect_param_digit(self.cursor_pos, d);
+                if self.pattern.edit_mode {
+                    self.edit_effect_param_digit(self.pattern.cursor_pos, d);
                 }
             }
         }
@@ -362,14 +363,20 @@ impl App {
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(pat) = eng.module.patterns.get(pat_idx).cloned() {
-            let cur = pat.get(self.cursor_row, self.cursor_channel, eng.module.channels);
+            let cur = pat.get(
+                self.pattern.cursor_row,
+                self.cursor_channel,
+                eng.module.channels,
+            );
             if cur.is_empty() && !cur.has_sid_automation() {
                 return;
             }
             self.push_undo_labeled(pat_idx, &pat, "clear cell");
             let channels = eng.module.channels;
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-                if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
+                if let Some(cell) =
+                    p.get_mut(self.pattern.cursor_row, self.cursor_channel, channels)
+                {
                     cell.clear();
                 }
             }
@@ -383,7 +390,7 @@ impl App {
             let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
             self.current_pattern_index(&eng.module)
         };
-        let notes: Vec<u8> = if self.chord_mode {
+        let notes: Vec<u8> = if self.pattern.chord_mode {
             self.chord_notes_for(note)
         } else {
             vec![note]
@@ -398,7 +405,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        if self.cursor_row >= pat.rows {
+        if self.pattern.cursor_row >= pat.rows {
             return;
         }
         let ch0 = self.cursor_channel.min(channels - 1);
@@ -409,7 +416,7 @@ impl App {
                 if ch >= channels {
                     break;
                 }
-                if let Some(cell) = p.get_mut(self.cursor_row, ch, channels) {
+                if let Some(cell) = p.get_mut(self.pattern.cursor_row, ch, channels) {
                     cell.clear_sid_automation();
                     cell.note = n;
                     cell.instrument = ins;
@@ -433,7 +440,7 @@ impl App {
             let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
             self.current_pattern_index(&eng.module)
         };
-        let width = if self.chord_mode {
+        let width = if self.pattern.chord_mode {
             self.chord_width()
         } else {
             1
@@ -444,7 +451,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        if self.cursor_row >= pat.rows {
+        if self.pattern.cursor_row >= pat.rows {
             return;
         }
         let ch0 = self.cursor_channel.min(channels - 1);
@@ -455,7 +462,7 @@ impl App {
                 if ch >= channels {
                     break;
                 }
-                if let Some(cell) = p.get_mut(self.cursor_row, ch, channels) {
+                if let Some(cell) = p.get_mut(self.pattern.cursor_row, ch, channels) {
                     cell.clear_sid_automation();
                     cell.note = NOTE_OFF;
                     cell.instrument = 0;
@@ -487,15 +494,15 @@ impl App {
         };
         self.push_undo_labeled(pat_idx, &pat, "edit instrument");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
+            if let Some(cell) = p.get_mut(self.pattern.cursor_row, self.cursor_channel, channels) {
                 let old = cell.instrument;
                 let mut new = if pos == 1 {
-                    (d << 4) | (old & 0x0F)
+                    ((d as u16) << 4) | (old & 0x0F)
                 } else {
-                    (old & 0xF0) | d
+                    (old & 0xF0) | d as u16
                 };
-                if new > MAX_INSTRUMENTS as u8 {
-                    new = MAX_INSTRUMENTS as u8;
+                if new > MAX_INSTRUMENTS as u16 {
+                    new = MAX_INSTRUMENTS as u16;
                 }
                 cell.clear_sid_automation();
                 cell.instrument = new;
@@ -504,7 +511,7 @@ impl App {
         eng.module.modified = true;
         drop(eng);
         if pos == 1 {
-            self.cursor_pos = 2;
+            self.pattern.cursor_pos = 2;
         }
     }
 
@@ -537,7 +544,7 @@ impl App {
         };
         self.push_undo_labeled(pat_idx, &pat, "edit volume");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
+            if let Some(cell) = p.get_mut(self.pattern.cursor_row, self.cursor_channel, channels) {
                 let low = cell.volume & 0x0F;
                 cell.clear_sid_automation();
                 cell.volume = base | low;
@@ -545,7 +552,7 @@ impl App {
         }
         eng.module.modified = true;
         drop(eng);
-        self.cursor_pos = 4;
+        self.pattern.cursor_pos = 4;
     }
 
     pub(super) fn edit_volume_digit(&mut self, pos: usize, d: u8) {
@@ -562,7 +569,7 @@ impl App {
         };
         self.push_undo_labeled(pat_idx, &pat, "edit volume");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
+            if let Some(cell) = p.get_mut(self.pattern.cursor_row, self.cursor_channel, channels) {
                 cell.clear_sid_automation();
                 let old = cell.volume;
                 if old & 0xF0 == 0 {
@@ -592,7 +599,7 @@ impl App {
         eng.module.modified = true;
         drop(eng);
         if pos == 3 {
-            self.cursor_pos = 4;
+            self.pattern.cursor_pos = 4;
         }
     }
 
@@ -610,7 +617,7 @@ impl App {
         };
         self.push_undo_labeled(pat_idx, &pat, "edit effect");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
+            if let Some(cell) = p.get_mut(self.pattern.cursor_row, self.cursor_channel, channels) {
                 cell.clear_sid_automation();
                 cell.effect = effect;
                 if effect == 0 && cell.param == 0 {
@@ -620,7 +627,7 @@ impl App {
         }
         eng.module.modified = true;
         drop(eng);
-        self.cursor_pos = 6;
+        self.pattern.cursor_pos = 6;
     }
 
     pub(super) fn edit_effect_param_digit(&mut self, pos: usize, d: u8) {
@@ -637,7 +644,7 @@ impl App {
         };
         self.push_undo_labeled(pat_idx, &pat, "edit effect");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
+            if let Some(cell) = p.get_mut(self.pattern.cursor_row, self.cursor_channel, channels) {
                 cell.clear_sid_automation();
                 let old = cell.param;
                 cell.param = if pos == 6 {
@@ -650,7 +657,7 @@ impl App {
         eng.module.modified = true;
         drop(eng);
         if pos == 6 {
-            self.cursor_pos = 7;
+            self.pattern.cursor_pos = 7;
         }
     }
 

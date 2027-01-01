@@ -133,7 +133,7 @@ impl App {
         if !matches!(self.dialog, Some(Dialog::SampleSlice(_))) {
             return;
         }
-        let target = self.grid_target_channel;
+        let target = self.grid.target_channel;
         if let Some(Dialog::SampleSlice(st)) = self.dialog.as_mut() {
             st.destination = SliceDestinationUi::InstrumentGroup;
             st.create_grid = true;
@@ -157,6 +157,7 @@ impl App {
             return;
         }
         let selection = self
+            .sample
             .wave_sel
             .filter(|(a, b)| *a < *b && *b <= len && b - a >= crate::sample_edit::MIN_SLICE_FRAMES);
         let use_selection = selection.is_some();
@@ -353,7 +354,7 @@ impl App {
                     if Self::first_empty_instrument_except(&module, Some(st.slot)).is_none() {
                         valid = false;
                         message =
-                            "All 128 instrument slots are in use - clear a slot first.".into();
+                            "All 255 instrument slots are in use - clear a slot first.".into();
                     } else {
                         let name: String = format!("{base_short} SLC").chars().take(22).collect();
                         message = format!(
@@ -399,22 +400,13 @@ impl App {
                         let group_name = Self::slice_group_name(&module, &base_short);
                         if st.create_grid {
                             let base_ch = st.grid_base_channel.unwrap_or(module.channels.max(1));
-                            if base_ch + slice_count > MAX_CHANNELS {
-                                valid = false;
-                                message = format!(
-                                    "GRID needs {slice_count} channels starting at CH{:02} (limit CH{:02}) - choose MERGED INSTRUMENT or fewer slices.",
-                                    base_ch + 1,
-                                    MAX_CHANNELS
-                                );
-                            } else {
-                                message = format!(
-                                    "{slice_count} slice(s) -> group '{group_name}' (I{:02X}-I{:02X}) + GRID CH{:02}-CH{:02}",
-                                    start + 1,
-                                    start + slice_count,
-                                    base_ch + 1,
-                                    base_ch + slice_count
-                                );
-                            }
+                            message = format!(
+                                "{slice_count} slice(s) -> group '{group_name}' (I{:02X}-I{:02X}) + GRID CH{:02}-CH{:02}",
+                                start + 1,
+                                start + slice_count,
+                                base_ch + 1,
+                                base_ch + slice_count
+                            );
                         } else {
                             message = format!(
                                 "{slice_count} slice(s) -> group '{group_name}' (I{:02X}-I{:02X})",
@@ -724,7 +716,7 @@ impl App {
                     SliceDestinationUi::MergedInstrument => {
                         let slices = samples_slot.take().unwrap_or_default();
                         let slot = Self::first_empty_instrument_except(module, Some(st.slot))
-                            .ok_or_else(|| "All 128 instrument slots are in use".to_string())?;
+                            .ok_or_else(|| "All 255 instrument slots are in use".to_string())?;
                         let start_note = 48usize.min(96usize.saturating_sub(slices.len()));
                         let ins = &mut module.instruments[slot];
                         *ins = Instrument::default();
@@ -882,10 +874,10 @@ impl App {
         self.record_module_undo_labeled(before, undo_label);
         self.dialog = None;
         self.slice_sensitivity_drag = None;
-        self.wave_sel = None;
-        self.env_point_sel = None;
-        self.selected_field = None;
-        self.num_edit = None;
+        self.sample.wave_sel = None;
+        self.instrument.env_point_sel = None;
+        self.instrument.selected_field = None;
+        self.instrument.num_edit = None;
         self.preview_cursor = None;
         self.preview_scrub_active = false;
         match outcome {
@@ -894,7 +886,7 @@ impl App {
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
                 self.selected_group = None;
-                self.apply_instrument_selection((slot + 1) as u8);
+                self.apply_instrument_selection((slot + 1) as u16);
                 self.selected_sample = 0;
                 self.ensure_instrument_scroll();
                 self.set_status(format!(
@@ -907,7 +899,7 @@ impl App {
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
                 self.selected_group = None;
-                self.apply_instrument_selection((slot + 1) as u8);
+                self.apply_instrument_selection((slot + 1) as u16);
                 self.selected_sample = first;
                 self.reset_sample_view();
                 self.ensure_instrument_scroll();
@@ -928,36 +920,36 @@ impl App {
                 self.instrument_sel = None;
                 self.instrument_multi.clear();
                 self.selected_group = None;
-                self.apply_instrument_selection((start + 1) as u8);
+                self.apply_instrument_selection((start + 1) as u16);
                 self.selected_instrument_group = Some(group_idx);
                 self.selected_sample = 0;
                 self.ensure_instrument_scroll();
                 if let Some((grid_idx, gname, base, cols)) = grid {
                     self.stop_grid_preview_if_active();
-                    self.grid_index = grid_idx;
-                    self.grid_setup_mode = false;
-                    self.grid_row = 0;
-                    self.grid_col = 0;
-                    self.grid_page = 0;
-                    self.grid_col_scroll = 0;
-                    self.grid_target_channel = None;
-                    self.grid_sel = None;
-                    self.grid_clip = None;
-                    self.grid_drag_active = false;
-                    self.grid_drag_moved = false;
-                    self.grid_note_latch = false;
-                    self.grid_paint = None;
-                    self.grid_paint_note = None;
-                    self.grid_palette_popup = None;
-                    self.grid_note_picker = None;
-                    self.grid_last_click = None;
-                    self.grid_paint_drag = false;
-                    self.grid_paint_last = None;
-                    self.grid_paint_before = None;
-                    self.grid_acid_view_override = None;
-                    self.grid_acid_knob_drag = None;
-                    self.grid_acid_note_drag = None;
-                    self.grid_acid_lock_before = None;
+                    self.grid.index = grid_idx;
+                    self.grid.setup_mode = false;
+                    self.grid.row = 0;
+                    self.grid.col = 0;
+                    self.grid.page = 0;
+                    self.grid.col_scroll = 0;
+                    self.grid.target_channel = None;
+                    self.grid.sel = None;
+                    self.grid.clip = None;
+                    self.grid.drag_active = false;
+                    self.grid.drag_moved = false;
+                    self.grid.note_latch = false;
+                    self.grid.paint = None;
+                    self.grid.paint_note = None;
+                    self.grid.palette_popup = None;
+                    self.grid.note_picker = None;
+                    self.grid.last_click = None;
+                    self.grid.paint_drag = false;
+                    self.grid.paint_last = None;
+                    self.grid.paint_before = None;
+                    self.grid.acid_view_override = None;
+                    self.grid.acid_knob_drag = None;
+                    self.grid.acid_note_drag = None;
+                    self.grid.acid_lock_before = None;
                     self.screen = Screen::Grid;
                     let grid_msg =
                         Self::grid_create_status(before_channels, &gname, base, cols, false);
@@ -992,7 +984,7 @@ impl App {
         if end <= start {
             return;
         }
-        let ins = (st.slot + 1) as u8;
+        let ins = (st.slot + 1) as u16;
         let sample = st.sample;
         let started = {
             let mut eng = self.lock();
@@ -1077,7 +1069,7 @@ impl App {
             self.stop_slice_preview_internal();
             return;
         };
-        let ins = (st.slot + 1) as u8;
+        let ins = (st.slot + 1) as u16;
         let sample = st.sample;
         let playing = {
             let eng = self.lock();

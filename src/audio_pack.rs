@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::engine::{Engine, MixSnapshot};
 use crate::error::{format_err, Ft2Error, Result};
 use crate::json::Json;
-use crate::model::{Module, Pcm, Sample, Storage, JAM_ROOT_NAMES, MAX_CHANNELS};
+use crate::model::{Module, Pcm, Sample, Storage, JAM_ROOT_NAMES};
 use crate::project::write_file_atomic;
 use crate::synth::{self, SoundModel, SoundParams};
 use crate::wav::{write_sample_wav, WavStreamWriter};
@@ -649,10 +649,11 @@ fn configure_engine(
     let ceiling = 10.0f32.powf(limiter_ceiling_db.clamp(-24.0, 0.0) / 20.0);
     eng.set_limiter_ceiling(ceiling);
     if let Some(chs) = solo_channels {
-        eng.mute = [false; MAX_CHANNELS];
-        eng.solo = [false; MAX_CHANNELS];
+        eng.ensure_channel_state();
+        eng.mute.fill(false);
+        eng.solo.fill(false);
         for &c in chs {
-            if c < MAX_CHANNELS {
+            if c < eng.solo.len() {
                 eng.solo[c] = true;
             }
         }
@@ -900,7 +901,7 @@ pub fn export_audio_pack_with_control(
 
     // Build stem specs up front and skip completely empty channels immediately.
     let stem_specs: Vec<(String, &'static str, Vec<usize>)> = if opts.export_stems {
-        let ch_count = module.channels.min(MAX_CHANNELS);
+        let ch_count = module.channels;
         let raw_specs: Vec<(String, &'static str, Vec<usize>)> =
             if opts.stem_by_group && !module.channel_groups.is_empty() {
                 let mut specs = Vec::new();

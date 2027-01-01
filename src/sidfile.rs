@@ -1490,8 +1490,8 @@ fn convert_capture(cap: &SidCapture) -> Result<(Module, Vec<String>)> {
     );
     let rows_total = cap.frames.len().max(1);
     // 64-row patterns are the default, but long tunes (e.g. a 5:51 SID has
-    // 17,536 frames) exceed 256 patterns at 64 rows. Grow the pattern height
-    // instead of cutting the song off at the tracker's 256-pattern limit.
+    // 17,536 frames) exceed 512 patterns at 64 rows. Grow the pattern height
+    // instead of cutting the song off at the tracker's 512-pattern limit.
     let mut rows_per_pattern = 64usize;
     while rows_total.div_ceil(rows_per_pattern) > MAX_PATTERNS && rows_per_pattern < MAX_ROWS {
         rows_per_pattern *= 2;
@@ -1531,7 +1531,7 @@ fn convert_capture(cap: &SidCapture) -> Result<(Module, Vec<String>)> {
     // Keep a placeholder in slot 0 so instrument numbering is 1-based.
     let mut patches: Vec<SidPatch> = Vec::new();
     let mut patch_names: Vec<String> = Vec::new();
-    let mut patch_ids: HashMap<SidPatchKey, u8> = HashMap::new();
+    let mut patch_ids: HashMap<SidPatchKey, u16> = HashMap::new();
     let mut channel_state = [
         VoiceChannelState::default(),
         VoiceChannelState::default(),
@@ -1600,11 +1600,11 @@ fn convert_capture(cap: &SidCapture) -> Result<(Module, Vec<String>)> {
             let ins_num = if let Some(&id) = patch_ids.get(&key) {
                 id
             } else if patches.len() >= MAX_INSTRUMENTS {
-                // Clamp gracefully instead of panicking when a SID produces >128
+                // Clamp gracefully instead of panicking when a SID produces >255
                 // distinct patch combinations.
-                MAX_INSTRUMENTS as u8
+                MAX_INSTRUMENTS as u16
             } else {
-                let id = (patches.len() + 1) as u8;
+                let id = (patches.len() + 1) as u16;
                 let mut patch = SidPatch {
                     model: if cap.header.model_8580 { 1 } else { 0 },
                     clock: if cap.hz >= 60 { 1 } else { 0 },
@@ -1789,7 +1789,7 @@ struct SidPatchKey {
 #[derive(Clone, Copy, Debug, Default)]
 struct VoiceChannelState {
     note: Option<u8>,
-    ins: Option<u8>,
+    ins: Option<u16>,
     gate: bool,
     pw_override: Option<u8>,
     z_override: Option<u8>,

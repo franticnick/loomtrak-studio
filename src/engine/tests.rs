@@ -1031,7 +1031,7 @@ fn master_and_channel_volume_scale_output() {
 
 #[test]
 fn mixer_setters_sync_to_song_state_and_load_per_module() {
-    let mut e = Engine::new(Module::new(2), 44100);
+    let mut e = Engine::new(Module::new(4), 44100);
     assert_eq!(e.master_volume, DEFAULT_MASTER_VOLUME);
     assert!(e
         .channel_volume
@@ -1077,8 +1077,8 @@ fn mixer_setters_sync_to_song_state_and_load_per_module() {
     assert!(loaded.solo[2]);
 
     // A fresh engine starts with the mixer/limiter stored on that module.
-    let mut stored = Module::new(2);
-    stored.mixer = e.module.mixer;
+    let mut stored = Module::new(4);
+    stored.mixer = e.module.mixer.clone();
     let fresh = Engine::new(stored.clone(), 44100);
     assert_eq!(fresh.master_volume, 125);
     assert_eq!(fresh.channel_volume[1], 125);

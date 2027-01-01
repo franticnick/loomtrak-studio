@@ -16,7 +16,7 @@ use crate::engine::{Engine, PlayMode};
 use crate::grid as grid_dom;
 use crate::model::{
     effect_to_char, note_to_string, scale_notes_in_two_octaves_mask, GridDevice, Instrument,
-    Module, DEFAULT_ROWS, JAM_ROOT_NAMES, MAX_CHANNELS, NOTE_OFF,
+    Module, DEFAULT_ROWS, JAM_ROOT_NAMES, NOTE_OFF,
 };
 use crate::sample_edit::MIN_SLICE_FRAMES;
 use crate::synth::SoundParam;
@@ -111,7 +111,7 @@ fn hsv_to_color32(h: f32, s: f32, v: f32) -> Color32 {
     )
 }
 
-fn grid_instrument_color(instrument: u8) -> Color32 {
+fn grid_instrument_color(instrument: u16) -> Color32 {
     if instrument == 0 {
         return Color32::from_rgb(0x9A, 0xA8, 0xB8);
     }
@@ -131,7 +131,7 @@ fn instrument_display_name(ins: &Instrument) -> &str {
     }
 }
 
-fn grid_palette_name(module: &Module, grid: &GridDevice, instrument: u8) -> String {
+fn grid_palette_name(module: &Module, grid: &GridDevice, instrument: u16) -> String {
     let full = module
         .instruments
         .get((instrument.saturating_sub(1)) as usize)
@@ -179,12 +179,12 @@ fn draw_grid_palette_popup(
     pal: &Palette,
     sc: f32,
 ) -> bool {
-    let Some(popup) = app.grid_palette_popup else {
+    let Some(popup) = app.grid.palette_popup else {
         return false;
     };
     let Some(grid) = module
         .grids
-        .get(app.grid_index.min(module.grids.len().saturating_sub(1)))
+        .get(app.grid.index.min(module.grids.len().saturating_sub(1)))
     else {
         return false;
     };
@@ -193,12 +193,12 @@ fn draw_grid_palette_popup(
         return false;
     }
     let mut act: Option<Action> = None;
-    let mut picked_palette: Option<u8> = None;
+    let mut picked_palette: Option<u16> = None;
     let mut hovered_idx: Option<usize> = None;
-    let sel_col = app.grid_col.min(grid.columns.len().saturating_sub(1));
-    let active = grid_dom::resolve_paint_instrument(module, grid, app.grid_paint, sel_col)
+    let sel_col = app.grid.col.min(grid.columns.len().saturating_sub(1));
+    let active = grid_dom::resolve_paint_instrument(module, grid, app.grid.paint, sel_col)
         .unwrap_or(palette[0]);
-    let off_selected = app.grid_paint_note == Some(NOTE_OFF);
+    let off_selected = app.grid.paint_note == Some(NOTE_OFF);
     let title = if off_selected {
         "SOUND PALETTE  OFF KEY-OFF".to_string()
     } else {
@@ -376,12 +376,12 @@ fn draw_grid_note_picker_popup(
     pal: &Palette,
     sc: f32,
 ) -> bool {
-    let Some(popup) = app.grid_note_picker else {
+    let Some(popup) = app.grid.note_picker else {
         return false;
     };
     let Some(grid) = module
         .grids
-        .get(app.grid_index.min(module.grids.len().saturating_sub(1)))
+        .get(app.grid.index.min(module.grids.len().saturating_sub(1)))
     else {
         return false;
     };
@@ -394,7 +394,7 @@ fn draw_grid_note_picker_popup(
     let mut act: Option<Action> = None;
     let mut hovered_note_idx: Option<usize> = None;
     let mut close_clicked = false;
-    let sel_col = app.grid_col.min(grid.columns.len().saturating_sub(1));
+    let sel_col = app.grid.col.min(grid.columns.len().saturating_sub(1));
     let root_name = JAM_ROOT_NAMES[grid.scale_root_pc() as usize];
     let scale_open = popup.scale_menu_open
         || (app.jam_scale_menu_open && app.scale_menu_anchor == Some(ScaleMenuAnchor::Grid));
@@ -581,7 +581,7 @@ fn draw_grid_note_picker_popup(
                         ui,
                         "AUTO",
                         pal,
-                        app.grid_paint_note.is_none(),
+                        app.grid.paint_note.is_none(),
                         Some(pal.lcyan),
                         None,
                         Vec2::new(46.0 * sc, bh),
@@ -595,7 +595,7 @@ fn draw_grid_note_picker_popup(
                         ui,
                         "OFF",
                         pal,
-                        app.grid_paint_note == Some(NOTE_OFF),
+                        app.grid.paint_note == Some(NOTE_OFF),
                         Some(pal.lred),
                         None,
                         Vec2::new(40.0 * sc, bh),
@@ -623,7 +623,8 @@ fn draw_grid_note_picker_popup(
             });
 
             let selected_note = app
-                .grid_paint_note
+                .grid
+                .paint_note
                 .filter(|n| (1..=96).contains(n))
                 .map(|n| module.grid_snap_note(grid, n));
             let follow_root = grid.root_note(sel_col);
@@ -638,7 +639,7 @@ fn draw_grid_note_picker_popup(
                         }
                         let note = notes[i];
                         let selected = selected_note == Some(note);
-                        let is_root = app.grid_paint_note.is_none() && note == follow_root;
+                        let is_root = app.grid.paint_note.is_none() && note == follow_root;
                         let (nr, resp) =
                             ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
                         if resp.hovered() && !scale_open {
@@ -838,12 +839,11 @@ fn draw_grid_setup(
             })
         });
 
-    let target_hint = match app.grid_target_channel {
+    let target_hint = match app.grid.target_channel {
         Some(base) if base < module.channels => "attaches (existing notes shown)",
         Some(base) if base == module.channels => "appends at end",
         Some(_) => "adds empty channels",
-        None if module.channels < MAX_CHANNELS => "auto append",
-        None => "full - choose a start",
+        None => "auto append",
     };
 
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner.shrink(8.0)));
@@ -884,6 +884,15 @@ fn draw_grid_setup(
                 .font(font_ui(fs - 0.5))
                 .color(pal.lgray),
             );
+            if let Some(err) = app.grid.setup_error.clone() {
+                for line in wrap_text(&format!("! {err}"), 96) {
+                    ui.label(
+                        egui::RichText::new(line)
+                            .font(font_ui_bold(fs - 0.5))
+                            .color(pal.lred),
+                    );
+                }
+            }
             ui.separator();
 
             // Existing GRIDs
@@ -913,7 +922,7 @@ fn draw_grid_setup(
                             ui,
                             &lbl,
                             pal,
-                            gi == app.grid_index,
+                            gi == app.grid.index,
                             Some(pal.yellow),
                             None,
                             Vec2::new(0.0, bh),
@@ -950,12 +959,8 @@ fn draw_grid_setup(
                     act = Some(Action::GridTargetPrev);
                 }
                 let (vr, _) = ui.allocate_exact_size(Vec2::new(54.0 * sc, bh), Sense::hover());
-                let target_ch = app.grid_target_channel.unwrap_or(module.channels);
-                let target_txt = if target_ch < MAX_CHANNELS {
-                    format!("CH{:02}", target_ch + 1)
-                } else {
-                    "--".to_string()
-                };
+                let target_ch = app.grid.target_channel.unwrap_or(module.channels);
+                let target_txt = format!("CH{:02}", target_ch + 1);
                 mono_box(ui.painter(), vr, &target_txt, pal.yellow, pal, mono_fs - 0.5);
                 if bevel_button(
                     ui,
@@ -975,7 +980,7 @@ fn draw_grid_setup(
                     ui,
                     "AUTO",
                     pal,
-                    app.grid_target_channel.is_none(),
+                    app.grid.target_channel.is_none(),
                     Some(pal.lcyan),
                     None,
                     Vec2::new(46.0 * sc, bh),
@@ -1352,7 +1357,7 @@ fn draw_grid_editor(
     let mut paste_cell: Option<(usize, usize, usize)> = None;
 
     let total_grids = module.grids.len();
-    let Some(grid_idx) = App::active_grid_index(module, app.grid_index) else {
+    let Some(grid_idx) = App::active_grid_index(module, app.grid.index) else {
         return false;
     };
     let grid = &module.grids[grid_idx];
@@ -1362,10 +1367,10 @@ fn draw_grid_editor(
         .map(|p| p.rows)
         .unwrap_or(DEFAULT_ROWS);
     let pages = grid_dom::page_count(rows);
-    let page = app.grid_page.min(pages - 1);
+    let page = app.grid.page.min(pages - 1);
     let col_count = grid.columns.len().max(1);
-    let sel_col = app.grid_col.min(col_count - 1);
-    let sel_row = app.grid_row.min(grid_dom::GRID_STEPS - 1);
+    let sel_col = app.grid.col.min(col_count - 1);
+    let sel_row = app.grid.row.min(grid_dom::GRID_STEPS - 1);
     let acid_col = mapped(app.theme, 0xFF8833);
     let mp_mode = app.grid_multipage_step_active(module);
     let (mp_base, mp_count) = if mp_mode {
@@ -1373,7 +1378,7 @@ fn draw_grid_editor(
     } else {
         (0, 0)
     };
-    let sel_bounds = app.grid_sel.map(|s| s.bounds());
+    let sel_bounds = app.grid.sel.map(|s| s.bounds());
 
     let sel_cell = grid_dom::read_step_data(module, grid_idx, pat_idx, sel_col, page, sel_row);
     let sel_has_fx = sel_cell.effect != 0 || sel_cell.param != 0;
@@ -1461,7 +1466,7 @@ fn draw_grid_editor(
             ui.add_space(6.0);
             let counts = if col_count > grid_dom::GRID_VISIBLE_COLS {
                 let first = app
-                    .grid_col_scroll
+                    .grid.col_scroll
                     .min(col_count.saturating_sub(grid_dom::GRID_VISIBLE_COLS))
                     + 1;
                 format!(
@@ -1524,8 +1529,8 @@ fn draw_grid_editor(
                 ui,
                 "ROOT",
                 pal,
-                app.grid_note_latch,
-                Some(if app.grid_note_latch {
+                app.grid.note_latch,
+                Some(if app.grid.note_latch {
                     pal.yellow
                 } else {
                     pal.lgray
@@ -1539,7 +1544,7 @@ fn draw_grid_editor(
                 act = Some(Action::GridColumnRoot);
             }
             let paint_note_val = app
-                .grid_paint_note
+                .grid.paint_note
                 .filter(|n| (1..=96).contains(n) || *n == NOTE_OFF)
                 .map(|n| {
                     if n == NOTE_OFF {
@@ -1562,7 +1567,7 @@ fn draw_grid_editor(
                 ui,
                 &note_label,
                 pal,
-                app.grid_note_picker.is_some(),
+                app.grid.note_picker.is_some(),
                 Some(pal.lcyan),
                 None,
                 Vec2::new(0.0, bh),
@@ -1644,7 +1649,7 @@ fn draw_grid_editor(
             let vel_shown = if sel_cell.on {
                 sel_cell.level.clamp(1, grid_dom::GRID_VEL_LEVELS)
             } else {
-                app.grid_paint_velocity.clamp(1, grid_dom::GRID_VEL_LEVELS)
+                app.grid.paint_velocity.clamp(1, grid_dom::GRID_VEL_LEVELS)
             };
             ui.label(
                 egui::RichText::new(format!("V{vel_shown}"))
@@ -1658,7 +1663,7 @@ fn draw_grid_editor(
             }
 
             let paint_ins =
-                grid_dom::resolve_paint_instrument(module, grid, app.grid_paint, sel_col)
+                grid_dom::resolve_paint_instrument(module, grid, app.grid.paint, sel_col)
                     .unwrap_or(1);
             let paint_name = module
                 .instruments
@@ -1771,7 +1776,7 @@ fn draw_grid_editor(
                     let ch = grid.channel_for_column(sel_col);
                     let ins = grid.columns.get(sel_col).copied().unwrap_or(1);
                     let root_note = grid.notes.get(sel_col).copied().unwrap_or(49).clamp(1, 96);
-                    let vel_lvl = app.grid_paint_velocity;
+                    let vel_lvl = app.grid.paint_velocity;
                     let before_mod = eng.module.clone();
                     let changed = {
                         let mut e = app.lock();
@@ -1883,12 +1888,12 @@ fn draw_grid_editor(
             ui.allocate_exact_size(Vec2::new(ui.available_width(), grid_avail_h), Sense::hover());
         let mut g_ui = ui.new_child(egui::UiBuilder::new().max_rect(g_outer));
 
-        // Sync horizontal scroll with app.grid_col_scroll when mutated externally.
+        // Sync horizontal scroll with app.grid.col_scroll when mutated externally.
         let max_col_scroll = col_count.saturating_sub(grid_dom::GRID_VISIBLE_COLS);
         let sync_id = egui::Id::new("lt_grid_col_scroll_sync");
         let prev_col_scroll = g_ui.ctx().data(|d| d.get_temp::<usize>(sync_id));
-        let force_scroll_x = (!mp_mode && prev_col_scroll != Some(app.grid_col_scroll))
-            .then_some(app.grid_col_scroll.min(max_col_scroll) as f32 * col_w);
+        let force_scroll_x = (!mp_mode && prev_col_scroll != Some(app.grid.col_scroll))
+            .then_some(app.grid.col_scroll.min(max_col_scroll) as f32 * col_w);
 
         let mut sa = egui::ScrollArea::horizontal()
             .id_salt("lt_grid_step_scroll")
@@ -2053,9 +2058,9 @@ fn draw_grid_editor(
                     } else {
                         let solo_status = {
                             let mut e = app.lock();
-                            let ch_count = e.module.channels.min(MAX_CHANNELS);
+                            let ch_count = e.module.channels;
                             if ch_idx < ch_count {
-                                let already_sole = e.solo[ch_idx]
+                                let already_sole = e.channel_soloed(ch_idx)
                                     && e.solo
                                         .iter()
                                         .take(ch_count)
@@ -2452,20 +2457,20 @@ fn draw_grid_editor(
                     // Pointer interactions: Shift+drag block select, click empty to paint, click lit to select, drag lit to scrub velocity.
                     if valid && resp.drag_started() {
                         if shift_down {
-                            let (anchor_col, anchor_row) = match app.grid_sel {
+                            let (anchor_col, anchor_row) = match app.grid.sel {
                                 Some(sel) if vc.page == page => (sel.anchor_col, sel.anchor_row),
                                 _ => (vc.col, step),
                             };
-                            app.grid_page = vc.page;
-                            app.grid_col = vc.col;
-                            app.grid_row = step;
-                            app.grid_sel = Some(GridSelection {
+                            app.grid.page = vc.page;
+                            app.grid.col = vc.col;
+                            app.grid.row = step;
+                            app.grid.sel = Some(GridSelection {
                                 anchor_col,
                                 anchor_row,
                                 col: vc.col,
                                 row: step,
                             });
-                            app.grid_drag_active = true;
+                            app.grid.drag_active = true;
                             ui.ctx()
                                 .data_mut(|d| d.insert_temp(egui::Id::new(DRAG_SEL_ID), true));
                             dirty = true;
@@ -2496,9 +2501,9 @@ fn draw_grid_editor(
                                     delta,
                                 ) > 0;
                             }
-                            app.grid_page = vc.page;
-                            app.grid_col = vc.col;
-                            app.grid_row = step;
+                            app.grid.page = vc.page;
+                            app.grid.col = vc.col;
+                            app.grid.row = step;
                             if changed {
                                 app.set_status(format!(
                                     "GRID step velocity {level}/{} (volume {:02X})",
@@ -2525,41 +2530,41 @@ fn draw_grid_editor(
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                             dirty = true;
                         } else {
-                            app.grid_page = vc.page;
+                            app.grid.page = vc.page;
                             app.grid_begin_paint_drag(vc.col, step);
                             dirty = true;
                         }
                     } else if valid && resp.clicked() {
                         if shift_down {
-                            let (anchor_col, anchor_row) = match app.grid_sel {
+                            let (anchor_col, anchor_row) = match app.grid.sel {
                                 Some(sel) if vc.page == page => (sel.anchor_col, sel.anchor_row),
                                 _ => (vc.col, step),
                             };
-                            app.grid_page = vc.page;
-                            app.grid_col = vc.col;
-                            app.grid_row = step;
-                            app.grid_sel = Some(GridSelection {
+                            app.grid.page = vc.page;
+                            app.grid.col = vc.col;
+                            app.grid.row = step;
+                            app.grid.sel = Some(GridSelection {
                                 anchor_col,
                                 anchor_row,
                                 col: vc.col,
                                 row: step,
                             });
                             dirty = true;
-                        } else if app.grid_sel.is_some() && app.grid_clip.is_some() {
+                        } else if app.grid.sel.is_some() && app.grid.clip.is_some() {
                             paste_cell = Some((vc.page, vc.col, step));
                         } else if on {
                             // Select lit cells on click so the bottom inspector focuses them;
                             // delete with Delete / Backspace (or CLR STEP).
-                            if app.grid_sel.is_some() {
-                                app.grid_sel = None;
+                            if app.grid.sel.is_some() {
+                                app.grid.sel = None;
                             }
-                            app.grid_page = vc.page;
-                            app.grid_col = vc.col;
-                            app.grid_row = step;
+                            app.grid.page = vc.page;
+                            app.grid.col = vc.col;
+                            app.grid.row = step;
                             dirty = true;
                         } else {
-                            if app.grid_sel.is_some() {
-                                app.grid_sel = None;
+                            if app.grid.sel.is_some() {
+                                app.grid.sel = None;
                             }
                             act = Some(if mp_mode {
                                 Action::GridStepPage(vc.page, vc.col, step)
@@ -2568,9 +2573,9 @@ fn draw_grid_editor(
                             });
                         }
                     } else if valid && resp.secondary_clicked() {
-                        app.grid_page = vc.page;
-                        app.grid_col = vc.col;
-                        app.grid_row = step;
+                        app.grid.page = vc.page;
+                        app.grid.col = vc.col;
+                        app.grid.row = step;
                         let pos = resp.interact_pointer_pos().unwrap_or(cr.right_top());
                         ui.ctx()
                             .data_mut(|d| d.insert_temp(egui::Id::new(PALETTE_POS_ID), pos));
@@ -2585,9 +2590,9 @@ fn draw_grid_editor(
                         let sy = ui.input(|i| i.smooth_scroll_delta.y);
                         let steps = scroll_wheel_steps(ui, ("grid_vel_wheel", vc.page, vc.col, step), sy);
                         if steps != 0 {
-                            app.grid_page = vc.page;
-                            app.grid_col = vc.col;
-                            app.grid_row = step;
+                            app.grid.page = vc.page;
+                            app.grid.col = vc.col;
+                            app.grid.row = step;
                             app.grid_adjust_velocity(if steps > 0 { 1 } else { -1 });
                             dirty = true;
                         }
@@ -2682,25 +2687,25 @@ fn draw_grid_editor(
             } else {
                 ui.ctx().data_mut(|d| d.insert_temp(vel_drag_id, vd));
             }
-        } else if app.grid_drag_active && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(DRAG_SEL_ID))).unwrap_or(false) {
+        } else if app.grid.drag_active && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(DRAG_SEL_ID))).unwrap_or(false) {
             if let Some((hpage, hcol, hstep)) = hovered_cell {
-                if hpage == app.grid_page {
-                    if let Some(sel) = app.grid_sel.as_mut() {
+                if hpage == app.grid.page {
+                    if let Some(sel) = app.grid.sel.as_mut() {
                         if sel.col != hcol || sel.row != hstep {
                             sel.col = hcol;
                             sel.row = hstep;
-                            app.grid_col = hcol;
-                            app.grid_row = hstep;
+                            app.grid.col = hcol;
+                            app.grid.row = hstep;
                             dirty = true;
                         }
                     }
                 }
             }
             if primary_released {
-                app.grid_drag_active = false;
+                app.grid.drag_active = false;
                 ui.ctx()
                     .data_mut(|d| d.remove_temp::<bool>(egui::Id::new(DRAG_SEL_ID)));
-                if let Some(sel) = app.grid_sel {
+                if let Some(sel) = app.grid.sel {
                     let (c0, c1, r0, r1) = sel.bounds();
                     app.set_status(format!(
                         "Selected {} cols x {} steps GRID block (Ctrl+C copy, Ctrl+X cut, click to paste)",
@@ -2710,9 +2715,9 @@ fn draw_grid_editor(
                 }
                 dirty = true;
             }
-        } else if app.grid_paint_drag {
+        } else if app.grid.paint_drag {
             if let Some((hpage, hcol, hstep)) = hovered_cell {
-                app.grid_page = hpage;
+                app.grid.page = hpage;
                 app.grid_drag_paint_to(hcol, hstep);
                 dirty = true;
             }
@@ -2722,23 +2727,23 @@ fn draw_grid_editor(
             }
         }
 
-        // Sync app.grid_col_scroll back when the user scrolls horizontally directly.
+        // Sync app.grid.col_scroll back when the user scrolls horizontally directly.
         if !mp_mode {
             if force_scroll_x.is_none() {
                 let scrolled_col =
                     ((scroll_out.state.offset.x / col_w.max(1.0)).round() as usize).min(max_col_scroll);
-                app.grid_col_scroll = scrolled_col;
+                app.grid.col_scroll = scrolled_col;
             }
             ui.ctx()
-                .data_mut(|d| d.insert_temp(sync_id, app.grid_col_scroll));
+                .data_mut(|d| d.insert_temp(sync_id, app.grid.col_scroll));
         }
 
         // Mouse wheel over step editor: plain = page step, Shift = column scroll.
         if ui.rect_contains_pointer(g_outer)
             && app.dialog.is_none()
-            && app.context_help.is_none()
-            && app.grid_palette_popup.is_none()
-            && app.grid_note_picker.is_none()
+            && app.help.overlay.is_none()
+            && app.grid.palette_popup.is_none()
+            && app.grid.note_picker.is_none()
         {
             let (sy, shift, ctrl) = ui.input(|i| {
                 (
@@ -3312,7 +3317,7 @@ fn draw_grid_editor(
             });
 
         // Floating FX Picker popup anchored above the Step Inspector FX box.
-        if fx_popup_open && app.dialog.is_none() && app.context_help.is_none() {
+        if fx_popup_open && app.dialog.is_none() && app.help.overlay.is_none() {
             let win = ui.ctx().screen_rect();
             let pop_w = (368.0 * sc).min((win.width() - 24.0).max(220.0)).round();
             let list_max_h = (252.0 * sc).min((win.height() - 120.0).max(120.0)).round();
@@ -3618,9 +3623,9 @@ fn draw_grid_editor(
             };
             format!("STEP {hr:02X} · PG {} · CH{ch_n:02} · {nstr} · {vstr} · {fstr}", hp + 1)
         });
-        let hint_line1 = if app.grid_sel.is_some() && app.grid_clip.is_some() {
+        let hint_line1 = if app.grid.sel.is_some() && app.grid.clip.is_some() {
             "CLIPBOARD PASTE MODE - click places the copied block - Esc exits"
-        } else if app.grid_note_latch {
+        } else if app.grid.note_latch {
             "ROOT LATCH - press a piano key to set this column's root - Esc cancels"
         } else if let Some(ref hs) = hover_status {
             hs.as_str()
@@ -3630,7 +3635,7 @@ fn draw_grid_editor(
         ui.label(
             egui::RichText::new(hint_line1)
                 .font(font_ui((fs - 1.5).max(8.5)))
-                .color(if (app.grid_sel.is_some() && app.grid_clip.is_some()) || app.grid_note_latch {
+                .color(if (app.grid.sel.is_some() && app.grid.clip.is_some()) || app.grid.note_latch {
                     pal.yellow
                 } else if hover_status.is_some() {
                     pal.lcyan
@@ -3648,12 +3653,12 @@ fn draw_grid_editor(
     });
 
     if let Some((pg, c, r)) = erase_cell {
-        app.grid_page = pg;
+        app.grid.page = pg;
         app.grid_clear_step_at(c, r);
         dirty = true;
     }
     if let Some((pg, c, r)) = paste_cell {
-        app.grid_page = pg;
+        app.grid.page = pg;
         app.grid_paste_at(c, r);
         dirty = true;
     }
@@ -3694,7 +3699,7 @@ fn draw_grid_acid(
     let mut lock_change: Option<(usize, Option<u8>)> = None;
 
     let total_grids = module.grids.len();
-    let Some(grid_idx) = App::active_grid_index(module, app.grid_index) else {
+    let Some(grid_idx) = App::active_grid_index(module, app.grid.index) else {
         return false;
     };
     let grid = &module.grids[grid_idx];
@@ -3709,7 +3714,7 @@ fn draw_grid_acid(
         .map(|p| p.rows)
         .unwrap_or(DEFAULT_ROWS);
     let pages = grid_dom::page_count(rows);
-    let page = app.grid_page.min(pages - 1);
+    let page = app.grid.page.min(pages - 1);
     let acid_col = mapped(app.theme, 0xFF8833);
     let acid_info = grid_dom::acid_instrument_patch(module, ins_num);
     let patch = acid_info.map(|(_, p)| p).unwrap_or_default();
@@ -3723,7 +3728,7 @@ fn draw_grid_acid(
         .map(|s| s.name.as_str())
         .unwrap_or("");
     let preset_lookup =
-        crate::preset_store::acid_preset_lookup(&patch, acid_layer_name, &app.acid_presets);
+        crate::preset_store::acid_preset_lookup(&patch, acid_layer_name, &app.grid.acid_presets);
 
     let fs = (11.5 * sc).clamp(10.0, 14.0);
     let mono_fs = (11.2 * sc).clamp(9.8, 13.8);
@@ -3958,7 +3963,7 @@ fn draw_grid_acid(
                 ui,
                 &scale_lbl,
                 pal,
-                app.grid_note_picker.is_some(),
+                app.grid.note_picker.is_some(),
                 Some(pal.lcyan),
                 None,
                 Vec2::new(0.0, bh),
@@ -4355,7 +4360,7 @@ fn draw_grid_acid(
         } else {
             None
         };
-        let lock_res = app.grid_acid_lock_mode;
+        let lock_res = app.grid.acid_lock_mode;
         let row_heights = [
             (18.0 * sc).round(),
             (22.0 * sc).round(),
@@ -4451,7 +4456,7 @@ fn draw_grid_acid(
                 let cr = Rect::from_min_size(Pos2::new(sx, ry), Vec2::new(step_w - 2.0, lh));
                 let pat_row = grid_dom::step_row(page, step);
                 let valid = pat_row < rows;
-                let is_cursor = step == app.grid_row;
+                let is_cursor = step == app.grid.row;
                 let is_play = valid && play_step == Some(step);
                 let sdata =
                     grid_dom::read_acid_step(module, grid_idx, pat_idx, col_idx, page, step);
@@ -4601,7 +4606,7 @@ fn draw_grid_acid(
                                     (start_y, start_note, start_note, eng.module.clone()),
                                 );
                             });
-                            app.grid_row = step;
+                            app.grid.row = step;
                         }
                         if valid && resp.dragged() {
                             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -4649,7 +4654,7 @@ fn draw_grid_acid(
                                 }
                             }
                         } else if valid && resp.clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             app.grid_acid_step_note(
                                 step,
                                 if ui.input(|i| i.modifiers.shift) {
@@ -4660,7 +4665,7 @@ fn draw_grid_acid(
                             );
                             dirty = true;
                         } else if valid && resp.secondary_clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             app.grid_acid_set_gate_off(step);
                             dirty = true;
                         }
@@ -4668,7 +4673,7 @@ fn draw_grid_acid(
                             let sy = ui.input(|i| i.smooth_scroll_delta.y);
                             let steps = scroll_wheel_steps(ui, ("acid_note_wheel", step), sy);
                             if steps != 0 {
-                                app.grid_row = step;
+                                app.grid.row = step;
                                 app.grid_acid_step_note(step, if steps > 0 { 1 } else { -1 });
                                 dirty = true;
                             }
@@ -4722,7 +4727,7 @@ fn draw_grid_acid(
                             oct_fg,
                         );
                         if valid && resp.clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             act = Some(Action::GridAcidCycleOctave(step));
                         }
                     }
@@ -4773,10 +4778,10 @@ fn draw_grid_acid(
                             },
                         );
                         if valid && resp.clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             act = Some(Action::GridAcidCycleGate(step));
                         } else if valid && resp.secondary_clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             app.grid_acid_set_gate_off(step);
                             dirty = true;
                         }
@@ -4818,7 +4823,7 @@ fn draw_grid_acid(
                             );
                         }
                         if valid && resp.clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             act = Some(Action::GridAcidToggleAccent(step));
                         }
                     }
@@ -4859,7 +4864,7 @@ fn draw_grid_acid(
                             );
                         }
                         if valid && resp.clicked() {
-                            app.grid_row = step;
+                            app.grid.row = step;
                             act = Some(Action::GridAcidToggleSlide(step));
                         }
                     }
@@ -4949,7 +4954,7 @@ fn draw_grid_acid(
                         }
                         if valid && (resp.clicked() || resp.dragged()) {
                             if let Some(pos) = resp.interact_pointer_pos() {
-                                app.grid_row = step;
+                                app.grid.row = step;
                                 let f = (1.0 - (pos.y - cr.min.y) / cr.height().max(1.0))
                                     .clamp(0.0, 1.0);
                                 let v = (f * 100.0).round() as u8;
@@ -5084,7 +5089,7 @@ fn draw_grid_acid(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ColumnInstrumentSummary {
     /// Dominant instrument on this page (or `default_ins` when the column has no note steps).
-    dominant: u8,
+    dominant: u16,
     /// Distinct instruments used by lit note steps on this page (`0` = empty).
     distinct: usize,
 }
@@ -5097,9 +5102,9 @@ fn summarize_column_instruments(
     col: usize,
     page: usize,
     rows: usize,
-    default_ins: u8,
+    default_ins: u16,
 ) -> ColumnInstrumentSummary {
-    let mut counts: Vec<(u8, usize)> = Vec::new();
+    let mut counts: Vec<(u16, usize)> = Vec::new();
     for step in 0..grid_dom::GRID_STEPS {
         if grid_dom::step_row(page, step) >= rows {
             continue;
@@ -5149,7 +5154,7 @@ mod header_summary_tests {
         m
     }
 
-    fn put_note(m: &mut Module, row: usize, ch: usize, note: u8, ins: u8) {
+    fn put_note(m: &mut Module, row: usize, ch: usize, note: u8, ins: u16) {
         m.patterns[0].set(
             row,
             ch,
