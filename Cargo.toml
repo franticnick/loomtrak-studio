@@ -24,7 +24,7 @@ path = "src/lib.rs"
 ab_glyph = "0.2.33"
 claxon = "0.4.3"
 cpal = "0.18.2"
-eframe = { version = "0.29.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 egui = "0.29.1"
 midir = "0.11.2"
 sori-mp3-dec = "0.1.2"
