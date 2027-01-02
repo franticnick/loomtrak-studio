@@ -35,9 +35,10 @@ use super::theme::{
 use super::widgets::{
     bevel_button, draw_amp_contour_preview, draw_beat_leds, draw_bevel, draw_env_preview,
     draw_icon, draw_instrument_waveform_preview, draw_led_slit, draw_model_preview,
-    draw_scope_ring, draw_spectrum_bars, draw_theme_texture, draw_triangle_down,
-    draw_triangle_right, draw_triangle_up, draw_vu_bar_ex, icon_button, mixer_bar, mono_box,
-    panel_frame, peak_hold_step, popup_backdrop, popup_menu, scroll_wheel_steps, VectorIcon,
+    draw_override_star, draw_scope_ring, draw_spectrum_bars, draw_theme_texture,
+    draw_triangle_down, draw_triangle_right, draw_triangle_up, draw_vu_bar_ex, icon_button,
+    mixer_bar, mono_box, panel_frame, peak_hold_step, popup_backdrop, popup_menu,
+    scroll_wheel_steps, VectorIcon,
 };
 
 fn deck_collapsed_key() -> egui::Id {
@@ -272,15 +273,6 @@ fn set_instrument_drag_status_for_shell(
     app.set_status(msg);
 }
 
-fn audio_db_short(db: f32) -> String {
-    let s = if db <= -99.0 {
-        "-inf".to_string()
-    } else {
-        format!("{db:.0}")
-    };
-    format!("{s:>4}")
-}
-
 fn audio_peak_color(eng: &Engine, db: f32, pal: &Palette) -> Color32 {
     if db <= -99.0 {
         pal.dgray
@@ -290,22 +282,6 @@ fn audio_peak_color(eng: &Engine, db: f32, pal: &Palette) -> Color32 {
         pal.yellow
     } else {
         pal.lgreen
-    }
-}
-
-fn audio_count_short(n: u64) -> String {
-    if n < 10_000 {
-        format!("{n}")
-    } else if n < 1_000_000 {
-        let k = (n / 1_000).min(999);
-        let rounded = if k < 100 {
-            ((k + 2) / 5) * 5
-        } else {
-            (((k + 5) / 10) * 10).min(999)
-        };
-        format!("{rounded}k")
-    } else {
-        format!("{}M", (n / 1_000_000).min(999))
     }
 }
 
@@ -857,7 +833,13 @@ fn draw_top_bar(
                 );
                 (g.size().x + 12.0).max(*min_w)
             }
-            RightItem::PanelToggle { .. } => (btn_h + 4.0).round(),
+            RightItem::PanelToggle { is_deck, .. } => {
+                let lbl = if *is_deck { "DECK" } else { "PANEL" };
+                let g =
+                    ui.painter()
+                        .layout_no_wrap(lbl.to_string(), font_ui_bold(fs - 1.0), pal.white);
+                g.size().x + 32.0 * sc
+            }
         };
         let br = Rect::from_min_size(Pos2::new(rx - w, cy - btn_h * 0.5), Vec2::new(w, btn_h));
         right_rects.push((br, item));
@@ -1292,12 +1274,44 @@ fn draw_top_bar(
                 hint,
                 is_deck,
             } => {
-                let fg = if active {
-                    Some(pal.yellow)
+                let label = if is_deck { "DECK" } else { "PANEL" };
+                let fg = if active { pal.lcyan } else { pal.lgray };
+                let resp = bui.interact(
+                    br,
+                    bui.scope_id().with(("top_panel_toggle", is_deck)),
+                    Sense::click(),
+                );
+                let bg = if active {
+                    mix(
+                        pal.btn_bg,
+                        pal.lcyan,
+                        if pal.is_light { 0.14 } else { 0.20 },
+                    )
+                } else if resp.hovered() {
+                    pal.btn_bg_hover
                 } else {
-                    Some(pal.lgray)
+                    pal.btn_bg
                 };
-                let resp = icon_button(&mut bui, icon, pal, active, fg, None, br.size());
+                let border = if active { pal.lcyan } else { pal.panel_line };
+                let p = bui.painter();
+                p.rect_filled(br, 0.0, bg);
+                draw_bevel(p, br, pal.btn_hi, pal.btn_lo);
+                p.rect_stroke(
+                    br,
+                    0.0,
+                    Stroke::new(1.0_f32, border),
+                    egui::StrokeKind::Inside,
+                );
+                let icon_sz = (br.height() * 0.54).clamp(8.0, 11.0 * sc);
+                let tg = p.layout_no_wrap(label.to_string(), font_ui_bold(fs - 1.0), fg);
+                let total_w = icon_sz + 4.0 + tg.size().x;
+                let start_x = br.center().x - total_w * 0.5;
+                draw_icon(p, Pos2::new(start_x + icon_sz * 0.5, cy), icon_sz, icon, fg);
+                p.galley(
+                    Pos2::new(start_x + icon_sz + 4.0, cy - tg.size().y * 0.5),
+                    tg,
+                    fg,
+                );
                 if resp.hovered() {
                     app.hover_hint = Some(hint.to_string());
                     app.hover_action = None;
@@ -1495,9 +1509,55 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         Some(_) => ("(unnamed)", pal.dgray),
         None => ("(empty)", pal.dgray),
     };
+    // Model tag badge on the right of the INS row (SMP / L3 / SID / SYN / ST / DRM / FX).
+    let model_tag = match ins {
+        Some(i) if i.sid.is_some() => Some(("SID", pal.lcyan)),
+        Some(i) => i
+            .samples
+            .iter()
+            .find_map(|s| s.generator.as_deref().map(|g| g.model))
+            .map(|m| match m {
+                crate::synth::SoundModel::Acid => ("L3", mapped(app.theme, 0xFF8833)),
+                crate::synth::SoundModel::Sid => ("SID", pal.lcyan),
+                crate::synth::SoundModel::Studio => ("ST", mapped(app.theme, 0x55E6FF)),
+                crate::synth::SoundModel::Synth => ("SYN", pal.lgreen),
+                crate::synth::SoundModel::Drum => ("DRM", mapped(app.theme, 0xFFAA55)),
+                crate::synth::SoundModel::Fx => ("FX", pal.yellow),
+            })
+            .or(Some(("SMP", pal.lgray))),
+        None => None,
+    };
+    let tag_right = inner.max.x - 4.0;
+    let ins_name_right = if let Some((mtxt, mcol)) = model_tag {
+        let tg = ip_clip.layout_no_wrap(mtxt.to_string(), font_ui_bold((fs - 1.5).max(8.0)), mcol);
+        let tw = tg.size().x + 9.0;
+        let tr = Rect::from_min_size(
+            Pos2::new(tag_right - tw, y0 + 2.0),
+            Vec2::new(tw, row_h - 4.0),
+        );
+        ip_clip.rect_filled(
+            tr,
+            0.0,
+            mix(pal.scope_bg, mcol, if pal.is_light { 0.10 } else { 0.16 }),
+        );
+        ip_clip.rect_stroke(
+            tr,
+            0.0,
+            Stroke::new(1.0_f32, mix(pal.panel_line, mcol, 0.45)),
+            egui::StrokeKind::Inside,
+        );
+        ip_clip.galley(
+            Pos2::new(tr.min.x + 4.5, tr.center().y - tg.size().y * 0.5),
+            tg,
+            mcol,
+        );
+        tr.min.x - 5.0
+    } else {
+        tag_right
+    };
     let ins_name_clip = Rect::from_min_max(
         Pos2::new(r_next.max.x + 6.0, y0),
-        Pos2::new((inner.max.x - 4.0).max(r_next.max.x + 8.0), y0 + row_h),
+        Pos2::new(ins_name_right.max(r_next.max.x + 8.0), y0 + row_h),
     );
     ui.painter().with_clip_rect(ins_name_clip).text(
         Pos2::new(ins_name_clip.min.x, y0 + row_h * 0.5),
@@ -1615,28 +1675,119 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     let y2 = y1 + row_h + 2.0;
     let ip_clip = ui.painter().with_clip_rect(inner);
     if let Some(s) = smp {
-        let loop_txt = match s.loop_type {
-            LoopType::None => "OFF".to_string(),
-            LoopType::Forward => format!("F{:04X}+{:04X}", s.loop_start, s.loop_length),
-            LoopType::PingPong => format!("P{:04X}+{:04X}", s.loop_start, s.loop_length),
+        // Human-readable parameter chips instead of `VOL64 FIN00h PAN128 REL0` lines.
+        let pan_lbl = if s.panning == 128 {
+            "C".to_string()
+        } else if s.panning < 128 {
+            format!("L{}", (128 - s.panning as i32) * 100 / 128)
+        } else {
+            format!("R{}", (s.panning as i32 - 128) * 100 / 128)
         };
-        ip_clip.text(
-            Pos2::new(lx, y2),
-            Align2::LEFT_TOP,
-            format!(
-                "VOL{}  FIN{:02X}h  PAN{}  REL{}",
-                s.volume, s.finetune as u8, s.panning, s.rel_note
-            ),
-            font_mono(mono_fs - 1.0),
-            pal.lgray,
+        let loop_short = match s.loop_type {
+            LoopType::None => "OFF",
+            LoopType::Forward => "FWD",
+            LoopType::PingPong => "P-P",
+        };
+        let chip_texts = [
+            format!("Vol {}", s.volume),
+            format!("Pan {pan_lbl}"),
+            format!("Rel {:+}", s.rel_note),
+            format!("Loop {loop_short}"),
+        ];
+        let cfont = font_ui_bold((fs - 2.0).max(8.0));
+        let cws: Vec<f32> = chip_texts
+            .iter()
+            .map(|t| {
+                ip_clip
+                    .layout_no_wrap(t.clone(), cfont.clone(), pal.white)
+                    .size()
+                    .x
+                    + 9.0
+            })
+            .collect();
+        let avail_cw = inner.max.x - 4.0 - lx;
+        let one_row_w: f32 = cws.iter().sum::<f32>() + 3.0 * 4.0;
+        if one_row_w <= avail_cw {
+            let ch = (mono_fs + 4.0).clamp(14.0, 19.0);
+            let mut cx = lx;
+            let cy = y2 + (mono_fs + 2.0) * 0.5;
+            for (t, &w) in chip_texts.iter().zip(cws.iter()) {
+                let cr = Rect::from_min_size(Pos2::new(cx, cy - ch * 0.5), Vec2::new(w, ch));
+                ip_clip.rect_filled(cr, 0.0, pal.scope_bg);
+                ip_clip.rect_stroke(
+                    cr,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line_dim),
+                    egui::StrokeKind::Inside,
+                );
+                ip_clip.text(
+                    cr.center(),
+                    Align2::CENTER_CENTER,
+                    t.as_str(),
+                    cfont.clone(),
+                    pal.white,
+                );
+                cx += w + 4.0;
+            }
+        } else {
+            // Narrow instrument panel: two tidy rows of two chips each.
+            let row_gap = 3.0;
+            let ch = ((mono_fs + 4.0) * 0.5).clamp(12.0, 17.0);
+            for (i, t) in chip_texts.iter().enumerate() {
+                let (col_i, row_i) = (i % 2, i / 2);
+                let w0 = cws[2 * row_i].min(avail_cw * 0.48);
+                let w1 = cws[2 * row_i + 1].min(avail_cw * 0.48);
+                let w = if col_i == 0 { w0 } else { w1 };
+                let cx = lx + col_i as f32 * (avail_cw * 0.5 + 2.0);
+                let cyy = y2 + row_i as f32 * (ch + row_gap) + ch * 0.5;
+                let cr = Rect::from_min_size(Pos2::new(cx, cyy - ch * 0.5), Vec2::new(w, ch));
+                ip_clip.rect_filled(cr, 0.0, pal.scope_bg);
+                ip_clip.rect_stroke(
+                    cr,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line_dim),
+                    egui::StrokeKind::Inside,
+                );
+                let ct = if t.len() > 8 {
+                    take_chars(t, 8)
+                } else {
+                    t.clone()
+                };
+                ip_clip.text(
+                    cr.center(),
+                    Align2::CENTER_CENTER,
+                    ct,
+                    cfont.clone(),
+                    pal.white,
+                );
+            }
+        }
+        // Hover on the chip band reveals the full hex parameters and loop range.
+        let band_r = Rect::from_min_size(
+            Pos2::new(lx, y2 - 1.0),
+            Vec2::new(avail_cw, (mono_fs + 2.0) * 2.0),
         );
-        ip_clip.text(
-            Pos2::new(lx, y2 + mono_fs + 1.0),
-            Align2::LEFT_TOP,
-            format!("LEN {:5}  LOOP {}", s.frames(), loop_txt),
-            font_mono(mono_fs - 1.0),
-            pal.lgray,
+        let band_resp = ui.interact(
+            band_r,
+            ui.scope_id().with(("ins_param_chips", ins_num)),
+            Sense::hover(),
         );
+        if band_resp.hovered() {
+            let loop_detail = match s.loop_type {
+                LoopType::None => "OFF".to_string(),
+                LoopType::Forward => format!("F{:04X}+{:04X}", s.loop_start, s.loop_length),
+                LoopType::PingPong => format!("P{:04X}+{:04X}", s.loop_start, s.loop_length),
+            };
+            app.hover_hint = Some(format!(
+                "VOL{} FIN{:02X}h PAN{} REL{} · LEN {} LOOP {}",
+                s.volume,
+                s.finetune as u8,
+                s.panning,
+                s.rel_note,
+                s.frames(),
+                loop_detail
+            ));
+        }
     } else {
         ip_clip.text(
             Pos2::new(lx, y2),
@@ -1736,8 +1887,8 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         );
     }
 
-    // ── MODULE panel ────────────────────────────────────────────────────
-    let minner = panel_frame(ui, mod_rect, "MODULE", pal.yellow, pal, header_h);
+    // ── POSITION panel (order/pattern/row + octave/BPM/speed readouts) ─────
+    let minner = panel_frame(ui, mod_rect, "POSITION", pal.yellow, pal, header_h);
     let pm = ui.painter().with_clip_rect(minner);
     let mx = minner.min.x + 6.0;
     let my = minner.min.y + 4.0;
@@ -1796,7 +1947,10 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
     pm.text(
         Pos2::new(mx, my + line_h),
         Align2::LEFT_TOP,
-        format!("ROW {disp_row:02X}/{disp_rows:02X} SPD {speed:02X} BPM {bpm:03}"),
+        format!(
+            "ROW {disp_row:02X}/{disp_rows:02X} OCT {} BPM {bpm:03}",
+            app.octave
+        ),
         font_mono(mono_fs - 0.5),
         if beat1_pulse { pal.yellow } else { pal.white },
     );
@@ -1804,9 +1958,8 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         Pos2::new(mx, my + line_h * 2.0),
         Align2::LEFT_TOP,
         format!(
-            "CH {:02X} GVOL {gvol:02X}  {}",
-            module.channels,
-            if module.linear() { "LINEAR" } else { "AMIGA" }
+            "SPD {speed:02X}  CH {:02X}  GVOL {gvol:02X}",
+            module.channels
         ),
         font_mono(mono_fs - 0.5),
         pal.lcyan,
@@ -2333,25 +2486,32 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                     };
                     let lane_pat = module.pattern_at(lane_pat_idx);
                     let mut note_count = 0usize;
-                    let mut buckets = [false; 4];
                     let total_rows = lane_pat.map(|pt| pt.rows.max(1)).unwrap_or(1);
                     if let Some(pt) = lane_pat {
                         for row in 0..pt.rows {
                             let cell = pt.get(row, ch, total_ch);
                             if cell.note > 0 && cell.note < NOTE_OFF {
                                 note_count += 1;
-                                let bi = (row * 4 / pt.rows.max(1)).min(3);
-                                buckets[bi] = true;
                             }
                         }
                     }
 
+                    let cell_p = p.with_clip_rect(cell_r.shrink2(Vec2::new(1.0, 0.0)));
+                    let stamp = format!("P{lane_pat_idx:02X}");
+                    let sfont = font_mono((mono_fs - 3.5).max(7.5));
                     if note_count == 0 && !is_override {
-                        // Quiet empty slot — zero repeated text noise.
-                        p.rect_filled(
+                        // Quiet slot still labels its pattern ID so the song map reads at a glance.
+                        cell_p.rect_filled(
                             cell_r,
                             0.0,
                             mix(row_bg, pal.scope_bg, if pal.is_light { 0.45 } else { 0.35 }),
+                        );
+                        cell_p.text(
+                            cell_r.center(),
+                            Align2::CENTER_CENTER,
+                            &stamp,
+                            sfont,
+                            pal.dgray,
                         );
                     } else {
                         let base_col = ch_voice_col(lane_pat, ch)
@@ -2365,45 +2525,39 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                                 0.0
                             };
                         let bg_mix = (0.14 + density * 0.24 + vu_boost).clamp(0.14, 0.65);
-                        p.rect_filled(cell_r, 0.0, mix(row_bg, base_col, bg_mix));
+                        cell_p.rect_filled(cell_r, 0.0, mix(row_bg, base_col, bg_mix));
                         if is_override {
+                            let amber = mapped(app.theme, 0xFFAA55);
                             p.rect_stroke(
                                 cell_r,
                                 0.0,
-                                Stroke::new(1.0_f32, base_col),
+                                Stroke::new(1.25_f32, amber),
                                 egui::StrokeKind::Inside,
                             );
-                            p.text(
-                                cell_r.center(),
-                                Align2::CENTER_CENTER,
-                                format!("P{lane_pat_idx:02X}*"),
-                                font_mono((mono_fs - 3.2).max(7.0)),
+                            let tg = cell_p.layout_no_wrap(stamp, sfont, pal.white);
+                            let star_gap = (8.0 * sc).round();
+                            let total_w = star_gap + tg.size().x;
+                            let sx = cell_r.center().x - total_w * 0.5;
+                            draw_override_star(
+                                &cell_p,
+                                Pos2::new(sx + star_gap * 0.38, cell_r.center().y),
+                                (5.6 * sc).round(),
+                                amber,
+                            );
+                            cell_p.galley(
+                                Pos2::new(sx + star_gap, cell_r.center().y - tg.size().y * 0.5),
+                                tg,
                                 pal.white,
                             );
                         } else {
-                            // Mini 4-step trigger silhouette bar inside active cell.
-                            let pad = 2.0_f32;
-                            let bw = ((cell_r.width() - pad * 2.0 - 3.0) / 4.0).max(1.5);
-                            let bh_max = (cell_r.height() - 3.0).max(2.0);
-                            let bar_h = (bh_max * (0.45 + 0.55 * density)).round().max(2.0);
-                            let by = cell_r.max.y - 1.5 - bar_h;
-                            for (bi, &lit) in buckets.iter().enumerate() {
-                                if lit {
-                                    let bx = cell_r.min.x + pad + bi as f32 * (bw + 1.0);
-                                    p.rect_filled(
-                                        Rect::from_min_size(
-                                            Pos2::new(bx, by),
-                                            Vec2::new(bw, bar_h),
-                                        ),
-                                        0.0,
-                                        mix(
-                                            base_col,
-                                            pal.white,
-                                            if pal.is_light { 0.05 } else { 0.22 },
-                                        ),
-                                    );
-                                }
-                            }
+                            // Pattern-colored lane chip stamped with its Pxx pattern ID.
+                            cell_p.text(
+                                cell_r.center(),
+                                Align2::CENTER_CENTER,
+                                &stamp,
+                                sfont,
+                                pal.white,
+                            );
                         }
                     }
 
@@ -2672,16 +2826,14 @@ fn tabs_right_info(app: &App, module: &crate::model::Module) -> String {
                 .map(|p| p.rows)
                 .unwrap_or(DEFAULT_ROWS);
             format!(
-                "P{:02X} R{:02X} C{} O{} {}",
-                pat_idx,
-                app.pattern.cursor_row.min(rows.saturating_sub(1)),
-                app.cursor_channel + 1,
-                app.octave,
+                "Mode: {} · P{:02X} R{:02X}",
                 if app.pattern.edit_mode {
                     "EDIT"
                 } else {
                     "JAZZ"
-                }
+                },
+                pat_idx,
+                app.pattern.cursor_row.min(rows.saturating_sub(1))
             )
         }
         Screen::Instrument => {
@@ -2939,7 +3091,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
     let module = &eng.module;
 
     let h = full.height();
-    let aud_h = (22.0 * sc).round();
+    let aud_h = (38.0 * sc).round();
     let avail_h = (h - aud_h - 3.0 * gap).max(3.0);
     let ins_min = (96.0_f32).min(avail_h / 3.0);
     let mix_min = (96.0_f32).min(avail_h / 3.0);
@@ -3420,33 +3572,6 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                     None
                 };
                 let count_x_reserve = if ins.has_samples() { 26.0 * sc } else { 8.0 };
-                let badge_x = rr.max.x - count_x_reserve - 6.0;
-                if let Some(bc) = badge_col {
-                    lp.rect_filled(
-                        Rect::from_center_size(Pos2::new(badge_x, rr.center().y), Vec2::splat(5.0)),
-                        0.0,
-                        bc,
-                    );
-                }
-                if ins.has_samples() {
-                    let n = ins.samples.iter().filter(|s| !s.data.is_empty()).count();
-                    lp.text(
-                        Pos2::new(rr.max.x - 5.0, rr.center().y),
-                        Align2::RIGHT_CENTER,
-                        format!("{n}s"),
-                        font_mono(mono_fs - 1.5),
-                        pal.dgray,
-                    );
-                }
-                let name_right = if badge_col.is_some() {
-                    badge_x - 6.0
-                } else {
-                    rr.max.x - count_x_reserve
-                };
-                let name_clip = Rect::from_min_max(
-                    Pos2::new(rr.min.x + 26.0 * sc, rr.min.y),
-                    Pos2::new(name_right.max(rr.min.x + 28.0 * sc), rr.max.y),
-                );
                 let name_col = if sel {
                     pal.yellow
                 } else if in_multi {
@@ -3456,6 +3581,98 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                 } else {
                     pal.dgray
                 };
+                let name_right = if app.screen == Screen::Pattern {
+                    // Human-readable model tags instead of cryptic `1s` sample counts.
+                    let tag_info: Option<(&'static str, Color32)> = if ins.sid.is_some()
+                        || ins.samples.iter().any(|s| {
+                            s.generator
+                                .as_deref()
+                                .is_some_and(|g| g.model == crate::synth::SoundModel::Sid)
+                        }) {
+                        Some(("SID", pal.lmagenta))
+                    } else if ins.samples.iter().any(|s| {
+                        s.generator
+                            .as_deref()
+                            .is_some_and(|g| g.model == crate::synth::SoundModel::Acid)
+                    }) {
+                        Some(("L3", mapped(app.theme, 0xFF8833)))
+                    } else if ins.samples.iter().any(|s| {
+                        s.generator
+                            .as_deref()
+                            .is_some_and(|g| g.model == crate::synth::SoundModel::Studio)
+                    }) {
+                        Some(("ST", mapped(app.theme, 0x55E6FF)))
+                    } else if ins.samples.iter().any(|s| {
+                        s.generator
+                            .as_deref()
+                            .is_some_and(|g| g.model == crate::synth::SoundModel::Synth)
+                    }) {
+                        Some(("SYN", pal.lcyan))
+                    } else if ins.samples.iter().any(|s| {
+                        s.generator
+                            .as_deref()
+                            .is_some_and(|g| g.model == crate::synth::SoundModel::Drum)
+                    }) {
+                        Some(("DRM", mapped(app.theme, 0xFFAA55)))
+                    } else if ins.samples.iter().any(|s| {
+                        s.generator
+                            .as_deref()
+                            .is_some_and(|g| g.model == crate::synth::SoundModel::Fx)
+                    }) {
+                        Some(("FX", pal.yellow))
+                    } else if ins.has_samples() {
+                        Some(("SMP", pal.lgray))
+                    } else {
+                        None
+                    };
+                    if let Some((ts, tc)) = tag_info {
+                        let tg = lp.layout_no_wrap(
+                            ts.to_string(),
+                            font_mono((mono_fs - 1.5).max(7.5)),
+                            tc,
+                        );
+                        let tw = tg.size().x;
+                        lp.galley(
+                            Pos2::new(rr.max.x - 5.0 - tw, rr.center().y - tg.size().y * 0.5),
+                            tg,
+                            tc,
+                        );
+                        rr.max.x - 5.0 - tw - 5.0
+                    } else {
+                        rr.max.x - 8.0
+                    }
+                } else {
+                    let badge_x = rr.max.x - count_x_reserve - 6.0;
+                    if let Some(bc) = badge_col {
+                        lp.rect_filled(
+                            Rect::from_center_size(
+                                Pos2::new(badge_x, rr.center().y),
+                                Vec2::splat(5.0),
+                            ),
+                            0.0,
+                            bc,
+                        );
+                    }
+                    if ins.has_samples() {
+                        let n = ins.samples.iter().filter(|s| !s.data.is_empty()).count();
+                        lp.text(
+                            Pos2::new(rr.max.x - 5.0, rr.center().y),
+                            Align2::RIGHT_CENTER,
+                            format!("{n}s"),
+                            font_mono(mono_fs - 1.5),
+                            pal.dgray,
+                        );
+                    }
+                    if badge_col.is_some() {
+                        badge_x - 6.0
+                    } else {
+                        rr.max.x - count_x_reserve
+                    }
+                };
+                let name_clip = Rect::from_min_max(
+                    Pos2::new(rr.min.x + 26.0 * sc, rr.min.y),
+                    Pos2::new(name_right.max(rr.min.x + 28.0 * sc), rr.max.y),
+                );
                 lp.with_clip_rect(name_clip).text(
                     Pos2::new(name_clip.min.x, rr.center().y),
                     Align2::LEFT_CENTER,
@@ -3565,7 +3782,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
         dirty = true;
     }
 
-    // ── AUDIO DSP strip ─────────────────────────────────────────────────
+    // ── AUDIO meter card (DSP + Peak dB readout + stereo L/R VU bars) ─────────
     let p = ui.painter().with_clip_rect(aud_rect);
     p.rect_filled(aud_rect, 0.0, pal.panel_bg);
     p.rect_stroke(
@@ -3581,41 +3798,31 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
         ),
         egui::StrokeKind::Inside,
     );
-    let badge_r = Rect::from_min_size(
-        Pos2::new(aud_rect.min.x + 2.0, aud_rect.min.y + 3.0),
-        Vec2::new(40.0 * sc, aud_rect.height() - 6.0),
-    );
-    p.rect_filled(badge_r, 0.0, pal.btn_bg);
-    p.rect_stroke(
-        badge_r,
-        0.0,
-        Stroke::new(1.0_f32, pal.btn_hi),
-        egui::StrokeKind::Inside,
-    );
-    p.text(
-        badge_r.center(),
-        Align2::CENTER_CENTER,
-        "AUDIO",
+    let small_mono = font_mono((mono_fs - 2.0).max(8.0));
+    let ax0 = aud_rect.min.x + 6.0;
+    let row1_cy = aud_rect.min.y + 9.5 * sc;
+    let title_col = if app.audio_ok { pal.yellow } else { pal.lred };
+    let title_g = p.layout_no_wrap(
+        "AUDIO".to_string(),
         font_ui_bold((fs - 1.5).max(8.5)),
-        if app.audio_ok { pal.yellow } else { pal.lred },
+        title_col,
+    );
+    let title_w = title_g.size().x;
+    p.galley(
+        Pos2::new(ax0, row1_cy - title_g.size().y * 0.5),
+        title_g,
+        title_col,
     );
     if app.audio_ok {
-        let mut ax = badge_r.max.x + 5.0;
-        let small_mono = font_mono((mono_fs - 2.0).max(8.0));
+        let mut ax = ax0 + title_w + 8.0 * sc;
         let dsp_lbl_g = p.layout_no_wrap("DSP".to_string(), small_mono.clone(), pal.lblue);
         let dsp_lbl_w = dsp_lbl_g.size().x;
         p.galley(
-            Pos2::new(ax, aud_rect.center().y - dsp_lbl_g.size().y * 0.5),
+            Pos2::new(ax, row1_cy - dsp_lbl_g.size().y * 0.5),
             dsp_lbl_g,
             pal.lblue,
         );
-        ax += dsp_lbl_w + 3.0;
-        let bar_r = Rect::from_min_size(
-            Pos2::new(ax, aud_rect.center().y - 3.5),
-            Vec2::new(24.0, 7.0),
-        );
-        draw_dsp_bar(&p, bar_r, eng.dsp_load.clamp(0.0, 1.0), pal);
-        ax = bar_r.max.x + 3.0;
+        ax += dsp_lbl_w + 4.0;
 
         let pct = (eng.dsp_load * 100.0).min(999.0).round() as u32;
         let load_col = if eng.dsp_load >= 0.85 {
@@ -3625,84 +3832,88 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
         } else {
             pal.lgreen
         };
-        let pct_g = p.layout_no_wrap(format!("{pct:>3}%"), small_mono.clone(), load_col);
+        let pct_g = p.layout_no_wrap(format!("{pct}%"), small_mono.clone(), load_col);
         let pct_w = pct_g.size().x;
-        p.galley(
-            Pos2::new(ax, aud_rect.center().y - pct_g.size().y * 0.5),
-            pct_g,
-            load_col,
-        );
-        ax += pct_w + 5.0;
 
         let db = eng.meter_peak_db();
         let db_col = audio_peak_color(eng, db, pal);
-        let db_g = p.layout_no_wrap(audio_db_short(db), small_mono.clone(), db_col);
-        let db_w = db_g.size().x;
-        p.galley(
-            Pos2::new(ax, aud_rect.center().y - db_g.size().y * 0.5),
-            db_g,
-            db_col,
-        );
+        let pk_txt = if db <= -99.0 {
+            "Peak -inf".to_string()
+        } else {
+            format!("Peak {db:.1} dB")
+        };
+        let pk_g = p.layout_no_wrap(pk_txt, small_mono.clone(), db_col);
+        let pk_w = pk_g.size().x;
+        let pk_x = aud_rect.max.x - 6.0 - pk_w;
 
-        let hard_clips = eng.hard_clip_frames_display();
-        let clip_col = if hard_clips > 0 { pal.lred } else { pal.dgray };
-        let lim_on = eng.limiter_enabled();
-        let lim_hits = eng.limiter_hits_display();
-        let lim_txt = if lim_on {
-            audio_count_short(lim_hits)
-        } else {
-            "--".to_string()
-        };
-        let lim_col = if !lim_on {
-            pal.dgray
-        } else if lim_hits > 0 {
-            pal.yellow
-        } else {
-            pal.lgray
-        };
-        let right_g = p.layout_no_wrap(
-            format!("L{lim_txt:>4} C{:>4}", audio_count_short(hard_clips)),
-            small_mono.clone(),
-            pal.lgray,
-        );
-        if aud_rect.max.x - 5.0 - right_g.size().x > ax + db_w + 2.0 {
-            let mut rx = aud_rect.max.x - 5.0;
-            let cv = audio_count_short(hard_clips);
-            let cv_g = p.layout_no_wrap(format!("{cv:>4}"), small_mono.clone(), clip_col);
-            let cw = cv_g.size().x;
+        // Reserve exact room for pct + Peak so left/right groups never overlap.
+        let bar_w = (pk_x - pct_w - 8.0 - ax).clamp(0.0, 34.0 * sc);
+        if bar_w >= 10.0 {
+            let bar_r = Rect::from_min_size(Pos2::new(ax, row1_cy - 3.5), Vec2::new(bar_w, 7.0));
+            draw_dsp_bar(&p, bar_r, eng.dsp_load.clamp(0.0, 1.0), pal);
+            ax = bar_r.max.x + 4.0;
+        }
+        if ax + pct_w <= pk_x - 3.0 {
             p.galley(
-                Pos2::new(rx - cw, aud_rect.center().y - cv_g.size().y * 0.5),
-                cv_g,
-                clip_col,
-            );
-            rx -= cw + 1.0;
-            let c_g = p.layout_no_wrap("C".to_string(), small_mono.clone(), pal.lblue);
-            let c_w = c_g.size().x;
-            p.galley(
-                Pos2::new(rx - c_w, aud_rect.center().y - c_g.size().y * 0.5),
-                c_g,
-                pal.lblue,
-            );
-            rx -= c_w + 5.0;
-            let lv_g = p.layout_no_wrap(format!("{lim_txt:>4}"), small_mono.clone(), lim_col);
-            let lw = lv_g.size().x;
-            p.galley(
-                Pos2::new(rx - lw, aud_rect.center().y - lv_g.size().y * 0.5),
-                lv_g,
-                lim_col,
-            );
-            rx -= lw + 1.0;
-            let l_g = p.layout_no_wrap("L".to_string(), small_mono, pal.lblue);
-            p.galley(
-                Pos2::new(rx - l_g.size().x, aud_rect.center().y - l_g.size().y * 0.5),
-                l_g,
-                pal.lblue,
+                Pos2::new(ax, row1_cy - pct_g.size().y * 0.5),
+                pct_g,
+                load_col,
             );
         }
+        p.galley(Pos2::new(pk_x, row1_cy - pk_g.size().y * 0.5), pk_g, db_col);
+
+        // Stereo L/R master activity meters (power-sum of unmuted channel VU levels).
+        let mut sl = 0.0_f32;
+        let mut sr = 0.0_f32;
+        for i in 0..eng.vu_l.len().min(eng.vu_r.len()) {
+            if !eng.mute.get(i).copied().unwrap_or(false) {
+                sl += eng.vu_l[i] * eng.vu_l[i];
+                sr += eng.vu_r[i] * eng.vu_r[i];
+            }
+        }
+        let l_lvl = (sl.sqrt() * 0.45).clamp(0.0, 1.0);
+        let r_lvl = (sr.sqrt() * 0.45).clamp(0.0, 1.0);
+        let l_pk = peak_hold_step(ui, "audio_master_l", l_lvl);
+        let r_pk = peak_hold_step(ui, "audio_master_r", r_lvl);
+        let meter_x = ax0 + 12.0 * sc;
+        let meter_w = (aud_rect.max.x - 6.0 - meter_x).max(12.0);
+        let l_y = aud_rect.min.y + 18.5 * sc;
+        let r_y = aud_rect.min.y + 27.5 * sc;
+        let bar_h = (5.5 * sc).max(4.0);
+        p.text(
+            Pos2::new(ax0, l_y + bar_h * 0.5),
+            Align2::LEFT_CENTER,
+            "L",
+            small_mono.clone(),
+            pal.lblue,
+        );
+        p.text(
+            Pos2::new(ax0, r_y + bar_h * 0.5),
+            Align2::LEFT_CENTER,
+            "R",
+            small_mono,
+            pal.lblue,
+        );
+        draw_vu_bar_ex(
+            &p,
+            Rect::from_min_size(Pos2::new(meter_x, l_y), Vec2::new(meter_w, bar_h)),
+            l_lvl,
+            Some(l_pk),
+            false,
+            pal,
+        );
+        draw_vu_bar_ex(
+            &p,
+            Rect::from_min_size(Pos2::new(meter_x, r_y), Vec2::new(meter_w, bar_h)),
+            r_lvl,
+            Some(r_pk),
+            false,
+            pal,
+        );
     } else {
         let short_lbl = take_chars(&app.audio_label, 24);
         p.text(
-            Pos2::new(badge_r.max.x + 6.0, aud_rect.center().y),
+            Pos2::new(ax0 + title_w + 8.0, aud_rect.center().y),
             Align2::LEFT_CENTER,
             short_lbl,
             font_mono((mono_fs - 2.0).max(8.0)),
@@ -3711,6 +3922,16 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
     }
     let aud_resp = ui.allocate_rect(aud_rect, Sense::click());
     set_hover_hint(app, &aud_resp, &Action::OpenAudioMonitor);
+    if aud_resp.hovered() {
+        let hard_clips = eng.hard_clip_frames_display();
+        let lim_hits = eng.limiter_hits_display();
+        app.hover_hint = Some(format!(
+            "Audio monitor · Limiter {} ({} hits) · Hard clips {} · Click for settings",
+            if eng.limiter_enabled() { "ON" } else { "OFF" },
+            lim_hits,
+            hard_clips
+        ));
+    }
     if aud_resp.clicked() {
         act = Some(Action::OpenAudioMonitor);
     }
@@ -3823,23 +4044,16 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
             },
         );
         let note_active = eng.playing && eng.channel_is_active(ch);
-        let note_txt = if note_active {
-            let n = eng.channel_note(ch);
-            if n > 0 && n < NOTE_OFF {
-                note_to_string(n)
-            } else {
-                "...".into()
-            }
-        } else {
-            "...".into()
-        };
-        p.text(
-            Pos2::new(minner.min.x + 22.0 * sc, ry + mrow_h * 0.5),
-            Align2::LEFT_CENTER,
-            note_txt,
-            font_mono(mono_fs - 2.0),
-            if note_active { pal.lgray } else { pal.dgray },
-        );
+        let n = eng.channel_note(ch);
+        if note_active && n > 0 && n < NOTE_OFF {
+            p.text(
+                Pos2::new(minner.min.x + 22.0 * sc, ry + mrow_h * 0.5),
+                Align2::LEFT_CENTER,
+                note_to_string(n),
+                font_mono(mono_fs - 2.0),
+                pal.lgray,
+            );
+        }
         let ch_ins = eng.channel_instrument(ch);
         let voice_accent = if ch_ins > 0 {
             eng.module
@@ -4894,16 +5108,11 @@ fn draw_status_bar(p: &egui::Painter, rect: Rect, app: &App, eng: &Engine, pal: 
                 s => format!(" CP:{}", s.label()),
             };
             format!(
-                "OCT{} CH{:02} INS{:02X} STEP{} {}{}{}",
+                "OCT{} CH{:02} INS{:02X} STEP{}{}{}",
                 app.octave,
                 app.cursor_channel + 1,
                 app.selected_instrument,
                 app.pattern.edit_step,
-                if app.pattern.edit_mode {
-                    "EDIT"
-                } else {
-                    "JAZZ"
-                },
                 if app.live_record { " REC" } else { "" },
                 scope
             )

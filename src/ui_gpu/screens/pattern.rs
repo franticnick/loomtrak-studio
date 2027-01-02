@@ -1049,7 +1049,7 @@ pub fn draw_pattern_screen(
 ) -> bool {
     let mut dirty = false;
     let gap = 3.0;
-    let wrap_tools = rect.width() < 760.0 * sc;
+    let wrap_tools = rect.width() < tools_row_content_width(ui.painter(), app, eng, sc) + 8.0;
     let row_h_tb = (25.0 * sc).round();
     let tools_h = if wrap_tools {
         row_h_tb * 2.0 - 2.0
@@ -2524,7 +2524,15 @@ fn draw_pattern_grid(
         crate::ui::theme::Theme::GreenPhosphor | crate::ui::theme::Theme::AmberPhosphor
     );
     let draw_rows = vis_rows + usize::from(sub_px > 0.001) + 1;
-    let bar_divider_stroke = Stroke::new(1.0_f32, pal.panel_line_dim);
+    let bar_divider_stroke = Stroke::new(
+        1.0_f32,
+        mix(
+            pal.panel_line,
+            pal.lcyan,
+            if pal.is_light { 0.0 } else { 0.22 },
+        ),
+    );
+    let beat_divider_stroke = Stroke::new(1.0_f32, pal.panel_line_dim);
     for r_off in 0..draw_rows {
         let gidx = view_top + r_off as i32;
         let (src_pat_idx, row, adjacent) = if gidx >= 0 && (gidx as usize) < rows {
@@ -2623,7 +2631,7 @@ fn draw_pattern_grid(
         } else if row % 4 == 0 {
             pal.lgray
         } else {
-            pal.dgray
+            mix(pal.dgray, pal.lgray, 0.30)
         };
         let paused_line = playing_here && eng.paused && !adjacent && row == eng.row;
         let stopped_selected =
@@ -2765,10 +2773,13 @@ fn draw_pattern_grid(
                     }
                 }
             }
+            // Empty sub-fields stay `' '` and are never painted: no `...`/`..` dot walls.
             let mut chars = [' '; 10];
             let mut colors = [pal.dgray; 10];
-            let nl = note_label(cell.note);
-            chars[0..3].copy_from_slice(&nl);
+            if cell.note != 0 {
+                let nl = note_label(cell.note);
+                chars[0..3].copy_from_slice(&nl);
+            }
             let ncol = if cell.note == 0 {
                 pal.dgray
             } else if cell.note == NOTE_OFF {
@@ -2789,23 +2800,24 @@ fn draw_pattern_grid(
                 }
             };
             colors[0..3].fill(ncol);
-            let il = cell.instrument_label();
-            chars[3] = il[0];
-            chars[4] = il[1];
-            let icol = if cell.instrument == 0 {
-                pal.dgray
-            } else {
-                pal.yellow
-            };
+            if cell.instrument != 0 {
+                let il = cell.instrument_label();
+                chars[3] = il[0];
+                chars[4] = il[1];
+            }
+            // Theme-mapped warm orange for instruments, theme gold for volume, cyan family for FX.
+            let icol = mapped(app.theme, 0xFF8833);
             colors[3] = icol;
             colors[4] = icol;
-            let vl = cell.volume_label();
-            chars[5] = vl[0];
-            chars[6] = vl[1];
+            if cell.volume != 0 {
+                let vl = cell.volume_label();
+                chars[5] = vl[0];
+                chars[6] = vl[1];
+            }
             let vcol = if cell.volume == 0 {
                 pal.dgray
             } else {
-                pal.lcyan
+                pal.yellow
             };
             colors[5] = vcol;
             colors[6] = vcol;
@@ -2814,12 +2826,11 @@ fn draw_pattern_grid(
                 chars[7] = el[0];
                 chars[8] = el[1];
                 chars[9] = el[2];
-                colors[7] = effect_category_color(cell.effect, cell.param, pal, app.theme);
-                colors[8] = pal.lgray;
-                colors[9] = pal.lgray;
-            } else {
-                chars[7..10].fill('.');
-                colors[7..10].fill(pal.dgray);
+                let fx_col = effect_category_color(cell.effect, cell.param, pal, app.theme);
+                colors[7] = fx_col;
+                let param_col = mix(fx_col, pal.lcyan, if pal.is_light { 0.45 } else { 0.30 });
+                colors[8] = param_col;
+                colors[9] = param_col;
             }
 
             let cursor_col = if is_cur && ch == app.cursor_channel {
@@ -2853,9 +2864,9 @@ fn draw_pattern_grid(
                         ),
                         0.0,
                         Color32::from_rgba_unmultiplied(
-                            pal.lcyan.r(),
-                            pal.lcyan.g(),
-                            pal.lcyan.b(),
+                            vcol.r(),
+                            vcol.g(),
+                            vcol.b(),
                             if pal.is_light { 130 } else { 150 },
                         ),
                     );
@@ -2893,7 +2904,6 @@ fn draw_pattern_grid(
                 }
             }
 
-            let quiet_dot_col = mix(pal.dgray, pal.black, 0.42);
             for c in 0..10 {
                 let highlighted = match cursor_col {
                     Some(0) if app.pattern.cursor_pos == 0 => c < 3,
@@ -2907,20 +2917,36 @@ fn draw_pattern_grid(
                         Vec2::new(char_step + 1.0, row_h),
                     );
                     rp.rect_filled(cur_rect, 0.0, pal.cursor_bg);
+                    if chars[c] == ' ' {
+                        // Empty active field still shows a crisp cursor box without placeholder dots.
+                        rp.rect_stroke(
+                            cur_rect,
+                            0.0,
+                            Stroke::new(
+                                1.0_f32,
+                                mix(
+                                    pal.lcyan,
+                                    pal.cursor_bg,
+                                    if pal.is_light { 0.35 } else { 0.2 },
+                                ),
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                 }
-                let content = chars[c] != ' ' && (colors[c] != pal.dgray || highlighted);
+                if chars[c] == ' ' {
+                    continue;
+                }
                 let base = if highlighted {
-                    if chars[c] == '.' {
-                        pal.lgray
+                    if pal.is_light {
+                        pal.lred
                     } else {
                         pal.yellow
                     }
-                } else if chars[c] == '.' && !adjacent {
-                    quiet_dot_col
                 } else {
                     colors[c]
                 };
-                let fg = glow_fg(base, content, highlighted);
+                let fg = glow_fg(base, true, highlighted);
                 let mut buf = [0u8; 4];
                 let s = chars[c].encode_utf8(&mut buf);
                 rp.text(
@@ -2962,6 +2988,68 @@ fn draw_pattern_grid(
                         pal.yellow,
                         Stroke::NONE,
                     ));
+                }
+            }
+        } else if !adjacent && row % 4 == 0 {
+            // Medium beat hairline every 4 rows so bar subdivisions read without dot walls.
+            let hy = snap_px(ry, ppp) + 0.5;
+            let on_playhead = overlap_y.is_some_and(|(oy0, oy1)| hy >= oy0 && hy <= oy1);
+            if !on_playhead {
+                rp.line_segment(
+                    [
+                        Pos2::new(rows_clip.min.x, hy),
+                        Pos2::new(rows_clip.max.x, hy),
+                    ],
+                    beat_divider_stroke,
+                );
+            }
+        }
+    }
+
+    // Continuous lane separators and group boundary accents painted after row fills
+    // so they stay visible on both dark and light themes without dot-wall noise.
+    for slot in 0..vis_cols {
+        let Some(lane) = lanes.get(scroll_ch + slot).copied() else {
+            break;
+        };
+        let PatternLane::Channel(ch) = lane else {
+            continue;
+        };
+        let x0 = snap_px(rect.min.x + gutter_w + slot as f32 * ch_w, ppp);
+        let sep_col = mix(
+            pal.panel_line_dim,
+            pal.panel_line,
+            if pal.is_light { 0.25 } else { 0.15 },
+        );
+        rp.line_segment(
+            [
+                Pos2::new(x0 + 0.5, rows_clip.min.y),
+                Pos2::new(x0 + 0.5, rows_clip.max.y),
+            ],
+            Stroke::new(1.0_f32, sep_col),
+        );
+        if let Some(gi) = module.channel_group_at(ch) {
+            if module.channel_groups.get(gi).is_some_and(|g| !g.collapsed) && slot > 0 {
+                let prev_same_group = lanes
+                    .get(scroll_ch + slot - 1)
+                    .and_then(|prev| match prev {
+                        PatternLane::Channel(pc) => module.channel_group_at(*pc),
+                        PatternLane::Group(pg) => Some(*pg),
+                    })
+                    .is_some_and(|pg| pg == gi);
+                if !prev_same_group {
+                    let gcol = mix(
+                        classic_group_accent(app.theme, gi),
+                        pal.white,
+                        if pal.is_light { 0.20 } else { 0.0 },
+                    );
+                    rp.line_segment(
+                        [
+                            Pos2::new(x0 - 0.5, rows_clip.min.y),
+                            Pos2::new(x0 - 0.5, rows_clip.max.y),
+                        ],
+                        Stroke::new(2.0_f32, gcol),
+                    );
                 }
             }
         }
@@ -3727,6 +3815,128 @@ fn draw_channel_scrollbar(
     dirty
 }
 
+fn tools_row_content_width(p: &egui::Painter, app: &App, eng: &Engine, sc: f32) -> f32 {
+    let fs = (10.5 * sc).clamp(9.0, 13.0);
+    let mw = |lbl: &str, min_w: f32, fsize: f32| -> f32 {
+        let g = p.layout_no_wrap(lbl.to_string(), font_ui_bold(fsize), Color32::WHITE);
+        (g.size().x + 12.0).max(min_w * sc)
+    };
+    let item_sp = 3.0;
+    let g1 = mw("TOOLS", 44.0, fs)
+        + mw("MAC", 32.0, (fs - 1.0).max(8.2))
+        + mw("AUTO", 36.0, (fs - 1.0).max(8.2))
+        + 2.0 * item_sp;
+    let step_lbl = p
+        .layout_no_wrap("STEP".to_string(), font_ui_bold(fs - 0.5), Color32::WHITE)
+        .size()
+        .x;
+    let g2 = step_lbl
+        + mw("-", 16.0, fs)
+        + 24.0 * sc
+        + mw("+", 16.0, fs)
+        + mw("WRAP", 42.0, fs)
+        + 4.0 * item_sp;
+    let g3 = 52.0 * sc + mw("PLAY SEL", 58.0, fs) + item_sp;
+    let copy_lbl = format!("COPY:{}", app.pattern.copy_scope.short_label());
+    let g4 = mw(&copy_lbl, 52.0, fs)
+        + mw("CHORD", 46.0, fs)
+        + mw(app.chord_name(), 46.0, fs)
+        + 2.0 * item_sp;
+    let bfs = (fs - 1.0).max(8.5);
+    let g5 =
+        mw("HUMANIZE", 64.0, bfs) + mw("GROOVE", 50.0, bfs) + mw("VARY", 36.0, bfs) + 2.0 * item_sp;
+    let sc_name = eng.module.scale_short();
+    let g6 = mw("LOCK", 40.0, fs)
+        + mw(
+            JAM_ROOT_NAMES[eng.module.scale_root_pc() as usize],
+            28.0,
+            fs,
+        )
+        + mw(&sc_name, 50.0, fs)
+        + mw("FIT", 30.0, fs - 0.5)
+        + 3.0 * item_sp;
+    let seps = 5.0 * (11.0 * sc + item_sp);
+    let fx_w = mw("FX ASSIST", 80.0, fs);
+    g1 + g2 + g3 + g4 + g5 + g6 + seps + 7.0 * item_sp + fx_w + 18.0
+}
+
+fn toolbar_group(
+    ui: &mut Ui,
+    pal: &Palette,
+    bh: f32,
+    sc: f32,
+    show_sep: bool,
+    add: impl FnOnce(&mut Ui),
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
+        if show_sep {
+            let (sr, _) = ui.allocate_exact_size(Vec2::new(11.0 * sc, bh), Sense::hover());
+            let cx = sr.center().x;
+            ui.painter().line_segment(
+                [Pos2::new(cx, sr.min.y + 3.0), Pos2::new(cx, sr.max.y - 3.0)],
+                Stroke::new(
+                    1.0_f32,
+                    mix(
+                        pal.panel_line,
+                        pal.panel_line_dim,
+                        if pal.is_light { 0.2 } else { 0.5 },
+                    ),
+                ),
+            );
+        }
+        add(ui);
+    });
+}
+
+fn draw_fx_assist_toolbar_btn(
+    ui: &mut Ui,
+    pal: &Palette,
+    theme: crate::ui::theme::Theme,
+    bh: f32,
+    fs: f32,
+    sc: f32,
+) -> egui::Response {
+    let label = "FX ASSIST";
+    let f = font_ui_bold(fs);
+    let gw = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), f.clone(), pal.white)
+        .size()
+        .x;
+    let w = (gw + 12.0).max(80.0 * sc);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, bh), Sense::click());
+    let accent = mapped(theme, 0xFF8833);
+    let (bg, border, fg) = if pal.is_light {
+        (
+            mix(pal.btn_bg, accent, if resp.hovered() { 0.28 } else { 0.20 }),
+            accent,
+            pal.yellow,
+        )
+    } else {
+        (
+            mix(accent, pal.btn_bg, if resp.hovered() { 0.05 } else { 0.22 }),
+            accent,
+            Color32::from_rgb(0x18, 0x14, 0x10),
+        )
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, bg);
+    if pal.is_light {
+        draw_bevel(p, rect, pal.btn_hi, pal.btn_lo);
+        p.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        draw_bevel(p, rect, mix(border, pal.white, 0.25), pal.btn_lo);
+    }
+    p.text(rect.center(), Align2::CENTER_CENTER, label, f, fg);
+    resp
+}
+
 fn draw_tools_bar(
     ui: &mut Ui,
     rect: Rect,
@@ -3759,424 +3969,364 @@ fn draw_tools_bar(
     let mut child =
         ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(4.0, 2.0))));
 
-    let mut draw_left_controls = |ui: &mut Ui, act: &mut Option<Action>| {
-        if bevel_button(
-            ui,
-            "TOOLS",
-            pal,
-            false,
-            Some(pal.lcyan),
-            None,
-            Vec2::new(44.0 * sc, bh),
-            fs,
-        )
-        .clicked()
-        {
-            *act = Some(Action::OpenPatternTools);
-        }
-        let mac_id = egui::Id::unique(PAT_MACRO_BAR_OPEN_ID);
-        let mac_open = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(mac_id))
-            .unwrap_or(false);
-        let mac_btn = bevel_button(
-            ui,
-            "MAC",
-            pal,
-            mac_open,
-            Some(if mac_open { pal.black } else { pal.lcyan }),
-            mac_open.then_some(pal.lcyan),
-            Vec2::new(32.0 * sc, bh),
-            (fs - 1.0).max(8.2),
-        );
-        if mac_btn.hovered() {
-            dice_hint = Some("Toggle 1-row performance Macro strip in Pattern view");
-        }
-        if mac_btn.clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(mac_id, !mac_open));
-            toggle_dirty = true;
-        }
-        let auto_ov_id = egui::Id::unique(PAT_AUTO_OVERLAY_ID);
-        let auto_ov_on = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(auto_ov_id))
-            .unwrap_or(true);
-        let auto_btn = bevel_button(
-            ui,
-            "AUTO",
-            pal,
-            auto_ov_on,
-            Some(if auto_ov_on { pal.black } else { pal.lgreen }),
-            auto_ov_on.then_some(pal.lgreen),
-            Vec2::new(36.0 * sc, bh),
-            (fs - 1.0).max(8.2),
-        );
-        if auto_btn.hovered() {
-            dice_hint = Some("Toggle ghost automation curve overlay inside Pattern channels");
-        }
-        if auto_btn.clicked() {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(auto_ov_id, !auto_ov_on));
-            toggle_dirty = true;
-        }
-        ui.label(
-            egui::RichText::new("STEP")
-                .font(font_ui_bold(fs - 0.5))
-                .color(pal.lblue),
-        );
-        if bevel_button(
-            ui,
-            "-",
-            pal,
-            false,
-            None,
-            None,
-            Vec2::new(16.0 * sc, bh),
-            fs,
-        )
-        .clicked()
-        {
-            *act = Some(Action::EditStepDec);
-        }
-        let (step_r, _) = ui.allocate_exact_size(Vec2::new(24.0 * sc, bh), Sense::hover());
-        ui.painter().rect_filled(step_r, 0.0, pal.black);
-        ui.painter().rect_stroke(
-            step_r,
-            0.0,
-            Stroke::new(1.0_f32, pal.panel_line_dim),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            step_r.center(),
-            Align2::CENTER_CENTER,
-            format!("{:>2}", app.pattern.edit_step),
-            font_mono(fs),
-            pal.yellow,
-        );
-        if bevel_button(
-            ui,
-            "+",
-            pal,
-            false,
-            None,
-            None,
-            Vec2::new(16.0 * sc, bh),
-            fs,
-        )
-        .clicked()
-        {
-            *act = Some(Action::EditStepInc);
-        }
-        if bevel_button(
-            ui,
-            "WRAP",
-            pal,
-            app.pattern.wrap_next,
-            None,
-            None,
-            Vec2::new(42.0 * sc, bh),
-            fs,
-        )
-        .clicked()
-        {
-            *act = Some(Action::TogglePatternWrap);
-        }
-        if bevel_button(
-            ui,
-            &format!("CP:{}", app.pattern.copy_scope.short_label()),
-            pal,
-            app.pattern.copy_scope != CopyScope::All,
-            None,
-            None,
-            Vec2::new(48.0 * sc, bh),
-            fs,
-        )
-        .clicked()
-        {
-            *act = Some(Action::CycleCopyScope);
-        }
-        if bevel_button(
-            ui,
-            "CHORD",
-            pal,
-            app.pattern.chord_mode,
-            None,
-            None,
-            Vec2::new(46.0 * sc, bh),
-            fs,
-        )
-        .clicked()
-        {
-            *act = Some(Action::ToggleChordMode);
-        }
-        let chord_resp = bevel_button(
-            ui,
-            app.chord_name(),
-            pal,
-            app.pattern.chord_mode || app.pattern.chord_type_menu_open,
-            Some(pal.lcyan),
-            None,
-            Vec2::new(46.0 * sc, bh),
-            fs,
-        );
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::unique(("lt_anchor_rect", "chord_menu")),
-                chord_resp.rect,
-            );
-        });
-        if chord_resp.clicked() {
-            *act = Some(Action::ChordTypeMenu);
-        }
-        // Studio Dice one-click creative chips (undoable + decaying diff highlight).
-        for (lbl, kind, hint) in [
-            (
-                "HUM",
-                "humanize",
-                "Dice: humanize velocity/timing/pan (Ctrl+Z undo)",
-            ),
-            (
-                "GRV",
-                "groove",
-                "Dice: apply swing + accents + ghosts (Ctrl+Z undo)",
-            ),
-            (
-                "VRY",
-                "vary",
-                "Dice: shift notes 1 scale step for variation (Ctrl+Z undo)",
-            ),
-        ] {
-            let dr = bevel_button(
-                ui,
-                lbl,
-                pal,
-                false,
-                Some(pal.lmagenta),
-                None,
-                Vec2::new(32.0 * sc, bh),
-                (fs - 1.0).max(8.5),
-            );
-            if dr.hovered() {
-                dice_hint = Some(hint);
-            }
-            if dr.clicked() {
-                pending_dice = Some(kind);
-            }
-        }
-        // Amber EDIT ON matching classic (0x553300 bg, 0xCC8800 border, pal.yellow fg).
-        let edit_label = if app.pattern.edit_mode {
-            "EDIT ON"
-        } else {
-            "EDIT OFF"
-        };
-        let edit_w = (62.0 * sc).round();
-        let (edit_r, edit_resp) = ui.allocate_exact_size(Vec2::new(edit_w, bh), Sense::click());
-        let (e_bg, e_border, e_fg) = if app.pattern.edit_mode {
-            (
-                mapped(app.theme, 0x553300),
-                mapped(app.theme, 0xCC8800),
-                pal.yellow,
-            )
-        } else if edit_resp.hovered() {
-            (mix(pal.btn_bg, pal.white, 0.14), pal.yellow, pal.white)
-        } else {
-            (pal.btn_bg, pal.panel_line_dim, pal.lgray)
-        };
-        let ep = ui.painter();
-        ep.rect_filled(edit_r, 0.0, e_bg);
-        if app.pattern.edit_mode {
-            ep.rect_stroke(
-                edit_r,
-                0.0,
-                Stroke::new(1.0_f32, e_border),
-                egui::StrokeKind::Inside,
-            );
-        } else {
-            draw_bevel(ep, edit_r, e_border, pal.btn_lo);
-        }
-        ep.text(
-            Pos2::new(edit_r.center().x, edit_r.center().y + 1.5),
-            Align2::CENTER_CENTER,
-            edit_label,
-            font_ui_bold(fs),
-            e_fg,
-        );
-        draw_led_slit(ep, edit_r, pal.yellow, app.pattern.edit_mode, pal);
-        if edit_resp.clicked() {
-            *act = Some(Action::ToggleEditMode);
-        }
-        // PLAY SEL style aligned to classic (dimmed when no multi-cell selection).
-        let has_sel = app.pattern.sel.is_some_and(|sel| !sel.is_single_cell());
-        let ps_resp = bevel_button(
-            ui,
-            "PLAY SEL",
-            pal,
-            false,
-            if has_sel {
-                Some(pal.lgray)
-            } else {
-                Some(pal.dgray)
-            },
-            if has_sel {
-                None
-            } else {
-                Some(mapped(app.theme, 0x000014))
-            },
-            Vec2::new(58.0 * sc, bh),
-            fs,
-        );
-        if ps_resp.clicked() {
-            *act = Some(Action::PlaySelection);
-        }
-        let sel_txt = match app.pattern.sel {
-            Some(sel) => {
-                let (r0, r1, c0, c1) = sel.bounds();
-                format!("SEL {}x{}", r1 - r0 + 1, c1 - c0 + 1)
-            }
-            None => "SEL --".to_string(),
-        };
-        ui.label(
-            egui::RichText::new(sel_txt)
-                .font(font_mono(fs - 0.5))
-                .color(pal.dgray),
-        );
-    };
-
     let mut root_hint: Option<&'static str> = None;
-    let mut draw_scale_controls = |ui: &mut Ui, act: &mut Option<Action>| {
-        let snaps = eng.module.scale_snaps();
-        let lock_bg = if eng.module.scale_lock && snaps {
-            Some(mapped(app.theme, 0x553300))
-        } else {
-            None
-        };
-        let lock_resp = bevel_button(
-            ui,
-            "LOCK",
-            pal,
-            eng.module.scale_lock,
-            if snaps { Some(pal.yellow) } else { None },
-            lock_bg,
-            Vec2::new(40.0 * sc, bh),
-            fs,
-        );
-        draw_led_slit(
-            ui.painter(),
-            lock_resp.rect,
-            pal.yellow,
-            eng.module.scale_lock && snaps,
-            pal,
-        );
-        if lock_resp.clicked() {
-            *act = Some(Action::JamScaleLockToggle);
-        }
-        let root_open_id = egui::Id::unique("lt_pat_root_piano_open");
-        let root_open = ui
-            .ctx()
-            .data(|d| d.get_temp::<bool>(root_open_id))
-            .unwrap_or(false);
-        let root_label = JAM_ROOT_NAMES[eng.module.scale_root_pc() as usize];
-        let root_resp = bevel_button(
-            ui,
-            root_label,
-            pal,
-            snaps || root_open,
-            if root_open { Some(pal.yellow) } else { None },
-            None,
-            Vec2::new(28.0 * sc, bh),
-            fs,
-        );
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::unique(("lt_anchor_rect", "root_piano_pattern")),
-                root_resp.rect,
-            );
-        });
-        if root_resp.hovered() {
-            root_hint =
-                Some("Root note — Click: piano picker · Right-click: -1 semitone · Wheel: ±1");
-        }
-        if root_resp.secondary_clicked() {
-            *act = Some(Action::JamRootStep(-1));
-        } else if root_resp.clicked() {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(root_open_id, !root_open));
-        }
-        let sc_name = eng.module.scale_short();
-        let scale_resp = bevel_button(
-            ui,
-            &sc_name,
-            pal,
-            snaps
-                || (app.jam_scale_menu_open
-                    && app.scale_menu_anchor == Some(ScaleMenuAnchor::Pattern)),
-            Some(pal.yellow),
-            None,
-            Vec2::new(50.0 * sc, bh),
-            fs,
-        );
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::unique(("lt_anchor_rect", "scale_pattern")),
-                scale_resp.rect,
-            );
-        });
-        if scale_resp.clicked() {
-            *act = Some(Action::ScaleMenuToggle(ScaleMenuAnchor::Pattern));
-        }
-        let fit_pending =
-            crate::ui_gpu::dialogs::scale_fit_pending(ui.ctx(), &eng.module).is_some();
-        let fit_resp = bevel_button(
-            ui,
-            "FIT",
-            pal,
-            fit_pending,
-            Some(if fit_pending { pal.yellow } else { pal.lgray }),
-            if fit_pending {
-                Some(mix(pal.scope_bg, pal.yellow, 0.22))
-            } else {
-                None
-            },
-            Vec2::new(30.0 * sc, bh),
-            fs - 0.5,
-        );
-        draw_led_slit(ui.painter(), fit_resp.rect, pal.yellow, fit_pending, pal);
-        if fit_resp.clicked() {
-            crate::ui_gpu::dialogs::open_fit_scale_dialog(ui.ctx(), &eng.module);
-        }
-    };
-
-    child.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
-    if wrap_tools {
-        child.horizontal_wrapped(|ui| {
-            draw_left_controls(ui, &mut act);
-            draw_scale_controls(ui, &mut act);
-        });
-    } else {
-        child.horizontal_centered(|ui| {
-            draw_left_controls(ui, &mut act);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Reverse order inside right_to_left so visual order is LOCK | root | scale | FIT.
-                let fit_pending = crate::ui_gpu::dialogs::scale_fit_pending(ui.ctx(), &eng.module).is_some();
-                let fit_resp = bevel_button(
+    let mut fit_requested = false;
+    // Logical groups: each renders inside one non-wrapping horizontal unit so
+    // `horizontal_wrapped` only ever breaks *between* groups (never inside LOCK+root).
+    let mut draw_group = |ui: &mut Ui,
+                          g: usize,
+                          app: &mut App,
+                          eng: &Engine,
+                          act: &mut Option<Action>| {
+        match g {
+            0 => {
+                if bevel_button(
                     ui,
-                    "FIT",
+                    "TOOLS",
                     pal,
-                    fit_pending,
-                    Some(if fit_pending { pal.yellow } else { pal.lgray }),
-                    if fit_pending { Some(mix(pal.scope_bg, pal.yellow, 0.22)) } else { None },
-                    Vec2::new(30.0 * sc, bh),
-                    fs - 0.5,
+                    false,
+                    Some(pal.lcyan),
+                    None,
+                    Vec2::new(44.0 * sc, bh),
+                    fs,
+                )
+                .clicked()
+                {
+                    *act = Some(Action::OpenPatternTools);
+                }
+                let mac_id = egui::Id::unique(PAT_MACRO_BAR_OPEN_ID);
+                let mac_open = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(mac_id))
+                    .unwrap_or(false);
+                let mac_btn = bevel_button(
+                    ui,
+                    "MAC",
+                    pal,
+                    mac_open,
+                    Some(if mac_open { pal.black } else { pal.lcyan }),
+                    mac_open.then_some(pal.lcyan),
+                    Vec2::new(32.0 * sc, bh),
+                    (fs - 1.0).max(8.2),
                 );
-                draw_led_slit(ui.painter(), fit_resp.rect, pal.yellow, fit_pending, pal);
-                if fit_resp.hovered() {
-                    root_hint = Some("Fit existing song or pattern notes to the current root & scale (1 undo step)");
+                if mac_btn.hovered() {
+                    dice_hint = Some("Toggle 1-row performance Macro strip in Pattern view");
                 }
-                if fit_resp.clicked() {
-                    crate::ui_gpu::dialogs::open_fit_scale_dialog(ui.ctx(), &eng.module);
-                    dirty = true;
+                if mac_btn.clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(mac_id, !mac_open));
+                    toggle_dirty = true;
                 }
+                let auto_ov_id = egui::Id::unique(PAT_AUTO_OVERLAY_ID);
+                let auto_ov_on = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(auto_ov_id))
+                    .unwrap_or(true);
+                let auto_btn = bevel_button(
+                    ui,
+                    "AUTO",
+                    pal,
+                    auto_ov_on,
+                    Some(if auto_ov_on { pal.black } else { pal.lgreen }),
+                    auto_ov_on.then_some(pal.lgreen),
+                    Vec2::new(36.0 * sc, bh),
+                    (fs - 1.0).max(8.2),
+                );
+                if auto_btn.hovered() {
+                    dice_hint =
+                        Some("Toggle ghost automation curve overlay inside Pattern channels");
+                }
+                if auto_btn.clicked() {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(auto_ov_id, !auto_ov_on));
+                    toggle_dirty = true;
+                }
+            }
+            1 => {
+                ui.label(
+                    egui::RichText::new("STEP")
+                        .font(font_ui_bold(fs - 0.5))
+                        .color(pal.lblue),
+                );
+                if bevel_button(
+                    ui,
+                    "-",
+                    pal,
+                    false,
+                    None,
+                    None,
+                    Vec2::new(16.0 * sc, bh),
+                    fs,
+                )
+                .clicked()
+                {
+                    *act = Some(Action::EditStepDec);
+                }
+                let (step_r, _) = ui.allocate_exact_size(Vec2::new(24.0 * sc, bh), Sense::hover());
+                ui.painter().rect_filled(step_r, 0.0, pal.black);
+                ui.painter().rect_stroke(
+                    step_r,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line_dim),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    step_r.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{:>2}", app.pattern.edit_step),
+                    font_mono(fs),
+                    pal.yellow,
+                );
+                if bevel_button(
+                    ui,
+                    "+",
+                    pal,
+                    false,
+                    None,
+                    None,
+                    Vec2::new(16.0 * sc, bh),
+                    fs,
+                )
+                .clicked()
+                {
+                    *act = Some(Action::EditStepInc);
+                }
+                if bevel_button(
+                    ui,
+                    "WRAP",
+                    pal,
+                    app.pattern.wrap_next,
+                    None,
+                    None,
+                    Vec2::new(42.0 * sc, bh),
+                    fs,
+                )
+                .clicked()
+                {
+                    *act = Some(Action::TogglePatternWrap);
+                }
+            }
+            2 => {
+                // One clear mode toggle: JAZZ (audition) vs EDIT (write notes).
+                let edit_label = if app.pattern.edit_mode {
+                    "EDIT"
+                } else {
+                    "JAZZ"
+                };
+                let edit_w = (52.0 * sc).round();
+                let (edit_r, edit_resp) =
+                    ui.allocate_exact_size(Vec2::new(edit_w, bh), Sense::click());
+                let (e_bg, e_border, e_fg) = if app.pattern.edit_mode {
+                    (
+                        mapped(app.theme, 0x553300),
+                        mapped(app.theme, 0xCC8800),
+                        pal.yellow,
+                    )
+                } else if edit_resp.hovered() {
+                    (mix(pal.btn_bg, pal.white, 0.14), pal.yellow, pal.white)
+                } else {
+                    (pal.btn_bg, pal.panel_line_dim, pal.lgray)
+                };
+                let ep = ui.painter();
+                ep.rect_filled(edit_r, 0.0, e_bg);
+                if app.pattern.edit_mode {
+                    ep.rect_stroke(
+                        edit_r,
+                        0.0,
+                        Stroke::new(1.0_f32, e_border),
+                        egui::StrokeKind::Inside,
+                    );
+                } else {
+                    draw_bevel(ep, edit_r, e_border, pal.btn_lo);
+                }
+                ep.text(
+                    edit_r.center(),
+                    Align2::CENTER_CENTER,
+                    edit_label,
+                    font_ui_bold(fs),
+                    e_fg,
+                );
+                draw_led_slit(ep, edit_r, pal.yellow, app.pattern.edit_mode, pal);
+                if edit_resp.hovered() {
+                    app.hover_hint = Some(
+                        "Pattern Edit mode (Ctrl+Space) — JAZZ auditions, EDIT enters notes".into(),
+                    );
+                }
+                if edit_resp.clicked() {
+                    *act = Some(Action::ToggleEditMode);
+                }
+                let has_sel = app.pattern.sel.is_some_and(|sel| !sel.is_single_cell());
+                let ps_resp = bevel_button(
+                    ui,
+                    "PLAY SEL",
+                    pal,
+                    false,
+                    if has_sel {
+                        Some(pal.lgray)
+                    } else {
+                        Some(pal.dgray)
+                    },
+                    if has_sel {
+                        None
+                    } else {
+                        Some(mapped(app.theme, 0x000014))
+                    },
+                    Vec2::new(58.0 * sc, bh),
+                    fs,
+                );
+                if ps_resp.clicked() {
+                    *act = Some(Action::PlaySelection);
+                }
+            }
+            3 => {
+                if bevel_button(
+                    ui,
+                    &format!("COPY:{}", app.pattern.copy_scope.short_label()),
+                    pal,
+                    app.pattern.copy_scope != CopyScope::All,
+                    None,
+                    None,
+                    Vec2::new(52.0 * sc, bh),
+                    fs,
+                )
+                .clicked()
+                {
+                    *act = Some(Action::CycleCopyScope);
+                }
+                if bevel_button(
+                    ui,
+                    "CHORD",
+                    pal,
+                    app.pattern.chord_mode,
+                    None,
+                    None,
+                    Vec2::new(46.0 * sc, bh),
+                    fs,
+                )
+                .clicked()
+                {
+                    *act = Some(Action::ToggleChordMode);
+                }
+                let chord_resp = bevel_button(
+                    ui,
+                    app.chord_name(),
+                    pal,
+                    app.pattern.chord_mode || app.pattern.chord_type_menu_open,
+                    Some(pal.lcyan),
+                    None,
+                    Vec2::new(46.0 * sc, bh),
+                    fs,
+                );
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique(("lt_anchor_rect", "chord_menu")),
+                        chord_resp.rect,
+                    );
+                });
+                if chord_resp.clicked() {
+                    *act = Some(Action::ChordTypeMenu);
+                }
+            }
+            4 => {
+                // Studio Dice one-click creative chips with readable names (undoable).
+                for (lbl, kind, hint, min_w) in [
+                    (
+                        "HUMANIZE",
+                        "humanize",
+                        "Humanize velocity/timing/pan (Ctrl+Z undo)",
+                        64.0,
+                    ),
+                    (
+                        "GROOVE",
+                        "groove",
+                        "Apply swing + accents + ghosts (Ctrl+Z undo)",
+                        50.0,
+                    ),
+                    (
+                        "VARY",
+                        "vary",
+                        "Shift notes 1 scale step for variation (Ctrl+Z undo)",
+                        36.0,
+                    ),
+                ] {
+                    let dr = bevel_button(
+                        ui,
+                        lbl,
+                        pal,
+                        false,
+                        Some(pal.lmagenta),
+                        None,
+                        Vec2::new(min_w * sc, bh),
+                        (fs - 1.0).max(8.5),
+                    );
+                    if dr.hovered() {
+                        dice_hint = Some(hint);
+                    }
+                    if dr.clicked() {
+                        pending_dice = Some(kind);
+                    }
+                }
+            }
+            _ => {
+                // Scale controls in visual order LOCK | root | scale | FIT.
                 let snaps = eng.module.scale_snaps();
+                let lock_bg = if eng.module.scale_lock && snaps {
+                    Some(mapped(app.theme, 0x553300))
+                } else {
+                    None
+                };
+                let lock_resp = bevel_button(
+                    ui,
+                    "LOCK",
+                    pal,
+                    eng.module.scale_lock,
+                    if snaps { Some(pal.yellow) } else { None },
+                    lock_bg,
+                    Vec2::new(40.0 * sc, bh),
+                    fs,
+                );
+                draw_led_slit(
+                    ui.painter(),
+                    lock_resp.rect,
+                    pal.yellow,
+                    eng.module.scale_lock && snaps,
+                    pal,
+                );
+                if lock_resp.clicked() {
+                    *act = Some(Action::JamScaleLockToggle);
+                }
+                let root_open_id = egui::Id::unique("lt_pat_root_piano_open");
+                let root_open = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(root_open_id))
+                    .unwrap_or(false);
+                let root_label = JAM_ROOT_NAMES[eng.module.scale_root_pc() as usize];
+                let root_resp = bevel_button(
+                    ui,
+                    root_label,
+                    pal,
+                    snaps || root_open,
+                    if root_open { Some(pal.yellow) } else { None },
+                    None,
+                    Vec2::new(28.0 * sc, bh),
+                    fs,
+                );
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::unique(("lt_anchor_rect", "root_piano_pattern")),
+                        root_resp.rect,
+                    );
+                });
+                if root_resp.hovered() {
+                    root_hint = Some(
+                        "Root note — Click: piano picker · Right-click: -1 semitone · Wheel: ±1",
+                    );
+                }
+                if root_resp.secondary_clicked() {
+                    *act = Some(Action::JamRootStep(-1));
+                } else if root_resp.clicked() {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(root_open_id, !root_open));
+                }
                 let sc_name = eng.module.scale_short();
                 let scale_resp = bevel_button(
                     ui,
@@ -4197,60 +4347,87 @@ fn draw_tools_bar(
                     );
                 });
                 if scale_resp.clicked() {
-                    act = Some(Action::ScaleMenuToggle(ScaleMenuAnchor::Pattern));
+                    *act = Some(Action::ScaleMenuToggle(ScaleMenuAnchor::Pattern));
                 }
-                let root_open_id = egui::Id::unique("lt_pat_root_piano_open");
-                let root_open = ui.ctx().data(|d| d.get_temp::<bool>(root_open_id)).unwrap_or(false);
-                let root_label = JAM_ROOT_NAMES[eng.module.scale_root_pc() as usize];
-                let root_resp = bevel_button(
+                let fit_pending =
+                    crate::ui_gpu::dialogs::scale_fit_pending(ui.ctx(), &eng.module).is_some();
+                let fit_resp = bevel_button(
                     ui,
-                    root_label,
+                    "FIT",
                     pal,
-                    snaps || root_open,
-                    if root_open { Some(pal.yellow) } else { None },
-                    None,
-                    Vec2::new(28.0 * sc, bh),
-                    fs,
+                    fit_pending,
+                    Some(if fit_pending { pal.yellow } else { pal.lgray }),
+                    if fit_pending {
+                        Some(mix(pal.scope_bg, pal.yellow, 0.22))
+                    } else {
+                        None
+                    },
+                    Vec2::new(30.0 * sc, bh),
+                    fs - 0.5,
                 );
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(
-                        egui::Id::unique(("lt_anchor_rect", "root_piano_pattern")),
-                        root_resp.rect,
+                draw_led_slit(ui.painter(), fit_resp.rect, pal.yellow, fit_pending, pal);
+                if fit_resp.hovered() {
+                    root_hint = Some(
+                        "Fit existing song or pattern notes to the current root & scale (1 undo step)",
                     );
+                }
+                if fit_resp.clicked() {
+                    crate::ui_gpu::dialogs::open_fit_scale_dialog(ui.ctx(), &eng.module);
+                    fit_requested = true;
+                }
+            }
+        }
+    };
+
+    child.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
+    if wrap_tools {
+        child.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
+            for g in 0..6usize {
+                toolbar_group(ui, pal, bh, sc, g > 0, |gui| {
+                    draw_group(gui, g, app, eng, &mut act)
                 });
-                if root_resp.hovered() {
-                    root_hint = Some("Root note — Click: piano picker · Right-click: -1 semitone · Wheel: ±1");
-                }
-                if root_resp.secondary_clicked() {
-                    act = Some(Action::JamRootStep(-1));
-                } else if root_resp.clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(root_open_id, !root_open));
-                    dirty = true;
-                }
-                let lock_bg = if eng.module.scale_lock && snaps {
-                    Some(mapped(app.theme, 0x553300))
-                } else {
-                    None
-                };
-                let lock_resp = bevel_button(
-                    ui,
-                    "LOCK",
-                    pal,
-                    eng.module.scale_lock,
-                    if snaps { Some(pal.yellow) } else { None },
-                    lock_bg,
-                    Vec2::new(40.0 * sc, bh),
-                    fs,
-                );
-                draw_led_slit(ui.painter(), lock_resp.rect, pal.yellow, eng.module.scale_lock && snaps, pal);
-                if lock_resp.clicked() {
-                    act = Some(Action::JamScaleLockToggle);
-                }
-            });
+            }
+            let fxr = draw_fx_assist_toolbar_btn(ui, pal, app.theme, bh, fs, sc);
+            if fxr.hovered() {
+                app.hover_hint = Some("Open FX Assist — chord & effect helper (Enter)".into());
+            }
+            if fxr.clicked() {
+                app.open_fx_assist();
+                dirty = true;
+            }
+        });
+    } else {
+        child.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(3.0, 2.0);
+            for g in 0..6usize {
+                toolbar_group(ui, pal, bh, sc, g > 0, |gui| {
+                    draw_group(gui, g, app, eng, &mut act)
+                });
+            }
+            // FX Assist anchored flush right in the one intentional spacer (no dead gap mid-bar).
+            let fx_lbl = "FX ASSIST";
+            let fx_g = ui
+                .painter()
+                .layout_no_wrap(fx_lbl.to_string(), font_ui_bold(fs), pal.white);
+            let fx_w = (fx_g.size().x + 12.0).max(80.0 * sc);
+            let spacer = (ui.available_width() - fx_w - 6.0).max(0.0);
+            ui.add_space(spacer);
+            let fxr = draw_fx_assist_toolbar_btn(ui, pal, app.theme, bh, fs, sc);
+            if fxr.hovered() {
+                app.hover_hint = Some("Open FX Assist — chord & effect helper (Enter)".into());
+            }
+            if fxr.clicked() {
+                app.open_fx_assist();
+                dirty = true;
+            }
         });
     }
 
     dirty |= toggle_dirty;
+    if fit_requested {
+        dirty = true;
+    }
     if let Some(h) = dice_hint.or(root_hint) {
         app.hover_hint = Some(h.into());
     }

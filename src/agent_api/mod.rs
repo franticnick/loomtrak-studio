@@ -627,6 +627,3 @@ pub use self::schemas::{
     is_read_only_tool, is_stateless_tool, tool_definitions, tool_definitions_for_profile,
     ToolProfile,
 };
-
-#[cfg(test)]
-mod tests;

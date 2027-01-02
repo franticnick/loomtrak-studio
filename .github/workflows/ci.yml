@@ -44,12 +44,12 @@ jobs:
 
       - name: Build Windows release binary
         if: runner.os == 'Windows'
-        # The windows-latest runner (16 GB RAM) runs out of memory inside
-        # rustc-LLVM when parallel codegen units optimize the large monolithic
-        # lib crate with panic=unwind, even with ThinLTO off. Serialize LLVM
-        # codegen (1 codegen unit), disable LTO, and cap parallel rustc jobs.
+        # On windows-msvc, panic="unwind" triggers an LLVM 23 SEH optimizer
+        # runaway (SmallVector grows unbounded -> ~39 GB RSS / runner OOM) at
+        # any opt level with or without LTO. Build Windows release with
+        # panic="abort" (measured ~1.8 GiB peak RSS, ~42s), ThinLTO off.
         env:
+          CARGO_PROFILE_RELEASE_PANIC: "abort"
           CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
-          CARGO_BUILD_JOBS: "2"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: cargo build --release --locked

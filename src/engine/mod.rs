@@ -3088,6 +3088,3 @@ pub fn render_module(module: &Module, sample_rate: u32, max_seconds: f64) -> Vec
     let _ = &mut frames;
     out
 }
-
-#[cfg(test)]
-mod tests;

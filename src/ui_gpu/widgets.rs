@@ -1688,6 +1688,22 @@ pub fn draw_checkmark(p: &egui::Painter, center: Pos2, size: f32, color: Color32
     ));
 }
 
+/// Crisp 6-spoke vector star for override markers (ASCII `*` is hairline-faint in ProFont Bold).
+#[inline]
+pub fn draw_override_star(p: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let r = (size * 0.5).max(2.0);
+    let sw = (size * 0.22).clamp(1.2, 1.6);
+    for (dx, dy) in [(1.0_f32, 0.0_f32), (0.5, 0.8660254), (-0.5, 0.8660254)] {
+        p.line_segment(
+            [
+                Pos2::new(center.x - dx * r, center.y - dy * r),
+                Pos2::new(center.x + dx * r, center.y + dy * r),
+            ],
+            Stroke::new(sw, color),
+        );
+    }
+}
+
 /// Semantic button hierarchy variants for consistent visual weight across the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BtnKind {
