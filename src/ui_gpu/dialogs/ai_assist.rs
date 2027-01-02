@@ -101,13 +101,13 @@ pub(super) fn draw_ai_assist(
     let mut do_history_next = false;
     let mut do_cycle_field = false;
     let focus_before = app.ai_state.focus;
-    let focus_request_key = egui::Id::new("lt_ai_focus_req");
-    let prompt_id = egui::Id::new("lt_ai_prompt_edit");
-    let prompt_h_key = egui::Id::new("lt_ai_prompt_h");
-    let modal_size_key = egui::Id::new("lt_ai_modal_size");
-    let autofocus_key = egui::Id::new("lt_ai_autofocus_done");
+    let focus_request_key = egui::Id::unique("lt_ai_focus_req");
+    let prompt_id = egui::Id::unique("lt_ai_prompt_edit");
+    let prompt_h_key = egui::Id::unique("lt_ai_prompt_h");
+    let modal_size_key = egui::Id::unique("lt_ai_modal_size");
+    let autofocus_key = egui::Id::unique("lt_ai_autofocus_done");
 
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let default_size = Vec2::new(740.0 * sc, 500.0 * sc);
     let min_modal = Vec2::new(520.0 * sc, 360.0 * sc);
     let max_modal = Vec2::new(
@@ -147,7 +147,7 @@ pub(super) fn draw_ai_assist(
     let mut resize_reset = false;
     let mut prompt_resize_delta = 0.0_f32;
     let mut prompt_resize_reset = false;
-    let below_chat_key = egui::Id::new("lt_ai_below_chat_h");
+    let below_chat_key = egui::Id::unique("lt_ai_below_chat_h");
     let mut chat_bottom_y: Option<f32> = None;
     let mut chat_overhead = 0.0_f32;
 
@@ -161,7 +161,7 @@ pub(super) fn draw_ai_assist(
         sc,
         true,
         true,
-        Some(egui::Id::new("lt_dlg_ai_pos")),
+        Some(egui::Id::unique("lt_dlg_ai_pos")),
         |ui| {
             // Top tab bar + MCP status badge.
             ui.horizontal(|ui| {
@@ -218,10 +218,10 @@ pub(super) fn draw_ai_assist(
 
             // Blocking write-confirmation modal box inside AI Assist.
             if let Some((ref req_action, ref req_path)) = pending_info {
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(mix(pal.scope_bg, pal.yellow, 0.14))
                     .stroke(Stroke::new(2.0_f32, pal.yellow))
-                    .inner_margin(egui::Margin::same(10.0))
+                    .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new("CONFIRM FILE WRITE")
@@ -306,10 +306,10 @@ pub(super) fn draw_ai_assist(
                 let chat_top_y = ui.cursor().top();
 
                 // Selectable chat log with YOU > / AI > accent bars.
-                let chat_frame = egui::Frame::none()
+                let chat_frame = egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(4.0))
+                    .inner_margin(egui::Margin::same(4))
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("lt_ai_chat")
@@ -332,9 +332,9 @@ pub(super) fn draw_ai_assist(
                                     } else {
                                         Color32::TRANSPARENT
                                     };
-                                    let row = egui::Frame::none()
+                                    let row = egui::Frame::NONE
                                         .fill(bg)
-                                        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                        .inner_margin(egui::Margin::symmetric(6, 2))
                                         .show(ui, |ui| {
                                             ui.horizontal_top(|ui| {
                                                 let text_w = ui.available_width().max(60.0);
@@ -369,10 +369,10 @@ pub(super) fn draw_ai_assist(
 
                 // Live progress / tok/s / setup status strip + OPEN SETTINGS CTA.
                 ui.add_space(4.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(if busy { mix(pal.scope_bg, pal.blue, if pal.is_light { 0.10 } else { 0.28 }) } else if needs_setup { mix(pal.scope_bg, pal.yellow, 0.16) } else { pal.scope_bg })
                     .stroke(Stroke::new(1.0_f32, if busy { pal.lcyan } else if needs_setup { pal.yellow } else { pal.panel_line }))
-                    .inner_margin(egui::Margin::symmetric(6.0, 3.0))
+                    .inner_margin(egui::Margin::symmetric(6, 3))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(&status_txt).font(font_mono(mono_fs - 0.3)).color(status_col));
@@ -475,13 +475,13 @@ pub(super) fn draw_ai_assist(
                     let btns_w = 64.0 * sc;
                     let pw = (ui.available_width() - btns_w - 6.0).max(160.0);
                     let mut te_resp_opt: Option<egui::Response> = None;
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.scope_bg)
                         .stroke(Stroke::new(
                             1.0_f32,
                             if prompt_focused { pal.lcyan } else { pal.panel_line },
                         ))
-                        .inner_margin(egui::Margin::same(3.0))
+                        .inner_margin(egui::Margin::same(3))
                         .show(ui, |ui| {
                             ui.set_width(pw - 8.0);
                             ui.set_min_height(prompt_h - 6.0);
@@ -580,10 +580,10 @@ pub(super) fn draw_ai_assist(
                 });
             } else {
                 // Settings tab with stable IDs, Tab field cycling & Enter-to-save.
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(8.0))
+                    .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new("PRESETS").font(font_ui_bold(fs - 0.5)).color(pal.lblue));
@@ -604,7 +604,7 @@ pub(super) fn draw_ai_assist(
                             ui.horizontal(|ui| {
                                 ui.add_sized([88.0 * sc, bh], egui::Label::new(egui::RichText::new(lbl).font(font_ui_bold(fs - 0.5)).color(if focus_before == field { pal.yellow } else { pal.lblue })));
                                 let te = egui::TextEdit::singleline(val_ref)
-                                    .id(egui::Id::new(id_str))
+                                    .id(egui::Id::unique(id_str))
                                     .password(is_pw)
                                     .font(font_mono(fs - 0.5));
                                 let r = ui.add_sized(Vec2::new(ui.available_width() - 8.0, bh + 2.0), te);
@@ -662,10 +662,10 @@ pub(super) fn draw_ai_assist(
                                 .font(font_ui_bold(fs - 0.8))
                                 .color(pal.lblue),
                         );
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.black)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                            .inner_margin(egui::Margin::same(4.0))
+                            .inner_margin(egui::Margin::same(4))
                             .show(ui, |ui| {
                                 egui::ScrollArea::vertical()
                                     .id_salt("lt_ai_disc")

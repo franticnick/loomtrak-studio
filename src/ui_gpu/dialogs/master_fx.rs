@@ -143,10 +143,10 @@ pub(super) fn draw_master_fx(
 
             // Preset strip with active highlight.
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(mix(pal.scope_bg, pal.panel_bg, 0.3))
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
@@ -200,10 +200,10 @@ pub(super) fn draw_master_fx(
                         pal.panel_line_dim
                     };
                     let knob_col = if active_stage { accent } else { pal.dgray };
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(mix(pal.scope_bg, pal.panel_bg, 0.25))
                         .stroke(Stroke::new(1.0_f32, border))
-                        .inner_margin(egui::Margin::same(6.0))
+                        .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
                                 ui.set_width((mod_w - 14.0).max(160.0));
@@ -377,7 +377,7 @@ pub(super) fn draw_master_fx(
         dirty = true;
     }
     if let Some((idx, val, drag_started, drag_stopped, wheel_changed)) = knob_edit {
-        let key = egui::Id::new(MFX_DRAG_BEFORE_ID);
+        let key = egui::Id::unique(MFX_DRAG_BEFORE_ID);
         if drag_started {
             ctx.data_mut(|d| d.insert_temp(key, (std::sync::Arc::new(eng.module.clone()), false)));
         }

@@ -208,7 +208,7 @@ fn draw_grid_palette_popup(
             take_chars(&active_name, 10)
         )
     };
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     if popup_backdrop(ctx, "lt_grid_palette_backdrop") {
         app.grid_close_palette_popup();
         return true;
@@ -218,7 +218,7 @@ fn draw_grid_palette_popup(
     let tile_h = (22.0 * sc).round();
     let est_h = (28.0 * sc + total.div_ceil(2) as f32 * (tile_h + 4.0)).round();
     let raw_pos = ctx
-        .data(|d| d.get_temp::<Pos2>(egui::Id::new(PALETTE_POS_ID)))
+        .data(|d| d.get_temp::<Pos2>(egui::Id::unique(PALETTE_POS_ID)))
         .unwrap_or_else(|| Pos2::new(popup.x as f32, popup.y as f32));
     let pos = Pos2::new(
         (raw_pos.x + 8.0).clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0)),
@@ -278,6 +278,7 @@ fn draw_grid_palette_popup(
                                         pal.panel_line_dim
                                     },
                                 ),
+                                egui::StrokeKind::Inside,
                             );
                             p.rect_filled(
                                 Rect::from_min_size(
@@ -330,6 +331,7 @@ fn draw_grid_palette_popup(
                                         pal.lred
                                     },
                                 ),
+                                egui::StrokeKind::Inside,
                             );
                             p.text(
                                 tr.center(),
@@ -398,7 +400,7 @@ fn draw_grid_note_picker_popup(
     let root_name = JAM_ROOT_NAMES[grid.scale_root_pc() as usize];
     let scale_open = popup.scale_menu_open
         || (app.jam_scale_menu_open && app.scale_menu_anchor == Some(ScaleMenuAnchor::Grid));
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     // Avoid backdrop fighting when the global Scale menu opens from inside Note Picker.
     if !scale_open && popup_backdrop(ctx, "lt_grid_note_picker_backdrop") {
         app.grid_close_note_picker();
@@ -408,25 +410,26 @@ fn draw_grid_note_picker_popup(
     let cols = 6usize;
     let cell_h = (22.0 * sc).round();
     let est_h = (92.0 * sc + notes.len().div_ceil(cols) as f32 * (cell_h + 3.0)).round();
-    let pos =
-        if let Some(btn_rect) = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(NOTE_BTN_RECT_ID))) {
-            Pos2::new(
-                (btn_rect.center().x - w * 0.5)
-                    .clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0)),
-                (btn_rect.max.y + 4.0).clamp(
-                    win.min.y + 24.0,
-                    (win.max.y - est_h - 8.0).max(win.min.y + 24.0),
-                ),
-            )
-        } else {
-            Pos2::new(
-                (popup.x as f32).clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0)),
-                (popup.y as f32).clamp(
-                    win.min.y + 24.0,
-                    (win.max.y - est_h - 8.0).max(win.min.y + 24.0),
-                ),
-            )
-        };
+    let pos = if let Some(btn_rect) =
+        ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique(NOTE_BTN_RECT_ID)))
+    {
+        Pos2::new(
+            (btn_rect.center().x - w * 0.5)
+                .clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0)),
+            (btn_rect.max.y + 4.0).clamp(
+                win.min.y + 24.0,
+                (win.max.y - est_h - 8.0).max(win.min.y + 24.0),
+            ),
+        )
+    } else {
+        Pos2::new(
+            (popup.x as f32).clamp(win.min.x + 8.0, (win.max.x - w - 8.0).max(win.min.x + 8.0)),
+            (popup.y as f32).clamp(
+                win.min.y + 24.0,
+                (win.max.y - est_h - 8.0).max(win.min.y + 24.0),
+            ),
+        )
+    };
     let fs = (10.5 * sc).clamp(9.0, 12.5);
     let bh = (19.0 * sc).round();
     popup_menu(
@@ -510,7 +513,7 @@ fn draw_grid_note_picker_popup(
                 );
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(
-                        egui::Id::new(("lt_anchor_rect", "scale_grid")),
+                        egui::Id::unique(("lt_anchor_rect", "scale_grid")),
                         scale_resp.rect,
                     );
                 });
@@ -665,7 +668,12 @@ fn draw_grid_note_picker_popup(
                         };
                         let p = ui.painter();
                         p.rect_filled(nr, 0.0, bg);
-                        p.rect_stroke(nr, 0.0, Stroke::new(1.0_f32, border));
+                        p.rect_stroke(
+                            nr,
+                            0.0,
+                            Stroke::new(1.0_f32, border),
+                            egui::StrokeKind::Inside,
+                        );
                         p.text(
                             nr.center(),
                             Align2::CENTER_CENTER,
@@ -753,6 +761,7 @@ fn draw_setup_card(
         rect,
         0.0,
         Stroke::new(1.0_f32, if hot { border_hover } else { border }),
+        egui::StrokeKind::Inside,
     );
     let icon_px = (1.5 * sc).clamp(1.25, 2.25);
     let icon_w = 16.0 * icon_px;
@@ -1574,7 +1583,7 @@ fn draw_grid_editor(
                 fs - 1.0,
             );
             ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new(NOTE_BTN_RECT_ID), note_resp.rect));
+                .data_mut(|d| d.insert_temp(egui::Id::unique(NOTE_BTN_RECT_ID), note_resp.rect));
             if note_resp.clicked() {
                 act = Some(Action::GridNotePickerOpen);
             }
@@ -1673,7 +1682,7 @@ fn draw_grid_editor(
             let (sw, _) = ui.allocate_exact_size(Vec2::splat((10.0 * sc).round()), Sense::hover());
             ui.painter().rect_filled(sw, 0.0, grid_instrument_color(paint_ins));
             ui.painter()
-                .rect_stroke(sw, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                .rect_stroke(sw, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
             ui.label(
                 egui::RichText::new(format!("PAINT {paint_ins:02X} {paint_name}"))
                     .font(font_mono(mono_fs - 1.0))
@@ -1890,7 +1899,7 @@ fn draw_grid_editor(
 
         // Sync horizontal scroll with app.grid.col_scroll when mutated externally.
         let max_col_scroll = col_count.saturating_sub(grid_dom::GRID_VISIBLE_COLS);
-        let sync_id = egui::Id::new("lt_grid_col_scroll_sync");
+        let sync_id = egui::Id::unique("lt_grid_col_scroll_sync");
         let prev_col_scroll = g_ui.ctx().data(|d| d.get_temp::<usize>(sync_id));
         let force_scroll_x = (!mp_mode && prev_col_scroll != Some(app.grid.col_scroll))
             .then_some(app.grid.col_scroll.min(max_col_scroll) as f32 * col_w);
@@ -1955,7 +1964,7 @@ fn draw_grid_editor(
                     Pos2::new(cx, area.min.y),
                     Vec2::new(col_w - 2.0, head_h - 2.0),
                 );
-                let resp = ui.interact(hr, ui.id().with(("grid_col_hdr", vc.page, vc.col)), Sense::click());
+                let resp = ui.interact(hr, ui.scope_id().with(("grid_col_hdr", vc.page, vc.col)), Sense::click());
                 let ch_muted = eng.mute.get(ch_idx).copied().unwrap_or(false);
                 let ch_soloed = eng.solo.get(ch_idx).copied().unwrap_or(false);
                 let is_sel = vc.col == sel_col && (!mp_mode || vc.page == page);
@@ -1972,10 +1981,7 @@ fn draw_grid_editor(
                     mix(pal.panel_bg2, col_color, 0.16)
                 };
                 p.rect_filled(hr, 0.0, hbg);
-                p.rect_stroke(
-                    hr,
-                    0.0,
-                    Stroke::new(
+                p.rect_stroke(hr, 0.0, Stroke::new(
                         1.0_f32,
                         if is_sel {
                             pal.yellow
@@ -1988,8 +1994,7 @@ fn draw_grid_editor(
                         } else {
                             col_color
                         },
-                    ),
-                );
+                    ), egui::StrokeKind::Inside);
                 let slot_tag = if is_mixed {
                     "MIX".to_string()
                 } else {
@@ -2181,7 +2186,7 @@ fn draw_grid_editor(
                     );
                 }
                 if is_sel_row {
-                    p.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                    p.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.yellow), egui::StrokeKind::Inside);
                 }
                 let row_txt = if mp_mode {
                     format!("{:02X}", step)
@@ -2240,7 +2245,7 @@ fn draw_grid_editor(
 
                     let resp = ui.interact(
                         cr,
-                        ui.id().with(("grid_step", vc.page, vc.col, step)),
+                        ui.scope_id().with(("grid_step", vc.page, vc.col, step)),
                         Sense::click_and_drag(),
                     );
                     let band_bg = if !valid {
@@ -2306,7 +2311,7 @@ fn draw_grid_editor(
                     };
                     p.rect_filled(cr, 0.0, bg);
                     if !is_cur {
-                        p.rect_stroke(cr, 0.0, Stroke::new(1.0_f32, border));
+                        p.rect_stroke(cr, 0.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
                     }
 
                     if on {
@@ -2451,7 +2456,7 @@ fn draw_grid_editor(
 
                     // Draw keyboard cursor border on top so it stays sharp over lit/playhead cells.
                     if is_cur {
-                        p.rect_stroke(cr.shrink(0.5), 0.0, Stroke::new(2.0_f32, pal.yellow));
+                        p.rect_stroke(cr.shrink(0.5), 0.0, Stroke::new(2.0_f32, pal.yellow), egui::StrokeKind::Inside);
                     }
 
                     // Pointer interactions: Shift+drag block select, click empty to paint, click lit to select, drag lit to scrub velocity.
@@ -2472,7 +2477,7 @@ fn draw_grid_editor(
                             });
                             app.grid.drag_active = true;
                             ui.ctx()
-                                .data_mut(|d| d.insert_temp(egui::Id::new(DRAG_SEL_ID), true));
+                                .data_mut(|d| d.insert_temp(egui::Id::unique(DRAG_SEL_ID), true));
                             dirty = true;
                         } else if on && !is_off {
                             let cur_level = step_data.level.clamp(1, grid_dom::GRID_VEL_LEVELS);
@@ -2513,7 +2518,7 @@ fn draw_grid_editor(
                             }
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
-                                    egui::Id::new(VEL_DRAG_ID),
+                                    egui::Id::unique(VEL_DRAG_ID),
                                     GridVelDrag {
                                         page: vc.page,
                                         col: vc.col,
@@ -2578,7 +2583,7 @@ fn draw_grid_editor(
                         app.grid.row = step;
                         let pos = resp.interact_pointer_pos().unwrap_or(cr.right_top());
                         ui.ctx()
-                            .data_mut(|d| d.insert_temp(egui::Id::new(PALETTE_POS_ID), pos));
+                            .data_mut(|d| d.insert_temp(egui::Id::unique(PALETTE_POS_ID), pos));
                         app.grid_open_palette_popup(pos.x.round() as i32, pos.y.round() as i32);
                         dirty = true;
                     }
@@ -2616,7 +2621,7 @@ fn draw_grid_editor(
         });
 
         // Continue / finish active click-and-slide velocity scrub on a lit cell.
-        let vel_drag_id = egui::Id::new(VEL_DRAG_ID);
+        let vel_drag_id = egui::Id::unique(VEL_DRAG_ID);
         if let Some(mut vd) = ui.ctx().data(|d| d.get_temp::<GridVelDrag>(vel_drag_id)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
@@ -2659,15 +2664,15 @@ fn draw_grid_editor(
                 vd.cell_rect.center().x - 18.0 * sc,
                 (vd.cell_rect.min.y - 20.0 * sc).max(4.0),
             );
-            egui::Area::new(ui.id().with("grid_vel_drag_badge"))
+            egui::Area::new(ui.scope_id().with("grid_vel_drag_badge"))
                 .order(egui::Order::Tooltip)
                 .interactable(false)
                 .fixed_pos(badge_pos)
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.panel_bg)
                         .stroke(Stroke::new(1.0_f32, pal.yellow))
-                        .inner_margin(egui::Margin::symmetric(5.0, 2.0))
+                        .inner_margin(egui::Margin::symmetric(5, 2))
                         .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(format!("V{}", vd.last_level))
@@ -2687,7 +2692,7 @@ fn draw_grid_editor(
             } else {
                 ui.ctx().data_mut(|d| d.insert_temp(vel_drag_id, vd));
             }
-        } else if app.grid.drag_active && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(DRAG_SEL_ID))).unwrap_or(false) {
+        } else if app.grid.drag_active && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique(DRAG_SEL_ID))).unwrap_or(false) {
             if let Some((hpage, hcol, hstep)) = hovered_cell {
                 if hpage == app.grid.page {
                     if let Some(sel) = app.grid.sel.as_mut() {
@@ -2704,7 +2709,7 @@ fn draw_grid_editor(
             if primary_released {
                 app.grid.drag_active = false;
                 ui.ctx()
-                    .data_mut(|d| d.remove_temp::<bool>(egui::Id::new(DRAG_SEL_ID)));
+                    .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(DRAG_SEL_ID)));
                 if let Some(sel) = app.grid.sel {
                     let (c0, c1, r0, r1) = sel.bounds();
                     app.set_status(format!(
@@ -2731,7 +2736,7 @@ fn draw_grid_editor(
         if !mp_mode {
             if force_scroll_x.is_none() {
                 let scrolled_col =
-                    ((scroll_out.state.offset.x / col_w.max(1.0)).round() as usize).min(max_col_scroll);
+                    ((scroll_out.state.clamped_offset().x / col_w.max(1.0)).round() as usize).min(max_col_scroll);
                 app.grid.col_scroll = scrolled_col;
             }
             ui.ctx()
@@ -2782,13 +2787,13 @@ fn draw_grid_editor(
         let mut note_step_req: Option<i32> = None;
         let mut vel_set_req: Option<u8> = None;
         let mut fx_box_rect = Rect::NOTHING;
-        let fx_popup_key = egui::Id::new(INSPECT_FX_POPUP_ID);
+        let fx_popup_key = egui::Id::unique(INSPECT_FX_POPUP_ID);
         let mut fx_popup_open = ui
             .ctx()
             .data(|d| d.get_temp::<bool>(fx_popup_key))
             .unwrap_or(false);
 
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(pal.panel_bg)
             .stroke(Stroke::new(
                 1.0_f32,
@@ -2798,7 +2803,7 @@ fn draw_grid_editor(
                     pal.panel_line
                 },
             ))
-            .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+            .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 ui.set_width((ui.available_width()).max(200.0));
                 ui.set_min_height((inspector_h - 10.0).max(40.0));
@@ -2851,7 +2856,7 @@ fn draw_grid_editor(
                         ui.allocate_exact_size(Vec2::new(32.0 * sc, row_bh), Sense::hover());
                     let np = ui.painter();
                     np.rect_filled(nr, 0.0, pal.scope_bg);
-                    np.rect_stroke(nr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                    np.rect_stroke(nr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
                     np.text(
                         nr.center(),
                         Align2::CENTER_CENTER,
@@ -2986,10 +2991,7 @@ fn draw_grid_editor(
                             pal.scope_bg
                         },
                     );
-                    fp.rect_stroke(
-                        fr,
-                        0.0,
-                        Stroke::new(
+                    fp.rect_stroke(fr, 0.0, Stroke::new(
                             1.0_f32,
                             if fx_popup_open || f_resp.hovered() {
                                 pal.yellow
@@ -2998,8 +3000,7 @@ fn draw_grid_editor(
                             } else {
                                 pal.panel_line_dim
                             },
-                        ),
-                    );
+                        ), egui::StrokeKind::Inside);
                     let text_clip = Rect::from_min_max(
                         fr.min + Vec2::new(4.0, 1.0),
                         Pos2::new(fr.max.x - 14.0, fr.max.y - 1.0),
@@ -3148,18 +3149,14 @@ fn draw_grid_editor(
                             );
                             let sp = ui.painter();
                             sp.rect_filled(sr, 0.0, pal.scope_bg);
-                            sp.rect_stroke(
-                                sr,
-                                0.0,
-                                Stroke::new(
+                            sp.rect_stroke(sr, 0.0, Stroke::new(
                                     1.0_f32,
                                     if s_resp.hovered() || s_resp.dragged() {
                                         pal.yellow
                                     } else {
                                         pal.panel_line_dim
                                     },
-                                ),
-                            );
+                                ), egui::StrokeKind::Inside);
                             let frac = (val as f32 / max_v as f32).clamp(0.0, 1.0);
                             let fill_w = (frac * (sr.width() - 2.0)).round();
                             if fill_w > 0.0 {
@@ -3195,7 +3192,7 @@ fn draw_grid_editor(
                                     if np != sel_cell.param {
                                         let push_undo = !s_resp.dragged()
                                             && !ui.ctx().data(|d| {
-                                                d.get_temp::<InspectFxDrag>(egui::Id::new(
+                                                d.get_temp::<InspectFxDrag>(egui::Id::unique(
                                                     INSPECT_FX_DRAG_ID,
                                                 ))
                                                 .is_some()
@@ -3318,7 +3315,7 @@ fn draw_grid_editor(
 
         // Floating FX Picker popup anchored above the Step Inspector FX box.
         if fx_popup_open && app.dialog.is_none() && app.help.overlay.is_none() {
-            let win = ui.ctx().screen_rect();
+            let win = ui.ctx().viewport_rect();
             let pop_w = (368.0 * sc).min((win.width() - 24.0).max(220.0)).round();
             let list_max_h = (252.0 * sc).min((win.height() - 120.0).max(120.0)).round();
             let est_h = list_max_h + 52.0 * sc;
@@ -3331,14 +3328,14 @@ fn draw_grid_editor(
                 .clamp(8.0, (win.height() - est_h - 8.0).max(8.0))
                 .round();
             let mut close_pop = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            let pop_resp = egui::Area::new(egui::Id::new("lt_grid_fx_picker_area"))
+            let pop_resp = egui::Area::new(egui::Id::unique("lt_grid_fx_picker_area"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(Pos2::new(px, py))
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.panel_bg)
                         .stroke(Stroke::new(1.2_f32, pal.yellow))
-                        .inner_margin(egui::Margin::same(6.0))
+                        .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_width(pop_w - 12.0);
                             ui.horizontal(|ui| {
@@ -3429,18 +3426,14 @@ fn draw_grid_editor(
                                                             pal.scope_bg
                                                         },
                                                     );
-                                                    rp.rect_stroke(
-                                                        rr,
-                                                        0.0,
-                                                        Stroke::new(
+                                                    rp.rect_stroke(rr, 0.0, Stroke::new(
                                                             1.0_f32,
                                                             if is_cur || r_resp.hovered() {
                                                                 pal.yellow
                                                             } else {
                                                                 pal.panel_line_dim
                                                             },
-                                                        ),
-                                                    );
+                                                        ), egui::StrokeKind::Inside);
                                                     rp.rect_filled(
                                                         Rect::from_min_size(
                                                             Pos2::new(rr.min.x + 1.0, rr.min.y + 2.0),
@@ -3492,7 +3485,7 @@ fn draw_grid_editor(
         }
 
         // Apply Step Inspector mutations with clean undo history.
-        let fx_drag_id = egui::Id::new(INSPECT_FX_DRAG_ID);
+        let fx_drag_id = egui::Id::unique(INSPECT_FX_DRAG_ID);
         if fx_drag_started {
             if let Some(before) = eng.module.patterns.get(pat_idx).cloned() {
                 ui.ctx().data_mut(|d| {
@@ -3970,7 +3963,7 @@ fn draw_grid_acid(
                 fs - 1.0,
             );
             ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new(NOTE_BTN_RECT_ID), note_resp.rect));
+                .data_mut(|d| d.insert_temp(egui::Id::unique(NOTE_BTN_RECT_ID), note_resp.rect));
             if note_resp.clicked() {
                 act = Some(Action::GridNotePickerOpen);
             }
@@ -4120,11 +4113,7 @@ fn draw_grid_acid(
             0.0,
             acid_col,
         );
-        pp.rect_stroke(
-            pr,
-            0.0,
-            Stroke::new(1.2_f32, mix(acid_col, pal.panel_line, 0.45)),
-        );
+        pp.rect_stroke(pr, 0.0, Stroke::new(1.2_f32, mix(acid_col, pal.panel_line, 0.45)), egui::StrokeKind::Inside);
 
         let brand_w = (122.0 * sc).clamp(100.0, 150.0).round();
         let brand_rect = Rect::from_min_size(
@@ -4132,11 +4121,7 @@ fn draw_grid_acid(
             Vec2::new(brand_w, plate_h - 16.0),
         );
         pp.rect_filled(brand_rect, 0.0, Color32::from_rgb(0x08, 0x06, 0x05));
-        pp.rect_stroke(
-            brand_rect,
-            0.0,
-            Stroke::new(1.0_f32, mix(acid_col, pal.panel_line_dim, 0.35)),
-        );
+        pp.rect_stroke(brand_rect, 0.0, Stroke::new(1.0_f32, mix(acid_col, pal.panel_line_dim, 0.35)), egui::StrokeKind::Inside);
         pp.text(
             Pos2::new(brand_rect.center().x, brand_rect.min.y + 15.0 * sc),
             Align2::CENTER_CENTER,
@@ -4156,7 +4141,7 @@ fn draw_grid_acid(
             Vec2::new(brand_w - 22.0 * sc, 20.0 * sc),
         );
         pp.rect_filled(wave_box, 0.0, Color32::from_rgb(0x04, 0x08, 0x0A));
-        pp.rect_stroke(wave_box, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        pp.rect_stroke(wave_box, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
         let wpts = if patch.waveform == 0 {
             vec![
                 Pos2::new(wave_box.min.x + 4.0, wave_box.max.y - 4.0),
@@ -4221,11 +4206,7 @@ fn draw_grid_acid(
                     Color32::from_rgb(0x1C, 0x16, 0x14)
                 },
             );
-            pp.rect_stroke(
-                lr,
-                0.0,
-                Stroke::new(1.0_f32, if on { pal.white } else { pal.panel_line_dim }),
-            );
+            pp.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, if on { pal.white } else { pal.panel_line_dim }), egui::StrokeKind::Inside);
             pp.text(
                 Pos2::new(lr.max.x + 4.0, lr.center().y),
                 Align2::LEFT_CENTER,
@@ -4242,11 +4223,7 @@ fn draw_grid_acid(
             Vec2::new(filt_w, plate_h - 20.0),
         );
         pp.rect_filled(filt_rect, 0.0, Color32::from_rgb(0x04, 0x08, 0x0A));
-        pp.rect_stroke(
-            filt_rect,
-            0.0,
-            Stroke::new(1.0_f32, mix(acid_col, pal.panel_line_dim, 0.35)),
-        );
+        pp.rect_stroke(filt_rect, 0.0, Stroke::new(1.0_f32, mix(acid_col, pal.panel_line_dim, 0.35)), egui::StrokeKind::Inside);
         let cut_n = (patch.cutoff as f32 / 100.0).clamp(0.05, 0.95);
         let env_n = (patch.env_mod as f32 / 100.0).clamp(0.0, 1.0);
         let res_n = (patch.resonance as f32 / 100.0).clamp(0.0, 1.0);
@@ -4330,7 +4307,7 @@ fn draw_grid_acid(
                     Some(def_v),
                     false,
                 );
-                let undo_id = ui.id().with(("acid_knob_before", idx));
+                let undo_id = ui.scope_id().with(("acid_knob_before", idx));
                 if ev.drag_started {
                     ui.ctx()
                         .data_mut(|d| d.insert_temp(undo_id, eng.module.clone()));
@@ -4403,18 +4380,14 @@ fn draw_grid_acid(
             let lh = row_heights[li];
             let lr = Rect::from_min_size(Pos2::new(ga.min.x, ry), Vec2::new(lbl_w - 3.0, lh));
             p.rect_filled(lr, 0.0, pal.panel_bg2);
-            p.rect_stroke(
-                lr,
-                0.0,
-                Stroke::new(
+            p.rect_stroke(lr, 0.0, Stroke::new(
                     1.0_f32,
                     if li == 6 {
                         label_cols[li]
                     } else {
                         pal.panel_line_dim
                     },
-                ),
-            );
+                ), egui::StrokeKind::Inside);
             if li == 6 {
                 p.text(
                     Pos2::new(lr.center().x, lr.min.y + lh * 0.28),
@@ -4437,7 +4410,7 @@ fn draw_grid_acid(
                     font_mono((mono_fs - 2.5).max(7.0)),
                     pal.dgray,
                 );
-                let lresp = ui.interact(lr, ui.id().with("acid_lock_flip"), Sense::click());
+                let lresp = ui.interact(lr, ui.scope_id().with("acid_lock_flip"), Sense::click());
                 if lresp.clicked() {
                     act = Some(Action::GridAcidLockModeToggle);
                 }
@@ -4504,10 +4477,7 @@ fn draw_grid_acid(
                                 pal.lred,
                             );
                         }
-                        p.rect_stroke(
-                            if is_cursor { cr.shrink(0.5) } else { cr },
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(if is_cursor { cr.shrink(0.5) } else { cr }, 0.0, Stroke::new(
                                 if is_cursor { 1.5_f32 } else { 1.0_f32 },
                                 if is_cursor {
                                     pal.yellow
@@ -4518,8 +4488,7 @@ fn draw_grid_acid(
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
                         p.text(
                             cr.center(),
                             Align2::CENTER_CENTER,
@@ -4539,7 +4508,7 @@ fn draw_grid_acid(
                     1 => {
                         let resp = ui.interact(
                             cr,
-                            ui.id().with(("acid_note", step)),
+                            ui.scope_id().with(("acid_note", step)),
                             Sense::click_and_drag(),
                         );
                         p.rect_filled(
@@ -4553,10 +4522,7 @@ fn draw_grid_acid(
                                 bg
                             },
                         );
-                        p.rect_stroke(
-                            cr,
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(cr, 0.0, Stroke::new(
                                 1.0_f32,
                                 if is_cursor {
                                     pal.yellow
@@ -4567,8 +4533,7 @@ fn draw_grid_acid(
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
                         let txt = if is_hit {
                             note_to_string(sdata.note)
                         } else if is_off {
@@ -4589,7 +4554,7 @@ fn draw_grid_acid(
                                 pal.dgray
                             },
                         );
-                        let note_drag_id = ui.id().with(("acid_note_drag", step));
+                        let note_drag_id = ui.scope_id().with(("acid_note_drag", step));
                         if valid && resp.drag_started() {
                             let start_note = if is_hit {
                                 sdata.note
@@ -4681,7 +4646,7 @@ fn draw_grid_acid(
                     }
                     2 => {
                         let resp =
-                            ui.interact(cr, ui.id().with(("acid_oct", step)), Sense::click());
+                            ui.interact(cr, ui.scope_id().with(("acid_oct", step)), Sense::click());
                         let rel = sdata.note as i32 - root_note;
                         let oct_txt = if !is_hit {
                             "."
@@ -4707,18 +4672,14 @@ fn draw_grid_acid(
                             pal.lgray
                         };
                         p.rect_filled(cr, 0.0, oct_bg);
-                        p.rect_stroke(
-                            cr,
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(cr, 0.0, Stroke::new(
                                 1.0_f32,
                                 if is_cursor {
                                     pal.yellow
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
                         p.text(
                             cr.center(),
                             Align2::CENTER_CENTER,
@@ -4733,7 +4694,7 @@ fn draw_grid_acid(
                     }
                     3 => {
                         let resp =
-                            ui.interact(cr, ui.id().with(("acid_gate", step)), Sense::click());
+                            ui.interact(cr, ui.scope_id().with(("acid_gate", step)), Sense::click());
                         let gbg = if is_hit {
                             mix(pal.scope_bg, pal.lgreen, 0.32)
                         } else if is_off {
@@ -4742,10 +4703,7 @@ fn draw_grid_acid(
                             bg
                         };
                         p.rect_filled(cr, 0.0, gbg);
-                        p.rect_stroke(
-                            cr,
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(cr, 0.0, Stroke::new(
                                 1.0_f32,
                                 if is_cursor {
                                     pal.yellow
@@ -4756,8 +4714,7 @@ fn draw_grid_acid(
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
                         p.text(
                             cr.center(),
                             Align2::CENTER_CENTER,
@@ -4788,7 +4745,7 @@ fn draw_grid_acid(
                     }
                     4 => {
                         let resp =
-                            ui.interact(cr, ui.id().with(("acid_acc", step)), Sense::click());
+                            ui.interact(cr, ui.scope_id().with(("acid_acc", step)), Sense::click());
                         let on = is_hit && sdata.accent;
                         p.rect_filled(
                             cr,
@@ -4799,10 +4756,7 @@ fn draw_grid_acid(
                                 bg
                             },
                         );
-                        p.rect_stroke(
-                            cr,
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(cr, 0.0, Stroke::new(
                                 1.0_f32,
                                 if is_cursor {
                                     pal.yellow
@@ -4811,8 +4765,7 @@ fn draw_grid_acid(
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
                         if on {
                             p.text(
                                 cr.center(),
@@ -4829,7 +4782,7 @@ fn draw_grid_acid(
                     }
                     5 => {
                         let resp =
-                            ui.interact(cr, ui.id().with(("acid_sld", step)), Sense::click());
+                            ui.interact(cr, ui.scope_id().with(("acid_sld", step)), Sense::click());
                         let on = is_hit && sdata.slide;
                         p.rect_filled(
                             cr,
@@ -4840,10 +4793,7 @@ fn draw_grid_acid(
                                 bg
                             },
                         );
-                        p.rect_stroke(
-                            cr,
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(cr, 0.0, Stroke::new(
                                 1.0_f32,
                                 if is_cursor {
                                     pal.yellow
@@ -4852,8 +4802,7 @@ fn draw_grid_acid(
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
                         if on {
                             p.text(
                                 cr.center(),
@@ -4871,7 +4820,7 @@ fn draw_grid_acid(
                     _ => {
                         let resp = ui.interact(
                             cr,
-                            ui.id().with(("acid_lock", step)),
+                            ui.scope_id().with(("acid_lock", step)),
                             Sense::click_and_drag(),
                         );
                         p.rect_filled(cr, 0.0, bg);
@@ -4932,10 +4881,7 @@ fn draw_grid_acid(
                                 other_col,
                             );
                         }
-                        p.rect_stroke(
-                            cr,
-                            0.0,
-                            Stroke::new(
+                        p.rect_stroke(cr, 0.0, Stroke::new(
                                 1.0_f32,
                                 if is_cursor {
                                     pal.yellow
@@ -4944,10 +4890,9 @@ fn draw_grid_acid(
                                 } else {
                                     pal.panel_line_dim
                                 },
-                            ),
-                        );
+                            ), egui::StrokeKind::Inside);
 
-                        let lock_undo_id = ui.id().with(("acid_lock_before", step));
+                        let lock_undo_id = ui.scope_id().with(("acid_lock_before", step));
                         if valid && resp.drag_started() {
                             ui.ctx()
                                 .data_mut(|d| d.insert_temp(lock_undo_id, eng.module.clone()));

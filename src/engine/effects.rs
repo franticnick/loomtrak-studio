@@ -721,7 +721,7 @@ impl Engine {
         if param == 0 {
             return;
         }
-        if tick % param as u32 == 0 {
+        if tick.is_multiple_of(param as u32) {
             self.trigger_note(ch, 0, 0, 0);
             self.trigger_instrument(ch);
         }
@@ -1339,8 +1339,8 @@ impl Engine {
             if let Some(target) = self.queued_jam_order {
                 let fire = match self.jam_quantize {
                     JamQuantize::Immediate => true,
-                    JamQuantize::Bar16 => row % 16 == 0,
-                    JamQuantize::Bar32 => row % 32 == 0,
+                    JamQuantize::Bar16 => row.is_multiple_of(16),
+                    JamQuantize::Bar32 => row.is_multiple_of(32),
                     JamQuantize::Pattern => false,
                 };
                 if fire {

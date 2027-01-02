@@ -108,7 +108,7 @@ fn decode_sample_data(bytes: &[u8], sixteen_bit: bool) -> Vec<f32> {
     if sixteen_bit {
         let mut out = Vec::with_capacity(bytes.len() / 2);
         let mut acc: i16 = 0;
-        for chunk in bytes.chunks_exact(2) {
+        for chunk in bytes.as_chunks::<2>().0 {
             let delta = i16::from_le_bytes([chunk[0], chunk[1]]);
             acc = acc.wrapping_add(delta);
             out.push(acc as f32 / 32768.0);

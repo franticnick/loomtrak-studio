@@ -244,7 +244,7 @@ fn analyze_pcm(pcm: &[f32], rate: u32, note: Option<u8>) -> Json {
     let mut sum_lr = 0.0f64;
     let mut sum_l_sq = 0.0f64;
     let mut sum_r_sq = 0.0f64;
-    for pair in pcm.chunks_exact(2) {
+    for pair in pcm.as_chunks::<2>().0 {
         let l = pair[0] as f64;
         let r = pair[1] as f64;
         peak = peak.max(l.abs()).max(r.abs());

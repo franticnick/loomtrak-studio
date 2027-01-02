@@ -35,9 +35,11 @@ fn run_frame(
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
         ..Default::default()
     };
-    ctx.run(input, |ctx| {
-        let _ = shell::draw_native_shell(ctx, app, render_eng);
-    })
+    let mut out = ctx.run_pass(input, |ctx| {
+        let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
+    });
+    out.textures_delta.clear();
+    out
 }
 
 fn collect_text_positions(

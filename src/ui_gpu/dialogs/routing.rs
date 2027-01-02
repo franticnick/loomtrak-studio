@@ -215,10 +215,10 @@ fn section_card(
     fs: f32,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(mix(pal.scope_bg, pal.panel_bg, 0.28))
         .stroke(Stroke::new(1.0_f32, mix(pal.panel_line, accent, 0.35)))
-        .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+        .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (dot_r, _) = ui.allocate_exact_size(Vec2::new(6.0, 9.0), Sense::hover());
@@ -300,7 +300,12 @@ fn draw_signal_flow_strip(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
 
     let orange = mapped(theme, 0xFF8833);
     // 8 total nodes: fixed CHxx source, 5 draggable FX stages in `order`, fixed DLY A / REV B sends.
@@ -348,7 +353,7 @@ fn draw_signal_flow_strip(
     let mut x = rect.min.x + pad_x;
     let dim_line = mix(pal.scope_bg, pal.panel_line, 0.55);
 
-    let drag_id = egui::Id::new(("rt_flow_drag_stage", ch));
+    let drag_id = egui::Id::unique(("rt_flow_drag_stage", ch));
     let mut dragging_slot: Option<usize> = ui.ctx().data(|d| d.get_temp::<usize>(drag_id));
     let mut stage_rects: [Rect; FX_STAGE_COUNT] = [Rect::NOTHING; FX_STAGE_COUNT];
     let mut drag_stopped = false;
@@ -368,7 +373,7 @@ fn draw_signal_flow_strip(
         } else {
             Sense::hover()
         };
-        let resp = ui.interact(br, ui.id().with(("rt_flow_node", ch, idx)), sense);
+        let resp = ui.interact(br, ui.scope_id().with(("rt_flow_node", ch, idx)), sense);
         if draggable && resp.drag_started() {
             dragging_slot = stage_slot;
             ui.ctx().data_mut(|d| {
@@ -414,6 +419,7 @@ fn draw_signal_flow_strip(
             br,
             0.0,
             Stroke::new(if on || is_dragged { 1.2_f32 } else { 1.0_f32 }, border),
+            egui::StrokeKind::Inside,
         );
         p.text(
             br.center(),
@@ -493,7 +499,12 @@ fn draw_signal_flow_strip(
                     Vec2::new(bw.max(38.0 * sc), (16.0 * sc).round()),
                 );
                 p.rect_filled(ghost_r, 0.0, mix(pal.scope_bg, pal.yellow, 0.35));
-                p.rect_stroke(ghost_r, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                p.rect_stroke(
+                    ghost_r,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.yellow),
+                    egui::StrokeKind::Inside,
+                );
                 p.text(
                     ghost_r.center(),
                     Align2::CENTER_CENTER,
@@ -547,7 +558,12 @@ fn draw_tone_response_curve(
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
     p.rect_filled(r, 0.0, pal.black);
-    p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let mid_y = r.center().y;
     p.line_segment(
         [
@@ -596,7 +612,12 @@ fn draw_duck_envelope(
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
     p.rect_filled(r, 0.0, pal.black);
-    p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let top_y = r.min.y + 4.0;
     let bot_y = r.max.y - 4.0;
     let span_y = (bot_y - top_y).max(4.0);
@@ -650,7 +671,12 @@ fn draw_delay_tap_viz(
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
     p.rect_filled(r, 0.0, pal.black);
-    p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let mid_y = r.center().y;
     p.line_segment(
         [
@@ -715,7 +741,12 @@ fn draw_reverb_tail_viz(
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
     p.rect_filled(r, 0.0, pal.black);
-    p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let mid_y = r.center().y;
     let pre_frac = (predelay.min(80) as f32 / 80.0) * 0.25;
     let start_x = r.min.x + 6.0 + pre_frac * (r.width() - 12.0);
@@ -897,7 +928,12 @@ fn draw_interactive_automation_canvas(
 
     let p = ui.painter();
     p.rect_filled(gr, 0.0, pal.black);
-    p.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        gr,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     // Horizontal grid lines & labels (0/25/50/75/100%).
     for v in [0u8, 25, 50, 75, 100] {
@@ -1097,7 +1133,7 @@ fn draw_interactive_automation_canvas(
     // Highlight hovered segment curve & remember it for one-click curve presets.
     if let Some(si) = hovered_seg {
         if let Some(li) = lane_idx {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new(ROUTING_AUTO_LAST_SEG_ID), (li, si)));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ROUTING_AUTO_LAST_SEG_ID), (li, si)));
         }
         if let Some(pair) = lane.points.get(si..si + 2) {
             let (a, b) = (pair[0], pair[1]);
@@ -1146,11 +1182,16 @@ fn draw_interactive_automation_canvas(
         };
         let hr = Rect::from_center_size(cp, Vec2::splat(sz));
         p.rect_filled(hr, 0.0, if is_sel || is_hov { pal.yellow } else { col });
-        p.rect_stroke(hr, 0.0, Stroke::new(1.2_f32, pal.white));
+        p.rect_stroke(
+            hr,
+            0.0,
+            Stroke::new(1.2_f32, pal.white),
+            egui::StrokeKind::Inside,
+        );
     }
 
     // Draw live preview stroke while Ctrl+dragging outside the automation line.
-    let drag_id = egui::Id::new(ROUTING_AUTO_DRAG_ID);
+    let drag_id = egui::Id::unique(ROUTING_AUTO_DRAG_ID);
     if let Some(ds) = ctx.data(|d| d.get_temp::<AutoDragState>(drag_id)) {
         if ds.lane_idx == lane_idx
             && matches!(ds.mode, AutoDragMode::Freehand)
@@ -1330,7 +1371,7 @@ fn draw_interactive_automation_canvas(
                         st.point = idx;
                     }
                     ctx.data_mut(|d| {
-                        d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::new(
+                        d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::unique(
                             ROUTING_AUTO_TARGET_ID,
                         ));
                         d.insert_temp(
@@ -1475,7 +1516,7 @@ fn draw_interactive_automation_canvas(
                     }
                     if ensured_idx.is_some() {
                         ctx.data_mut(|d| {
-                            d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::new(
+                            d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::unique(
                                 ROUTING_AUTO_TARGET_ID,
                             ));
                         });
@@ -1531,7 +1572,7 @@ fn draw_interactive_automation_canvas(
                         st.point = idx;
                     }
                     ctx.data_mut(|d| {
-                        d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::new(
+                        d.remove_temp::<Option<(usize, AutomationParam)>>(egui::Id::unique(
                             ROUTING_AUTO_TARGET_ID,
                         ));
                     });
@@ -1609,10 +1650,10 @@ pub(super) fn draw_routing(
                     let lw = (240.0 * sc).round();
                     ui.horizontal_top(|ui| {
                         // Left aligned channel list with live VU + active processing dots.
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.scope_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                            .inner_margin(egui::Margin::same(4.0))
+                            .inner_margin(egui::Margin::same(4))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     ui.set_width(lw - 8.0);
@@ -1678,7 +1719,7 @@ pub(super) fn draw_routing(
                                                 };
                                                 p.rect_filled(rr, 0.0, row_bg);
                                                 if active {
-                                                    p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                                                    p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, pal.yellow), egui::StrokeKind::Inside);
                                                 }
                                                 // Live VU sliver on left edge.
                                                 let vu_h = (rr.height() - 2.0) * lvl;
@@ -1780,10 +1821,10 @@ pub(super) fn draw_routing(
 
                         // Right interactive channel console.
                         let rw = (ui.available_width() - 4.0).max(320.0);
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.panel_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                            .inner_margin(egui::Margin::same(8.0))
+                            .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     ui.set_width((rw - 16.0).max(300.0));
@@ -1982,7 +2023,7 @@ pub(super) fn draw_routing(
 
                                     // Row 2: TONE, DRIVE & 3-BAND EQ (with live response curve).
                                     section_card(ui, pal, "TONE, DRIVE & EQ", pal.lgreen, fs, |ui| {
-                                        let m_id = egui::Id::new("lt_rt_tone_drag");
+                                        let m_id = egui::Id::unique("lt_rt_tone_drag");
                                         let mut apply_mod_knob = |ev: crate::ui_gpu::widgets::KnobEvent, cur: i32, kind: &str| {
                                             if ev.drag_started {
                                                 drag_begin(ctx, m_id, "channel tone", &eng.module);
@@ -2201,7 +2242,7 @@ pub(super) fn draw_routing(
                     let half_w = ((ui.available_width() - 10.0) * 0.5).floor();
                     let card_inner_w = (half_w - 22.0).max(200.0);
                     let k_r = (20.0 * sc).clamp(15.0, 24.0);
-                    let bus_drag_id = egui::Id::new("lt_rt_bus_drag");
+                    let bus_drag_id = egui::Id::unique("lt_rt_bus_drag");
                     let bus_prev_h = sibling_pair_heights(ctx, "lt_rt_bus_pair_h");
                     let mut bus_a_h = 0.0_f32;
                     let mut bus_b_h = 0.0_f32;
@@ -2210,7 +2251,7 @@ pub(super) fn draw_routing(
                         ui.spacing_mut().item_spacing.x = 10.0;
 
                         // LEFT RACK: BUS A — PING-PONG DELAY
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.panel_bg)
                             .stroke(Stroke::new(
                                 1.2_f32,
@@ -2224,7 +2265,7 @@ pub(super) fn draw_routing(
                                     },
                                 ),
                             ))
-                            .inner_margin(egui::Margin::same(10.0))
+                            .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {
                                 ui.set_min_height(bus_prev_h.1);
                                 bus_a_h = ui
@@ -2506,7 +2547,7 @@ pub(super) fn draw_routing(
                             });
 
                         // RIGHT RACK: BUS B — STEREO REVERB
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.panel_bg)
                             .stroke(Stroke::new(
                                 1.2_f32,
@@ -2520,7 +2561,7 @@ pub(super) fn draw_routing(
                                     },
                                 ),
                             ))
-                            .inner_margin(egui::Margin::same(10.0))
+                            .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {
                                 ui.set_min_height(bus_prev_h.0);
                                 bus_b_h = ui
@@ -2783,10 +2824,10 @@ pub(super) fn draw_routing(
                     let lw = (214.0 * sc).round();
                     ui.horizontal_top(|ui| {
                         // Left lane sidebar with sparklines.
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.scope_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                            .inner_margin(egui::Margin::same(5.0))
+                            .inner_margin(egui::Margin::same(5))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     ui.set_width(lw - 10.0);
@@ -2807,7 +2848,7 @@ pub(super) fn draw_routing(
                                                 ui.label(egui::RichText::new("No lanes yet.").font(font_ui(fs - 0.5)).color(pal.dgray));
                                                 ui.label(egui::RichText::new("Click + LANE to start.").font(font_ui(fs - 0.8)).color(pal.dgray));
                                             }
-                                            let target_id = egui::Id::new(ROUTING_AUTO_TARGET_ID);
+                                            let target_id = egui::Id::unique(ROUTING_AUTO_TARGET_ID);
                                             let viewing_empty = ctx
                                                 .data(|d| d.get_temp::<Option<(usize, AutomationParam)>>(target_id))
                                                 .flatten()
@@ -2831,7 +2872,7 @@ pub(super) fn draw_routing(
                                                 );
                                                 let lp = ui.painter();
                                                 lp.rect_filled(lr, 0.0, if active { pal.select_bg } else if lresp.hovered() { pal.btn_bg_hover } else { mix(pal.scope_bg, pal.panel_bg, 0.4) });
-                                                lp.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, if active { pal.yellow } else { pal.panel_line_dim }));
+                                                lp.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, if active { pal.yellow } else { pal.panel_line_dim }), egui::StrokeKind::Inside);
                                                 lp.rect_filled(Rect::from_min_size(lr.min, Vec2::new(3.0, lr.height())), 0.0, pc);
                                                 lp.text(
                                                     Pos2::new(lr.min.x + 8.0, lr.min.y + 9.0 * sc),
@@ -2855,7 +2896,7 @@ pub(super) fn draw_routing(
                                                 if lresp.clicked() {
                                                     ctx.data_mut(|d| {
                                                         d.remove_temp::<Option<(usize, AutomationParam)>>(
-                                                            egui::Id::new(ROUTING_AUTO_TARGET_ID),
+                                                            egui::Id::unique(ROUTING_AUTO_TARGET_ID),
                                                         );
                                                     });
                                                     *act = Some(Action::RoutingSelectLane(li));
@@ -2867,7 +2908,7 @@ pub(super) fn draw_routing(
                                         if bevel_button(ui, "+ LANE [N]", pal, false, Some(pal.lgreen), None, Vec2::new(98.0 * sc, bh), fs - 1.0).clicked() {
                                             ctx.data_mut(|d| {
                                                 d.remove_temp::<Option<(usize, AutomationParam)>>(
-                                                    egui::Id::new(ROUTING_AUTO_TARGET_ID),
+                                                    egui::Id::unique(ROUTING_AUTO_TARGET_ID),
                                                 );
                                             });
                                             *act = Some(Action::RoutingNewLane);
@@ -2875,7 +2916,7 @@ pub(super) fn draw_routing(
                                         if bevel_button(ui, "DEL [X]", pal, false, Some(pal.lred), None, Vec2::new(92.0 * sc, bh), fs - 1.0).clicked() {
                                             ctx.data_mut(|d| {
                                                 d.remove_temp::<Option<(usize, AutomationParam)>>(
-                                                    egui::Id::new(ROUTING_AUTO_TARGET_ID),
+                                                    egui::Id::unique(ROUTING_AUTO_TARGET_ID),
                                                 );
                                             });
                                             *act = Some(Action::RoutingDeleteLane);
@@ -2886,15 +2927,15 @@ pub(super) fn draw_routing(
 
                         // Right interactive automation canvas.
                         let rw = (ui.available_width() - 4.0).max(320.0);
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.panel_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                            .inner_margin(egui::Margin::same(8.0))
+                            .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     ui.set_width((rw - 16.0).max(300.0));
                                     ui.set_min_height(body_h - 18.0);
-                                    let target_id = egui::Id::new(ROUTING_AUTO_TARGET_ID);
+                                    let target_id = egui::Id::unique(ROUTING_AUTO_TARGET_ID);
                                     let pending_target = ctx
                                         .data(|d| d.get_temp::<Option<(usize, AutomationParam)>>(target_id))
                                         .flatten()
@@ -2938,7 +2979,7 @@ pub(super) fn draw_routing(
                                     let sel_pt = state.point.min(active_pts.len().saturating_sub(1));
 
                                     // Compact channel stepper + parameter pills + ALL|PAT zoom toggle.
-                                    let zoom_id = egui::Id::new(ROUTING_AUTO_ZOOM_PAT_ID);
+                                    let zoom_id = egui::Id::unique(ROUTING_AUTO_ZOOM_PAT_ID);
                                     let zoom_pat = ctx
                                         .data(|d| d.get_temp::<bool>(zoom_id))
                                         .unwrap_or(false);
@@ -3065,7 +3106,7 @@ pub(super) fn draw_routing(
                                     let active_seg = if active_pts.len() >= 2 {
                                         let last_seg = sel_l_opt.and_then(|sel_l| {
                                             ctx.data(|d| {
-                                                d.get_temp::<(usize, usize)>(egui::Id::new(
+                                                d.get_temp::<(usize, usize)>(egui::Id::unique(
                                                     ROUTING_AUTO_LAST_SEG_ID,
                                                 ))
                                             })
@@ -3201,7 +3242,7 @@ pub(super) fn draw_routing(
                 // ── TAB 4: MACROS — 4×2 Performance Knob Console ───────────────
                 _ => {
                     let sel = state.macro_idx.min(MAX_MACROS - 1);
-                    let macro_drag_id = egui::Id::new("lt_rt_macro_drag");
+                    let macro_drag_id = egui::Id::unique("lt_rt_macro_drag");
                     let cols = 4usize;
                     let card_w =
                         ((ui.available_width() - (cols - 1) as f32 * 8.0) / cols as f32).floor();
@@ -3237,7 +3278,7 @@ pub(super) fn draw_routing(
                                     let arrow_w = (16.0 * sc).round();
                                     let field_w = (inner_w - arrow_w * 2.0 - 4.0).max(60.0);
 
-                                    egui::Frame::none()
+                                    egui::Frame::NONE
                                         .fill(if active {
                                             mix(pal.scope_bg, pal.select_bg, 0.55)
                                         } else {
@@ -3253,7 +3294,7 @@ pub(super) fn draw_routing(
                                                 pal.panel_line
                                             },
                                         ))
-                                        .inner_margin(egui::Margin::symmetric(8.0, 8.0))
+                                        .inner_margin(egui::Margin::symmetric(8, 8))
                                         .show(ui, |ui| {
                                             ui.set_width(inner_w);
                                             ui.set_max_width(inner_w);
@@ -3321,7 +3362,7 @@ pub(super) fn draw_routing(
                                                         let (kr, _) = ui.allocate_exact_size(Vec2::new(field_w, (16.0 * sc).round()), Sense::hover());
                                                         let kp = ui.painter();
                                                         kp.rect_filled(kr, 0.0, pal.black);
-                                                        kp.rect_stroke(kr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                                                        kp.rect_stroke(kr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
                                                         kp.with_clip_rect(kr.shrink(2.0)).text(
                                                             kr.center(),
                                                             Align2::CENTER_CENTER,
@@ -3345,7 +3386,7 @@ pub(super) fn draw_routing(
                                                         let (tr, _) = ui.allocate_exact_size(Vec2::new(field_w, (16.0 * sc).round()), Sense::hover());
                                                         let tp = ui.painter();
                                                         tp.rect_filled(tr, 0.0, pal.black);
-                                                        tp.rect_stroke(tr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                                                        tp.rect_stroke(tr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
                                                         tp.with_clip_rect(tr.shrink(2.0)).text(
                                                             tr.center(),
                                                             Align2::CENTER_CENTER,
@@ -3480,7 +3521,7 @@ pub(super) fn draw_routing(
         dirty = true;
     }
     if let Some((ch, field, val, drag_started, drag_stopped, wheel_changed)) = ch_knob_edit {
-        let key = egui::Id::new(ROUTING_DRAG_BEFORE_ID);
+        let key = egui::Id::unique(ROUTING_DRAG_BEFORE_ID);
         if drag_started {
             ctx.data_mut(|d| d.insert_temp(key, (std::sync::Arc::new(eng.module.clone()), false)));
         }

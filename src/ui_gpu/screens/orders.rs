@@ -109,7 +109,11 @@ pub fn draw_orders_screen(
         Pos2::new(left_rect.max.x - 48.0 * sc, left_rect.min.y + 2.0),
         Vec2::new(44.0 * sc, header_h - 4.0),
     );
-    let new_resp = ui.interact(new_r, ui.id().with("lt_orders_hdr_new"), Sense::click());
+    let new_resp = ui.interact(
+        new_r,
+        ui.scope_id().with("lt_orders_hdr_new"),
+        Sense::click(),
+    );
     {
         let np = ui.painter();
         np.rect_filled(
@@ -121,7 +125,12 @@ pub fn draw_orders_screen(
                 mix(pal.scope_bg, pal.lgreen, 0.16)
             },
         );
-        np.rect_stroke(new_r, 0.0, Stroke::new(1.0_f32, pal.lgreen));
+        np.rect_stroke(
+            new_r,
+            0.0,
+            Stroke::new(1.0_f32, pal.lgreen),
+            egui::StrokeKind::Inside,
+        );
         np.text(
             new_r.center(),
             Align2::CENTER_CENTER,
@@ -141,7 +150,7 @@ pub fn draw_orders_screen(
     };
     let row_h = (28.0 * sc).clamp(24.0, 34.0).round();
 
-    let sync_id = egui::Id::new("lt_orders_last_pat_sync");
+    let sync_id = egui::Id::unique("lt_orders_last_pat_sync");
     let prev_pat = ui.ctx().data(|d| d.get_temp::<usize>(sync_id));
     let pat_changed = prev_pat != Some(cur_pat_idx);
     ui.ctx().data_mut(|d| d.insert_temp(sync_id, cur_pat_idx));
@@ -202,6 +211,7 @@ pub fn draw_orders_screen(
                             pal.panel_line_dim
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
 
                 let (rows, events) = module
@@ -257,6 +267,7 @@ pub fn draw_orders_screen(
                     pill_r,
                     0.0,
                     Stroke::new(1.0_f32, if unused { pal.panel_line_dim } else { u_col }),
+                    egui::StrokeKind::Inside,
                 );
                 p.text(
                     pill_r.center(),
@@ -316,7 +327,8 @@ pub fn draw_orders_screen(
     let rheader = Rect::from_min_size(right_rect.min, Vec2::new(right_rect.width(), header_h));
     let mut rchild = ui.new_child(egui::UiBuilder::new().max_rect(rinner.shrink(8.0)));
     let bh = (21.0 * sc).clamp(18.0, 26.0);
-    let beat1_pulse = eng.playing && !eng.paused && !app.reduced_motion && (eng.row % 16 == 0);
+    let beat1_pulse =
+        eng.playing && !eng.paused && !app.reduced_motion && eng.row.is_multiple_of(16);
     let est_secs = module.rough_duration_secs().round().max(0.0) as u64;
     let row_ms = (module.speed.max(1) as f32 * 2500.0) / module.bpm.max(32) as f32;
 
@@ -374,10 +386,10 @@ pub fn draw_orders_screen(
 
             // ── Interactive Song Structure Mini-Timeline ────────────────
             if total_orders > 0 {
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                    .inner_margin(egui::Margin::symmetric(card_pad, 7.0 * sc))
+                    .inner_margin(egui::Margin::symmetric((card_pad).round().clamp(-128.0, 127.0) as i8, (7.0 * sc).round().clamp(-128.0, 127.0) as i8))
                     .show(ui, |ui| {
                         let inner_w = (content_w - 2.0 * card_pad - frame_border).max(160.0);
                         ui.set_width(inner_w);
@@ -431,10 +443,7 @@ pub fn draw_orders_screen(
                                     },
                                 ),
                             );
-                            tp.rect_stroke(
-                                br,
-                                0.0,
-                                Stroke::new(
+                            tp.rect_stroke(br, 0.0, Stroke::new(
                                     1.0_f32,
                                     if is_play {
                                         pal.lred
@@ -443,8 +452,7 @@ pub fn draw_orders_screen(
                                     } else {
                                         pc
                                     },
-                                ),
-                            );
+                                ), egui::StrokeKind::Inside);
                             if oi == restart_pos {
                                 tp.rect_filled(
                                     Rect::from_min_size(br.min, Vec2::new(2.5, br.height())),
@@ -486,7 +494,7 @@ pub fn draw_orders_screen(
             let overrides = module.arranger_override_count();
 
             // Shared target height keeps both side-by-side cards flush on bottom.
-            let rack_card_h_id = egui::Id::new("lt_orders_rack_h");
+            let rack_card_h_id = egui::Id::unique("lt_orders_rack_h");
             let prev_rack_h = ui
                 .ctx()
                 .data(|d| d.get_temp::<f32>(rack_card_h_id))
@@ -505,10 +513,10 @@ pub fn draw_orders_screen(
                     |ui| {
                         ui.set_width(c1_w);
                         ui.set_max_width(c1_w);
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(card_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                            .inner_margin(egui::Margin::same(card_pad))
+                            .inner_margin(egui::Margin::same((card_pad).round().clamp(-128.0, 127.0) as i8))
                             .show(ui, |ui| {
                                 let inner_w = (c1_w - 2.0 * card_pad - frame_border).max(120.0);
                                 ui.set_width(inner_w);
@@ -598,7 +606,7 @@ pub fn draw_orders_screen(
                                 );
                                 let pp = ui.painter();
                                 pp.rect_filled(pr, 0.0, mix(pal.scope_bg, pal.yellow, 0.16));
-                                pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                                pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, pal.yellow), egui::StrokeKind::Inside);
                                 pp.text(
                                     pr.center(),
                                     Align2::CENTER_CENTER,
@@ -620,10 +628,10 @@ pub fn draw_orders_screen(
                     |ui| {
                         ui.set_width(c2_w);
                         ui.set_max_width(c2_w);
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.scope_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                            .inner_margin(egui::Margin::same(card_pad))
+                            .inner_margin(egui::Margin::same((card_pad).round().clamp(-128.0, 127.0) as i8))
                             .show(ui, |ui| {
                                 let inner_w = (c2_w - 2.0 * card_pad - frame_border).max(120.0);
                                 ui.set_width(inner_w);
@@ -667,7 +675,7 @@ pub fn draw_orders_screen(
                             0.0,
                             mix(pal.lcyan, pal.lgreen, usage_frac),
                         );
-                        gp.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                        gp.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
                         ui.add_space(2.0 * sc);
 
                         // Clean 2-column stat tile grid
@@ -703,7 +711,7 @@ pub fn draw_orders_screen(
                                     );
                                     let tp = ui.painter();
                                     tp.rect_filled(tr, 0.0, mix(pal.scope_bg, pal.panel_bg2, 0.42));
-                                    tp.rect_stroke(tr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                                    tp.rect_stroke(tr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim), egui::StrokeKind::Inside);
                                     tp.text(
                                         Pos2::new(tr.min.x + 8.0 * sc, tr.center().y),
                                         Align2::LEFT_CENTER,
@@ -728,11 +736,7 @@ pub fn draw_orders_screen(
                         );
                         let lp = ui.painter();
                         lp.rect_filled(lr, 0.0, mix(pal.scope_bg, pal.lgreen, 0.10));
-                        lp.rect_stroke(
-                            lr,
-                            0.0,
-                            Stroke::new(1.0_f32, mix(pal.panel_line_dim, pal.lgreen, 0.45)),
-                        );
+                        lp.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, mix(pal.panel_line_dim, pal.lgreen, 0.45)), egui::StrokeKind::Inside);
                         lp.text(
                             Pos2::new(lr.min.x + 8.0 * sc, lr.center().y),
                             Align2::LEFT_CENTER,
@@ -757,10 +761,10 @@ pub fn draw_orders_screen(
             }
 
             // ── Full-Width Actions & Export Deck ────────────────────────
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(card_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::symmetric(card_pad, 7.0 * sc))
+                .inner_margin(egui::Margin::symmetric((card_pad).round().clamp(-128.0, 127.0) as i8, (7.0 * sc).round().clamp(-128.0, 127.0) as i8))
                 .show(ui, |ui| {
                     let inner_w = (content_w - 2.0 * card_pad).max(160.0);
                     ui.set_width(inner_w);
@@ -872,10 +876,10 @@ pub fn draw_orders_screen(
                 });
 
             // ── Full-Width Song Scale Rack Card ─────────────────────────
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(card_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::symmetric(card_pad, 8.0 * sc))
+                .inner_margin(egui::Margin::symmetric((card_pad).round().clamp(-128.0, 127.0) as i8, (8.0 * sc).round().clamp(-128.0, 127.0) as i8))
                 .show(ui, |ui| {
                     let inner_w = (content_w - 2.0 * card_pad).max(160.0);
                     ui.set_width(inner_w);
@@ -968,7 +972,7 @@ pub fn draw_orders_screen(
                             fs - 0.6,
                         );
                         ui.ctx().data_mut(|d| {
-                            d.insert_temp(egui::Id::new(("lt_anchor_rect", "scale_song")), s_resp.rect);
+                            d.insert_temp(egui::Id::unique(("lt_anchor_rect", "scale_song")), s_resp.rect);
                         });
                         let tri_pos = Pos2::new(s_resp.rect.max.x - 10.0 * sc, s_resp.rect.center().y);
                         let tri_sz = (fs * 0.68).clamp(6.0, 9.0);
@@ -1064,7 +1068,7 @@ pub fn draw_orders_screen(
                             };
                             let kp = ui.painter();
                             kp.rect_filled(kr, 0.0, bg);
-                            kp.rect_stroke(kr, 0.0, Stroke::new(1.0_f32, border));
+                            kp.rect_stroke(kr, 0.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
                             kp.text(
                                 kr.center(),
                                 Align2::CENTER_CENTER,
@@ -1104,11 +1108,7 @@ pub fn draw_orders_screen(
                                 );
                                 let pp = ui.painter();
                                 pp.rect_filled(pr, 0.0, mix(pal.scope_bg, pal.lcyan, 0.14));
-                                pp.rect_stroke(
-                                    pr,
-                                    0.0,
-                                    Stroke::new(1.0_f32, mix(pal.panel_line_dim, pal.lcyan, 0.40)),
-                                );
+                                pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, mix(pal.panel_line_dim, pal.lcyan, 0.40)), egui::StrokeKind::Inside);
                                 pp.text(
                                     pr.center(),
                                     Align2::CENTER_CENTER,

@@ -115,7 +115,7 @@ impl LoopQaAccumulator {
     }
 
     fn push_interleaved(&mut self, pcm: &[f32]) {
-        for frame in pcm.chunks_exact(2) {
+        for frame in pcm.as_chunks::<2>().0 {
             let l = frame[0];
             let r = frame[1];
             if self.frames == 0 {
@@ -314,7 +314,7 @@ impl LoopQaReport {
         let mut first_active: Option<u64> = None;
         let mut last_active: u64 = 0;
 
-        for (i, frame) in pcm.chunks_exact(2).enumerate() {
+        for (i, frame) in pcm.as_chunks::<2>().0.iter().enumerate() {
             let l = frame[0];
             let r = frame[1];
             let f_peak = l.abs().max(r.abs());
@@ -727,7 +727,7 @@ fn measure_pass_with_control(
             cur_pat = eng.pattern_index;
             sec_start = frame as u64;
         }
-        if eng.row % 4 == 0 && last_beat_row != Some((eng.song_pos, eng.row)) {
+        if eng.row.is_multiple_of(4) && last_beat_row != Some((eng.song_pos, eng.row)) {
             beat_frames.push(frame as u64);
             last_beat_row = Some((eng.song_pos, eng.row));
         }

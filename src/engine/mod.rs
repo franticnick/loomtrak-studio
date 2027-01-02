@@ -2647,7 +2647,7 @@ impl Engine {
         let s = self.swing.clamp(20, 80) as f64 / 100.0;
         let factor = if (s - 0.5).abs() < 0.005 {
             1.0
-        } else if self.row % 2 == 0 {
+        } else if self.row.is_multiple_of(2) {
             2.0 * s
         } else {
             2.0 * (1.0 - s)

@@ -219,7 +219,7 @@ mod tests {
         let mut left = 0.0f32;
         let mut right = 0.0f32;
         let raw = sample.data.raw();
-        for pair in raw.chunks_exact(2) {
+        for pair in raw.as_chunks::<2>().0 {
             left = left.max(pair[0].abs());
             right = right.max(pair[1].abs());
         }

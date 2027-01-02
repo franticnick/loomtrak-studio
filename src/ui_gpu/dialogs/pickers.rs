@@ -33,13 +33,13 @@ fn draw_search_filter(
     sc: f32,
     fs: f32,
 ) -> String {
-    let key = egui::Id::new(id);
+    let key = egui::Id::unique(id);
     let mut query = ctx.data_mut(|d| d.get_temp_mut_or_default::<String>(key).clone());
     let row_h = (20.0 * sc).round();
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.surface_inset())
         .stroke(Stroke::new(1.0_f32, pal.border_subtle()))
-        .inner_margin(egui::Margin::symmetric(5.0, 2.0))
+        .inner_margin(egui::Margin::symmetric(5, 2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -65,9 +65,9 @@ fn draw_search_filter(
                 let resp = ui.add_sized(
                     Vec2::new(edit_w, (row_h - 4.0).max(14.0)),
                     egui::TextEdit::singleline(&mut query)
-                        .id(egui::Id::new((id, "edit")))
+                        .id(egui::Id::unique((id, "edit")))
                         .font(font_mono(fs))
-                        .frame(false)
+                        .frame(egui::Frame::NONE)
                         .text_color(pal.text_primary())
                         .hint_text(
                             egui::RichText::new(hint)
@@ -231,8 +231,8 @@ pub(super) fn draw_lane_picker(
     let hdr_h = (18.0 * sc).round();
     let est_h = hdr_h + list_h + 4.0;
 
-    let win = ctx.screen_rect();
-    let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(LANE_PICKER_ANCHOR_ID)));
+    let win = ctx.viewport_rect();
+    let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique(LANE_PICKER_ANCHOR_ID)));
     let pos = if let Some(a) = anchor {
         let mut y = a.max.y + 1.0;
         if y + est_h > win.max.y - 8.0 && a.min.y - est_h - 1.0 >= 8.0 {
@@ -267,7 +267,7 @@ pub(super) fn draw_lane_picker(
             Vec2::new(bw, 13.0 * sc),
         );
         p.rect_filled(br, 0.0, mix(bg, col, 0.22));
-        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, col));
+        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
         p.text(
             br.center(),
             Align2::CENTER_CENTER,
@@ -298,7 +298,7 @@ pub(super) fn draw_lane_picker(
             }
             scroll_area.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let sel_sync_id = egui::Id::new("lt_lane_last_sel");
+                let sel_sync_id = egui::Id::unique("lt_lane_last_sel");
                 let prev_sel = ui.ctx().data(|d| d.get_temp::<usize>(sel_sync_id));
                 let sel_changed = prev_sel != Some(state.selected);
                 if sel_changed {
@@ -345,6 +345,7 @@ pub(super) fn draw_lane_picker(
                                     rr,
                                     0.0,
                                     Stroke::new(1.0_f32, if sel { pal.yellow } else { pal.white }),
+                                    egui::StrokeKind::Inside,
                                 );
                             }
                             p.text(
@@ -420,6 +421,7 @@ pub(super) fn draw_lane_picker(
                                     rr,
                                     0.0,
                                     Stroke::new(1.0_f32, if sel { pal.yellow } else { pal.white }),
+                                    egui::StrokeKind::Inside,
                                 );
                             }
                             p.text(
@@ -469,6 +471,7 @@ pub(super) fn draw_lane_picker(
                                     rr,
                                     0.0,
                                     Stroke::new(1.0_f32, if sel { pal.yellow } else { pal.white }),
+                                    egui::StrokeKind::Inside,
                                 );
                             }
                             p.text(
@@ -490,7 +493,12 @@ pub(super) fn draw_lane_picker(
                                     Vec2::new(26.0 * sc, 12.0 * sc),
                                 );
                                 p.rect_filled(vt, 0.0, mix(bg, accent, 0.22));
-                                p.rect_stroke(vt, 0.0, Stroke::new(1.0_f32, accent));
+                                p.rect_stroke(
+                                    vt,
+                                    0.0,
+                                    Stroke::new(1.0_f32, accent),
+                                    egui::StrokeKind::Inside,
+                                );
                                 p.text(
                                     vt.center(),
                                     Align2::CENTER_CENTER,
@@ -620,6 +628,7 @@ pub(super) fn draw_grid_gen(
                                 pal.panel_line_dim
                             },
                         ),
+                        egui::StrokeKind::Inside,
                     );
                     vp.text(
                         vr.center(),
@@ -822,7 +831,12 @@ pub(super) fn draw_grid_sid_picker(
                                     };
                                     let p = ui.painter();
                                     p.rect_filled(rr, 0.0, bg);
-                                    p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, border));
+                                    p.rect_stroke(
+                                        rr,
+                                        0.0,
+                                        Stroke::new(1.0_f32, border),
+                                        egui::StrokeKind::Inside,
+                                    );
                                     let label = format!(
                                         "[{}] {:02} {:<16} {}",
                                         if marked { "x" } else { " " },
@@ -997,10 +1011,10 @@ pub(super) fn draw_grid_acid_preset(
             );
             let q = query.trim().to_ascii_lowercase();
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
+                .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_acid_preset_scroll")
@@ -1031,7 +1045,7 @@ pub(super) fn draw_grid_acid_preset(
                                         pal.select_bg
                                     } else if resp.hovered() {
                                         pal.btn_bg_hover
-                                    } else if shown % 2 == 0 {
+                                    } else if shown.is_multiple_of(2) {
                                         mix(pal.scope_bg, pal.panel_bg, 0.35)
                                     } else {
                                         pal.panel_bg
@@ -1048,6 +1062,7 @@ pub(super) fn draw_grid_acid_preset(
                                             pal.panel_line_dim
                                         },
                                     ),
+                                    egui::StrokeKind::Inside,
                                 );
                                 let fg = if sel {
                                     pal.yellow
@@ -1165,10 +1180,10 @@ pub(super) fn draw_grid_select(
             );
             let q = query.trim().to_ascii_lowercase();
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
+                .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_grid_sel_scroll")
@@ -1207,7 +1222,7 @@ pub(super) fn draw_grid_select(
                                         pal.select_bg
                                     } else if resp.hovered() {
                                         pal.btn_bg_hover
-                                    } else if shown % 2 == 0 {
+                                    } else if shown.is_multiple_of(2) {
                                         mix(pal.scope_bg, pal.panel_bg, 0.35)
                                     } else {
                                         pal.panel_bg
@@ -1224,6 +1239,7 @@ pub(super) fn draw_grid_select(
                                             pal.panel_line_dim
                                         },
                                     ),
+                                    egui::StrokeKind::Inside,
                                 );
                                 p.text(
                                     Pos2::new(rr.min.x + 6.0, rr.center().y),
@@ -1244,7 +1260,12 @@ pub(super) fn draw_grid_select(
                                         Vec2::new(36.0 * sc, rr.height() - 6.0),
                                     );
                                     p.rect_filled(br, 0.0, mix(pal.scope_bg, orange, 0.25));
-                                    p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, orange));
+                                    p.rect_stroke(
+                                        br,
+                                        0.0,
+                                        Stroke::new(1.0_f32, orange),
+                                        egui::StrokeKind::Inside,
+                                    );
                                     p.text(
                                         br.center(),
                                         Align2::CENTER_CENTER,
@@ -1610,10 +1631,10 @@ pub(super) fn draw_starter_layer_picker(
                 .color(pal.lgray),
             );
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
+                .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_starter_scroll")
@@ -1654,6 +1675,7 @@ pub(super) fn draw_starter_layer_picker(
                                             pal.panel_line_dim
                                         },
                                     ),
+                                    egui::StrokeKind::Inside,
                                 );
                                 p.text(
                                     Pos2::new(rr.min.x + 8.0, rr.center().y),
@@ -1773,10 +1795,10 @@ pub(super) fn draw_pattern_tools(
             let mut pt_r_h = 0.0_f32;
             ui.horizontal_top(|ui| {
                 // Left tool list
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(2.0))
+                    .inner_margin(egui::Margin::same(2))
                     .show(ui, |ui| {
                         ui.set_min_height((pt_prev_h.1 - 4.0).max(0.0));
                         let inner_h = ui
@@ -1814,6 +1836,7 @@ pub(super) fn draw_pattern_tools(
                                                 pal.panel_line_dim
                                             },
                                         ),
+                                        egui::StrokeKind::Inside,
                                     );
                                     p.text(
                                         Pos2::new(rr.min.x + 8.0, rr.center().y),
@@ -1835,10 +1858,10 @@ pub(super) fn draw_pattern_tools(
 
                 // Right detail panel
                 let rw = (ui.available_width() - 4.0).max(200.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.panel_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(8.0))
+                    .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_min_height((pt_prev_h.0 - 16.0).max(0.0));
                         let inner_h = ui
@@ -1943,6 +1966,7 @@ pub(super) fn draw_pattern_tools(
                                                     pal.panel_line_dim
                                                 },
                                             ),
+                                            egui::StrokeKind::Inside,
                                         );
                                         vp.text(
                                             vr.center(),
@@ -2098,10 +2122,10 @@ pub(super) fn draw_fx_assist(
             let mut fx_r_h = 0.0_f32;
             ui.horizontal_top(|ui| {
                 // Left 2-column effect catalog with category color stripe.
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.panel_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(4.0))
+                    .inner_margin(egui::Margin::same(4))
                     .show(ui, |ui| {
                         ui.set_min_height((fx_prev_h.1 - 8.0).max(0.0));
                         let inner_h = ui.vertical(|ui| {
@@ -2141,7 +2165,7 @@ pub(super) fn draw_fx_assist(
                                                     pal.panel_bg
                                                 };
                                                 p.rect_filled(rr, 0.0, bg);
-                                                p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, if sel || resp.hovered() { pal.yellow } else { pal.panel_line_dim }));
+                                                p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, if sel || resp.hovered() { pal.yellow } else { pal.panel_line_dim }), egui::StrokeKind::Inside);
                                                 p.rect_filled(Rect::from_min_size(Pos2::new(rr.min.x + 1.0, rr.min.y + 2.0), Vec2::new(3.0, rr.height() - 4.0)), 0.0, cat_col);
                                                 let fg = if sel {
                                                     pal.yellow
@@ -2171,10 +2195,10 @@ pub(super) fn draw_fx_assist(
 
                 // Right detail panel.
                 let rw = (ui.available_width() - 4.0).max(260.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.panel_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(8.0))
+                    .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_min_height((fx_prev_h.0 - 16.0).max(0.0));
                         let inner_h = ui.vertical(|ui| {
@@ -2186,7 +2210,7 @@ pub(super) fn draw_fx_assist(
                             let (br, _) = ui.allocate_exact_size(Vec2::new(34.0 * sc, 24.0 * sc), Sense::hover());
                             let bp = ui.painter();
                             bp.rect_filled(br, 0.0, mix(pal.scope_bg, pal.blue, 0.35));
-                            bp.rect_stroke(br, 0.0, Stroke::new(1.0_f32, cat_col));
+                            bp.rect_stroke(br, 0.0, Stroke::new(1.0_f32, cat_col), egui::StrokeKind::Inside);
                             bp.text(br.center(), Align2::CENTER_CENTER, def.code, font_mono(fs + 0.5), pal.yellow);
                             ui.vertical(|ui| {
                                 ui.label(egui::RichText::new(def.name).font(font_ui_bold(fs + 0.8)).color(pal.yellow));
@@ -2233,7 +2257,7 @@ pub(super) fn draw_fx_assist(
                                 let (sr, s_resp) = ui.allocate_exact_size(Vec2::new(sl_w, (14.0 * sc).round()), Sense::click_and_drag());
                                 let sp = ui.painter();
                                 sp.rect_filled(sr, 0.0, pal.scope_bg);
-                                sp.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, if is_active { pal.yellow } else { pal.panel_line_dim }));
+                                sp.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, if is_active { pal.yellow } else { pal.panel_line_dim }), egui::StrokeKind::Inside);
                                 for k in 1..4 {
                                     let gx = sr.min.x + sr.width() * (k as f32 / 4.0);
                                     sp.line_segment([Pos2::new(gx, sr.max.y - 3.0), Pos2::new(gx, sr.max.y - 1.0)], Stroke::new(1.0_f32, pal.panel_line_dim));
@@ -2294,10 +2318,10 @@ pub(super) fn draw_fx_assist(
                         }
 
                         // Live result summary box.
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(pal.scope_bg)
                             .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                            .inner_margin(egui::Margin::same(6.0))
+                            .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width() - 4.0);
                                 ui.label(

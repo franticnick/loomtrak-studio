@@ -22,7 +22,7 @@ Compose and arrange native `.ltstudio` songs in a native GPU editor, with legacy
 
 <div class="lt-pills">
 <span class="lt-pill">MIT License</span>
-<span class="lt-pill">Rust 1.85+</span>
+<span class="lt-pill">Rust 1.95+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
 <span class="lt-pill">v1.0.5</span>

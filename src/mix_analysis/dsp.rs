@@ -265,7 +265,7 @@ pub(crate) fn loudness(pcm: &[f32], rate: u32) -> Loudness {
     }
     let mut left = Vec::with_capacity(frames);
     let mut right = Vec::with_capacity(frames);
-    for pair in pcm.chunks_exact(2) {
+    for pair in pcm.as_chunks::<2>().0 {
         left.push(pair[0]);
         right.push(pair[1]);
     }
@@ -309,7 +309,7 @@ pub(crate) fn loudness(pcm: &[f32], rate: u32) -> Loudness {
         // Include the final tail block when the buffer does not end on the
         // reference grid.
         let tail_start = frames - block_std;
-        if blocks.is_empty() || tail_start % hop != 0 {
+        if blocks.is_empty() || !tail_start.is_multiple_of(hop) {
             blocks.push(energy(tail_start, block_std));
         }
     }
@@ -727,7 +727,7 @@ impl ChannelMetricsAccumulator {
 
     /// Feed interleaved stereo frames from an isolated pre-master channel.
     pub(crate) fn feed(&mut self, pcm: &[f32], plan: &SpectrumPlan) {
-        for pair in pcm.chunks_exact(2) {
+        for pair in pcm.as_chunks::<2>().0 {
             let l = pair[0] as f64;
             let r = pair[1] as f64;
             self.peak = self.peak.max(l.abs()).max(r.abs());
@@ -854,7 +854,7 @@ pub(crate) fn basic_metrics(pcm: &[f32], rate: u32) -> Json {
     let mut sum_side_sq = 0.0f64;
     let mut sum = 0.0f64;
     let mut clip_samples = 0usize;
-    for pair in pcm.chunks_exact(2) {
+    for pair in pcm.as_chunks::<2>().0 {
         let l = pair[0] as f64;
         let r = pair[1] as f64;
         peak = peak.max(l.abs()).max(r.abs());

@@ -230,10 +230,10 @@ fn draw_search_box(
     pal: &Palette,
 ) -> bool {
     let mut changed = false;
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.scope_bg)
         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-        .inner_margin(egui::Margin::symmetric(4.0, 0.0))
+        .inner_margin(egui::Margin::symmetric(4, 0))
         .show(ui, |ui| {
             ui.set_width((width - 8.0).max(60.0));
             ui.set_height(height);
@@ -257,10 +257,10 @@ fn draw_search_box(
                 let resp = ui.add_sized(
                     Vec2::new(edit_w, height - 2.0),
                     egui::TextEdit::singleline(query)
-                        .id(egui::Id::new(id_salt))
+                        .id(egui::Id::unique(id_salt))
                         .font(font_mono(mono_fs - 0.5))
                         .hint_text(hint)
-                        .frame(false),
+                        .frame(egui::Frame::NONE),
                 );
                 if resp.changed() {
                     changed = true;
@@ -304,7 +304,7 @@ fn file_mode_title(mode: FileMode) -> &'static str {
 }
 
 fn logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
-    let key = egui::Id::new("lt_welcome_logo_tex");
+    let key = egui::Id::unique("lt_welcome_logo_tex");
     if let Some(tex) = ctx.data(|d| d.get_temp::<TextureHandle>(key)) {
         return Some(tex);
     }
@@ -669,7 +669,7 @@ pub(super) fn draw_prompt(
     let bh = (22.0 * sc).round();
     let mut text = value.to_string();
     let mut dirty = false;
-    let focus_init_id = egui::Id::new(PROMPT_FOCUS_INIT_ID);
+    let focus_init_id = egui::Id::unique(PROMPT_FOCUS_INIT_ID);
 
     let (closed, help) = show_modal_frame(
         ctx,
@@ -786,8 +786,8 @@ pub(super) fn draw_file_browser(
     let mut set_filename_req: Option<String> = None;
 
     // Auto-clear search query whenever the active directory changes.
-    let search_id = egui::Id::new(FILE_SEARCH_ID);
-    let search_dir_id = egui::Id::new(FILE_SEARCH_DIR_ID);
+    let search_id = egui::Id::unique(FILE_SEARCH_ID);
+    let search_dir_id = egui::Id::unique(FILE_SEARCH_DIR_ID);
     let prev_dir = ctx.data(|d| d.get_temp::<PathBuf>(search_dir_id));
     if prev_dir.as_deref() != Some(state.dir.as_path()) {
         ctx.data_mut(|d| {
@@ -799,7 +799,7 @@ pub(super) fn draw_file_browser(
         .data(|d| d.get_temp::<String>(search_id))
         .unwrap_or_default();
 
-    let hidden_id = egui::Id::new(FILE_SHOW_HIDDEN_ID);
+    let hidden_id = egui::Id::unique(FILE_SHOW_HIDDEN_ID);
     let mut show_hidden = ctx.data(|d| d.get_temp::<bool>(hidden_id)).unwrap_or(false);
 
     let import_mode = state.mode == FileMode::ImportSample;
@@ -827,7 +827,7 @@ pub(super) fn draw_file_browser(
 
     // Resolve hidden entries cache when `.*` is enabled.
     let mode_tag = file_mode_tag(state.mode);
-    let hidden_cache_id = egui::Id::new(FILE_HIDDEN_CACHE_ID);
+    let hidden_cache_id = egui::Id::unique(FILE_HIDDEN_CACHE_ID);
     let hidden_entries: Vec<FileEntry> = if show_hidden {
         let cached = ctx.data(|d| d.get_temp::<HiddenEntriesCache>(hidden_cache_id));
         if let Some(c) = cached.filter(|c| c.dir == state.dir && c.mode_tag == mode_tag) {
@@ -851,7 +851,7 @@ pub(super) fn draw_file_browser(
     };
 
     // Resolve per-(dir, entry_count, show_hidden) file size & modified date cache.
-    let meta_cache_id = egui::Id::new(FILE_META_CACHE_ID);
+    let meta_cache_id = egui::Id::unique(FILE_META_CACHE_ID);
     let meta_map: HashMap<PathBuf, (String, String)> = {
         let cached = ctx.data(|d| d.get_temp::<FileMetaCache>(meta_cache_id));
         if let Some(c) = cached.filter(|c| {
@@ -944,7 +944,7 @@ pub(super) fn draw_file_browser(
                         Vec2::new(ui.available_width() - 4.0, bh),
                         egui::TextEdit::singleline(&mut location).font(font_mono(mono_fs)),
                     );
-                    let loc_focus_id = egui::Id::new("lt_file_loc_init");
+                    let loc_focus_id = egui::Id::unique("lt_file_loc_init");
                     if ctx.data(|d| d.get_temp::<bool>(loc_focus_id)).is_none() {
                         resp.request_focus();
                         ctx.data_mut(|d| d.insert_temp(loc_focus_id, true));
@@ -966,13 +966,13 @@ pub(super) fn draw_file_browser(
                         cancel_loc = true;
                     }
                 } else {
-                    ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("lt_file_loc_init")));
+                    ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("lt_file_loc_init")));
                     let edit_w = (bh + 2.0).round();
                     let crumb_w = (ui.available_width() - edit_w - 6.0).max(80.0);
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.surface_inset())
                         .stroke(Stroke::new(1.0_f32, pal.border_subtle()))
-                        .inner_margin(egui::Margin::symmetric(6.0, 0.0))
+                        .inner_margin(egui::Margin::symmetric(6, 0))
                         .show(ui, |ui| {
                             ui.set_width((crumb_w - 12.0).max(60.0));
                             ui.set_height(bh);
@@ -1141,10 +1141,10 @@ pub(super) fn draw_file_browser(
                 // File list box (vertical layout so entries stack top-down, not left-to-right).
                 ui.vertical(|ui| {
                     ui.set_width(list_w);
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.scope_bg)
                         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                        .inner_margin(egui::Margin::same(2.0))
+                        .inner_margin(egui::Margin::same(2))
                         .show(ui, |ui| {
                             ui.set_width(list_w - 4.0);
                             ui.set_min_height(list_h + hdr_strip_h);
@@ -1390,10 +1390,10 @@ pub(super) fn draw_file_browser(
                 // Bookmarks panel.
                 ui.vertical(|ui| {
                     ui.set_width(bm_w);
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.scope_bg)
                         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                        .inner_margin(egui::Margin::same(3.0))
+                        .inner_margin(egui::Margin::same(3))
                         .show(ui, |ui| {
                             ui.set_width(bm_w - 6.0);
                             ui.set_min_height(list_h + hdr_strip_h - 2.0);
@@ -1814,7 +1814,12 @@ pub(super) fn draw_wav_export(
                 );
                 let p = ui.painter();
                 p.rect_filled(br, 0.0, pal.scope_bg);
-                p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.lblue));
+                p.rect_stroke(
+                    br,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.lblue),
+                    egui::StrokeKind::Inside,
+                );
                 let segments = 36usize;
                 let inner_w = (br.width() - 4.0).max(1.0);
                 let frac = snap.progress.clamp(0.0, 1.0);
@@ -1945,10 +1950,10 @@ pub(super) fn draw_welcome(
         true,
         |ui| {
             // Header banner with 2× pixel-art logo & version pill.
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(mix(pal.scope_bg, pal.panel_bg, 0.25))
                 .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let logo_sz = Vec2::splat(64.0 * sc);
@@ -1979,10 +1984,10 @@ pub(super) fn draw_welcome(
                                 );
                                 ui.add_space(8.0);
                                 let ver = format!("v{}", crate::updater::CURRENT_VERSION);
-                                egui::Frame::none()
+                                egui::Frame::NONE
                                     .fill(mix(pal.scope_bg, pal.cyan, 0.22))
                                     .stroke(Stroke::new(1.0_f32, pal.lcyan))
-                                    .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                    .inner_margin(egui::Margin::symmetric(6, 2))
                                     .show(ui, |ui| {
                                         ui.label(
                                             egui::RichText::new(ver)
@@ -2097,10 +2102,10 @@ pub(super) fn draw_welcome(
                     vec![("CHECK UPDATES", Action::UpdateCheck, false)],
                 ),
             };
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(bg)
                 .stroke(Stroke::new(1.0_f32, border))
-                .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                .inner_margin(egui::Margin::symmetric(8, 3))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(msg).font(font_ui(fs - 0.8)).color(fg));
@@ -2147,10 +2152,10 @@ pub(super) fn draw_welcome(
                             .map(|f| f.to_string_lossy().to_string())
                     })
                     .unwrap_or_else(|| "previous unsaved session".to_string());
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(mix(pal.scope_bg, pal.yellow, 0.16))
                     .stroke(Stroke::new(1.0_f32, pal.yellow))
-                    .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                    .inner_margin(egui::Margin::symmetric(8, 3))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
@@ -2204,10 +2209,10 @@ pub(super) fn draw_welcome(
             let mut wel_r_h = 0.0_f32;
             ui.columns(2, |cols| {
                 // Left column: Recent projects (capped to MAX_RECENT_PROJECTS = 5) + Open + Demos.
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(6.0))
+                    .inner_margin(egui::Margin::same(6))
                     .show(&mut cols[0], |ui| {
                         ui.set_min_height(wel_prev_h.1);
                         wel_l_h = ui
@@ -2270,6 +2275,7 @@ pub(super) fn draw_welcome(
                                                     pal.panel_line_dim
                                                 },
                                             ),
+                                            egui::StrokeKind::Inside,
                                         );
                                         p.text(
                                             Pos2::new(rr.min.x + 6.0, rr.min.y + 8.0 * sc),
@@ -2372,10 +2378,10 @@ pub(super) fn draw_welcome(
                     });
 
                 // Right column: Project templates with descriptions.
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(6.0))
+                    .inner_margin(egui::Margin::same(6))
                     .show(&mut cols[1], |ui| {
                         ui.set_min_height(wel_prev_h.0);
                         wel_r_h = ui
@@ -2410,7 +2416,12 @@ pub(super) fn draw_welcome(
                                     };
                                     let p = ui.painter();
                                     p.rect_filled(rr, 0.0, bg);
-                                    p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, border));
+                                    p.rect_stroke(
+                                        rr,
+                                        0.0,
+                                        Stroke::new(1.0_f32, border),
+                                        egui::StrokeKind::Inside,
+                                    );
                                     p.text(
                                         Pos2::new(rr.min.x + 8.0, rr.min.y + card_h * 0.34),
                                         Align2::LEFT_CENTER,
@@ -2818,10 +2829,10 @@ pub(super) fn draw_import_notes(
                 .color(pal.text_muted()),
             );
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(6.0))
+                .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_impnotes_scroll")
@@ -2888,8 +2899,8 @@ pub(super) fn draw_song_list(
     let row_h = (20.0 * sc).round();
     let bh = (20.0 * sc).round();
     let total = state.names.len();
-    let search_id = egui::Id::new(SONGLIST_SEARCH_ID);
-    let search_dir_id = egui::Id::new(SONGLIST_SEARCH_DIR_ID);
+    let search_id = egui::Id::unique(SONGLIST_SEARCH_ID);
+    let search_dir_id = egui::Id::unique(SONGLIST_SEARCH_DIR_ID);
     let prev_dir = ctx.data(|d| d.get_temp::<PathBuf>(search_dir_id));
     if prev_dir.as_deref() != Some(state.dir.as_path()) {
         ctx.data_mut(|d| {
@@ -3000,10 +3011,10 @@ pub(super) fn draw_song_list(
                 .filter(|(_, n)| q.is_empty() || n.to_ascii_lowercase().contains(&q))
                 .collect();
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
+                .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_songlist_scroll")

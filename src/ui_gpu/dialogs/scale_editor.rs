@@ -48,10 +48,10 @@ pub(super) fn draw_scale_editor(
             let mut scale_r_h = 0.0_f32;
             ui.horizontal_top(|ui| {
                 // Left column: custom scale list with active `*` marker & note count.
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(5.0))
+                    .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
                         ui.set_min_height((scale_prev_h.1 - 10.0).max(0.0));
                         let inner_h = ui
@@ -177,10 +177,10 @@ pub(super) fn draw_scale_editor(
 
                 // Right column: rename row, preset copy row, 12-note piano grid & batch buttons.
                 let rw = (ui.available_width() - 4.0).max(320.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(8.0))
+                    .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_min_height((scale_prev_h.0 - 16.0).max(0.0));
                         let inner_h = ui
@@ -204,7 +204,7 @@ pub(super) fn draw_scale_editor(
                                                     .font(font_mono(fs - 0.4))
                                                     .char_limit(MAX_SCALE_NAME_CHARS),
                                             );
-                                            let focus_id = egui::Id::new("lt_scale_rename_init");
+                                            let focus_id = egui::Id::unique("lt_scale_rename_init");
                                             if ctx.data(|d| d.get_temp::<bool>(focus_id)).is_none()
                                             {
                                                 resp.request_focus();
@@ -224,7 +224,7 @@ pub(super) fn draw_scale_editor(
                                             }
                                         } else {
                                             ctx.data_mut(|d| {
-                                                d.remove_temp::<bool>(egui::Id::new(
+                                                d.remove_temp::<bool>(egui::Id::unique(
                                                     "lt_scale_rename_init",
                                                 ))
                                             });
@@ -238,6 +238,7 @@ pub(super) fn draw_scale_editor(
                                                 nr,
                                                 0.0,
                                                 Stroke::new(1.0_f32, pal.panel_line_dim),
+                                                egui::StrokeKind::Inside,
                                             );
                                             np.text(
                                                 Pos2::new(nr.min.x + 6.0, nr.center().y),
@@ -261,6 +262,7 @@ pub(super) fn draw_scale_editor(
                                             nr,
                                             0.0,
                                             Stroke::new(1.0_f32, pal.panel_line_dim),
+                                            egui::StrokeKind::Inside,
                                         );
                                         np.text(
                                             Pos2::new(nr.min.x + 6.0, nr.center().y),
@@ -333,6 +335,7 @@ pub(super) fn draw_scale_editor(
                                         pr,
                                         0.0,
                                         Stroke::new(1.0_f32, pal.panel_line_dim),
+                                        egui::StrokeKind::Inside,
                                     );
                                     pp.text(
                                         pr.center(),
@@ -449,6 +452,7 @@ pub(super) fn draw_scale_editor(
                                                 },
                                                 border,
                                             ),
+                                            egui::StrokeKind::Inside,
                                         );
                                         p.text(
                                             Pos2::new(pr.center().x, pr.min.y + pad_h * 0.22),
@@ -599,7 +603,12 @@ pub(super) fn draw_scale_editor(
                 let (kr, _) = ui.allocate_exact_size(Vec2::new(34.0 * sc, bh), Sense::hover());
                 let kp = ui.painter();
                 kp.rect_filled(kr, 0.0, pal.black);
-                kp.rect_stroke(kr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                kp.rect_stroke(
+                    kr,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line_dim),
+                    egui::StrokeKind::Inside,
+                );
                 kp.text(
                     kr.center(),
                     Align2::CENTER_CENTER,

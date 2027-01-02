@@ -65,7 +65,7 @@ impl Pcm {
 
     /// Build interleaved stereo PCM; an odd trailing float is dropped.
     pub fn from_interleaved_stereo(mut data: Vec<f32>) -> Self {
-        if data.len() % 2 != 0 {
+        if !data.len().is_multiple_of(2) {
             data.pop();
         }
         Pcm(Storage::InterleavedStereo(Arc::from(data)))
@@ -155,9 +155,12 @@ impl Pcm {
     pub fn to_mono_vec(&self) -> Vec<f32> {
         match &self.0 {
             Storage::Mono(a) => a.to_vec(),
-            Storage::InterleavedStereo(a) => {
-                a.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect()
-            }
+            Storage::InterleavedStereo(a) => a
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|f| (f[0] + f[1]) * 0.5)
+                .collect(),
         }
     }
 
@@ -190,7 +193,7 @@ impl Pcm {
         if !self.is_stereo() {
             return false;
         }
-        for frame in self.raw_mut().chunks_exact_mut(2) {
+        for frame in self.raw_mut().as_chunks_mut::<2>().0 {
             frame.swap(0, 1);
         }
         true
@@ -201,7 +204,7 @@ impl Pcm {
         if !self.is_stereo() {
             return false;
         }
-        for frame in self.raw_mut().chunks_exact_mut(2) {
+        for frame in self.raw_mut().as_chunks_mut::<2>().0 {
             let (l, r) = (frame[0], frame[1]);
             frame[0] = (l + r) * 0.5;
             frame[1] = (l - r) * 0.5;
@@ -214,7 +217,7 @@ impl Pcm {
         if !self.is_stereo() {
             return false;
         }
-        for frame in self.raw_mut().chunks_exact_mut(2) {
+        for frame in self.raw_mut().as_chunks_mut::<2>().0 {
             let (m, s) = (frame[0], frame[1]);
             frame[0] = (m + s).clamp(-1.0, 1.0);
             frame[1] = (m - s).clamp(-1.0, 1.0);
@@ -227,7 +230,7 @@ impl Pcm {
         if !self.is_stereo() {
             return false;
         }
-        for frame in self.raw_mut().chunks_exact_mut(2) {
+        for frame in self.raw_mut().as_chunks_mut::<2>().0 {
             let (l, r) = (frame[0], frame[1]);
             let mid = (l + r) * 0.5;
             let side = (l - r) * 0.5 * factor;
@@ -260,7 +263,7 @@ impl Pcm {
             }
             Storage::InterleavedStereo(a) => {
                 let (mut l, mut r) = (0.0f32, 0.0f32);
-                for f in a.chunks_exact(2) {
+                for f in a.as_chunks::<2>().0 {
                     l = l.max(f[0].abs());
                     r = r.max(f[1].abs());
                 }

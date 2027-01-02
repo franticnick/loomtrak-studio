@@ -83,7 +83,7 @@ fn set_live_synth_param(
 }
 
 fn pinned_synth_key() -> egui::Id {
-    egui::Id::new("lt_pinned_synth_voice")
+    egui::Id::unique("lt_pinned_synth_voice")
 }
 
 const PAT_AUTO_OVERLAY_ID: &str = "lt_pat_auto_overlay";
@@ -264,6 +264,7 @@ fn draw_macro_strip(
         rect,
         0.0,
         Stroke::new(1.0_f32, mix(pal.panel_line, pal.lcyan, 0.35)),
+        egui::StrokeKind::Inside,
     );
     let fs = (9.0 * sc).clamp(7.8, 10.5);
     let badge_w = (36.0 * sc).round();
@@ -272,7 +273,12 @@ fn draw_macro_strip(
         Vec2::new(badge_w, (rect.height() - 6.0).max(10.0)),
     );
     p.rect_filled(badge_r, 0.0, mix(pal.scope_bg, pal.lcyan, 0.25));
-    p.rect_stroke(badge_r, 0.0, Stroke::new(1.0_f32, pal.lcyan));
+    p.rect_stroke(
+        badge_r,
+        0.0,
+        Stroke::new(1.0_f32, pal.lcyan),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         badge_r.center(),
         Align2::CENTER_CENTER,
@@ -280,7 +286,11 @@ fn draw_macro_strip(
         font_ui_bold(fs),
         pal.lcyan,
     );
-    let badge_resp = ui.interact(badge_r, ui.id().with("pat_mac_strip_hdr"), Sense::click());
+    let badge_resp = ui.interact(
+        badge_r,
+        ui.scope_id().with("pat_mac_strip_hdr"),
+        Sense::click(),
+    );
     if badge_resp.hovered() {
         app.hover_hint = Some(
             "Macros strip · Drag bars live · R-click any bar or click MAC to open Routing Macros"
@@ -319,7 +329,7 @@ fn draw_macro_strip(
         );
         let resp = ui.interact(
             bar_r,
-            ui.id().with(("pat_mac_bar", i)),
+            ui.scope_id().with(("pat_mac_bar", i)),
             Sense::click_and_drag(),
         );
         p.rect_filled(bar_r, 0.0, pal.scope_bg);
@@ -350,6 +360,7 @@ fn draw_macro_strip(
                     pal.panel_line_dim
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         p.text(
             Pos2::new(bar_r.min.x + 4.0, bar_r.center().y),
@@ -415,7 +426,7 @@ fn draw_macro_strip(
 }
 
 fn diff_flash_key() -> egui::Id {
-    egui::Id::new("lt_pattern_diff_flash")
+    egui::Id::unique("lt_pattern_diff_flash")
 }
 
 #[derive(Clone)]
@@ -547,7 +558,10 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
                 ("row_start", Json::int(r0 as i64)),
                 ("row_end", Json::int((r1 + 1) as i64)),
                 ("channels", Json::Array(channels)),
-                ("steps", Json::int(if seed % 2 == 0 { 1 } else { -1 })),
+                (
+                    "steps",
+                    Json::int(if seed.is_multiple_of(2) { 1 } else { -1 }),
+                ),
             ]),
         };
         let mut session = crate::agent_api::AgentSession::new(module_snap);
@@ -691,6 +705,7 @@ fn draw_synth_tweak_strip(
         rect,
         0.0,
         Stroke::new(1.0_f32, mix(pal.panel_line, accent, 0.55)),
+        egui::StrokeKind::Inside,
     );
     p.rect_filled(
         Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())),
@@ -734,7 +749,7 @@ fn draw_synth_tweak_strip(
     );
     let wave_resp = ui.interact(
         wave_r,
-        ui.id().with(("pat_synth_wave", ins_idx)),
+        ui.scope_id().with(("pat_synth_wave", ins_idx)),
         Sense::click(),
     );
     p.rect_filled(
@@ -746,7 +761,12 @@ fn draw_synth_tweak_strip(
             pal.scope_bg
         },
     );
-    p.rect_stroke(wave_r, 0.0, Stroke::new(1.0_f32, accent));
+    p.rect_stroke(
+        wave_r,
+        0.0,
+        Stroke::new(1.0_f32, accent),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         wave_r.center(),
         Align2::CENTER_CENTER,
@@ -772,7 +792,7 @@ fn draw_synth_tweak_strip(
     );
     let pin_resp = ui.interact(
         pin_r,
-        ui.id().with(("pat_synth_pin", ins_idx)),
+        ui.scope_id().with(("pat_synth_pin", ins_idx)),
         Sense::click(),
     );
     p.rect_filled(
@@ -790,6 +810,7 @@ fn draw_synth_tweak_strip(
         pin_r,
         0.0,
         Stroke::new(1.0_f32, if pinned { accent } else { pal.panel_line_dim }),
+        egui::StrokeKind::Inside,
     );
     p.text(
         pin_r.center(),
@@ -854,7 +875,12 @@ fn draw_synth_tweak_strip(
             pal.lgray,
         );
         p.rect_filled(bar_r, 0.0, pal.scope_bg);
-        p.rect_stroke(bar_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        p.rect_stroke(
+            bar_r,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
         if frac > 0.0 {
             let fill_r = Rect::from_min_size(
                 Pos2::new(bar_r.min.x + 1.0, bar_r.min.y + 1.0),
@@ -875,7 +901,7 @@ fn draw_synth_tweak_strip(
 
         let resp = ui.interact(
             bar_r,
-            ui.id().with(("pat_synth_strip", ins_idx, i)),
+            ui.scope_id().with(("pat_synth_strip", ins_idx, i)),
             Sense::click_and_drag(),
         );
         if resp.hovered() || resp.dragged() {
@@ -1049,7 +1075,7 @@ pub fn draw_pattern_screen(
     });
     let macro_open = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(PAT_MACRO_BAR_OPEN_ID)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(PAT_MACRO_BAR_OPEN_ID)))
         .unwrap_or(false);
     let macro_h = if macro_open { (22.0 * sc).round() } else { 0.0 };
     let strip_h = if matches!(active_voice, VoiceKind::Acid(_) | VoiceKind::Sid(_)) {
@@ -1144,7 +1170,12 @@ fn draw_pattern_grid(
     let mut pending_action: Option<Action> = None;
     let p = ui.painter().clone();
     p.rect_filled(rect, 0.0, pal.panel_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     let module = &eng.module;
     let pat_idx = app.current_pattern_index(module);
@@ -1158,7 +1189,7 @@ fn draw_pattern_grid(
     let ch_hdr_h = (19.0 * sc).round();
     let mix_row_collapsed = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(MIX_ROW_COLLAPSED_ID)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(MIX_ROW_COLLAPSED_ID)))
         .unwrap_or(false);
     let mix_h = if mix_row_collapsed {
         0.0
@@ -1256,7 +1287,12 @@ fn draw_pattern_grid(
         };
         let b_rect = Rect::from_min_size(Pos2::new(x0, hdr_top + 1.0), Vec2::new(w, grp_h - 2.0));
         p.rect_filled(b_rect, 0.0, bg);
-        p.rect_stroke(b_rect, 0.0, Stroke::new(1.0_f32, border_col));
+        p.rect_stroke(
+            b_rect,
+            0.0,
+            Stroke::new(1.0_f32, border_col),
+            egui::StrokeKind::Inside,
+        );
 
         let arrow_col = if selected { pal.yellow } else { accent };
         draw_triangle_down(
@@ -1292,7 +1328,12 @@ fn draw_pattern_grid(
                     Vec2::new(bw, b_rect.height() - 2.0),
                 );
                 p.rect_filled(br, 0.0, badge_bg);
-                p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, badge_accent));
+                p.rect_stroke(
+                    br,
+                    0.0,
+                    Stroke::new(1.0_f32, badge_accent),
+                    egui::StrokeKind::Inside,
+                );
                 p.text(
                     br.center(),
                     Align2::CENTER_CENTER,
@@ -1301,7 +1342,11 @@ fn draw_pattern_grid(
                     badge_accent,
                 );
                 if ui
-                    .interact(br, ui.id().with(("grp_band_grid", gi)), Sense::click())
+                    .interact(
+                        br,
+                        ui.scope_id().with(("grp_band_grid", gi)),
+                        Sense::click(),
+                    )
                     .clicked()
                 {
                     pending_action = Some(Action::GridOpenAt(gidx));
@@ -1352,7 +1397,12 @@ fn draw_pattern_grid(
                     Vec2::new(bw, (b_rect.height() - 4.0).max(9.0)),
                 );
                 p.rect_filled(sr, 0.0, bg_col);
-                p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, fg_col));
+                p.rect_stroke(
+                    sr,
+                    0.0,
+                    Stroke::new(1.0_f32, fg_col),
+                    egui::StrokeKind::Inside,
+                );
                 p.text(
                     sr.center(),
                     Align2::CENTER_CENTER,
@@ -1389,14 +1439,22 @@ fn draw_pattern_grid(
             Pos2::new(body_max_x, b_rect.max.y),
         );
         if ui
-            .interact(arrow_r, ui.id().with(("grp_band_fold", gi)), Sense::click())
+            .interact(
+                arrow_r,
+                ui.scope_id().with(("grp_band_fold", gi)),
+                Sense::click(),
+            )
             .clicked()
         {
             pending_action = Some(Action::GroupToggle(gi));
         }
         if body_r.width() > 2.0
             && ui
-                .interact(body_r, ui.id().with(("grp_band_body", gi)), Sense::click())
+                .interact(
+                    body_r,
+                    ui.scope_id().with(("grp_band_body", gi)),
+                    Sense::click(),
+                )
                 .clicked()
         {
             pending_action = Some(if shift_down {
@@ -1460,8 +1518,9 @@ fn draw_pattern_grid(
         mix_h,
         mix_row_collapsed,
     ) {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(MIX_ROW_COLLAPSED_ID), !mix_row_collapsed));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique(MIX_ROW_COLLAPSED_ID), !mix_row_collapsed)
+        });
         dirty = true;
     }
 
@@ -1592,7 +1651,12 @@ fn draw_pattern_grid(
                     }
                 };
                 p.rect_filled(hdr_r, 0.0, bg);
-                p.rect_stroke(hdr_r, 0.0, Stroke::new(1.0_f32, border_col));
+                p.rect_stroke(
+                    hdr_r,
+                    0.0,
+                    Stroke::new(1.0_f32, border_col),
+                    egui::StrokeKind::Inside,
+                );
                 let tall_hdr = hdr_r.height() >= 28.0 * sc;
                 let top_mid_y = if tall_hdr && g_badge.is_some() {
                     hdr_r.min.y + ch_hdr_h * 0.5
@@ -1638,7 +1702,12 @@ fn draw_pattern_grid(
                         Vec2::new(bw, (hdr_r.height() - 4.0).max(10.0)),
                     );
                     p.rect_filled(br, 0.0, b_bg);
-                    p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, b_accent));
+                    p.rect_stroke(
+                        br,
+                        0.0,
+                        Stroke::new(1.0_f32, b_accent),
+                        egui::StrokeKind::Inside,
+                    );
                     p.text(
                         br.center(),
                         Align2::CENTER_CENTER,
@@ -1647,7 +1716,11 @@ fn draw_pattern_grid(
                         b_accent,
                     );
                     if ui
-                        .interact(br, ui.id().with(("grp_lane_grid", gi)), Sense::click())
+                        .interact(
+                            br,
+                            ui.scope_id().with(("grp_lane_grid", gi)),
+                            Sense::click(),
+                        )
                         .clicked()
                     {
                         pending_action = Some(Action::GridOpenAt(gidx));
@@ -1664,7 +1737,12 @@ fn draw_pattern_grid(
                             Vec2::new(bw.min((body_max_x - name_x - 2.0).max(18.0)), bh),
                         );
                         p.rect_filled(sr, 0.0, bg_col);
-                        p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border_col));
+                        p.rect_stroke(
+                            sr,
+                            0.0,
+                            Stroke::new(1.0_f32, border_col),
+                            egui::StrokeKind::Inside,
+                        );
                         p.text(
                             sr.center(),
                             Align2::CENTER_CENTER,
@@ -1678,7 +1756,12 @@ fn draw_pattern_grid(
                             Vec2::new(bw, (hdr_r.height() - 6.0).max(9.0)),
                         );
                         p.rect_filled(sr, 0.0, bg_col);
-                        p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border_col));
+                        p.rect_stroke(
+                            sr,
+                            0.0,
+                            Stroke::new(1.0_f32, border_col),
+                            egui::StrokeKind::Inside,
+                        );
                         p.text(
                             sr.center(),
                             Align2::CENTER_CENTER,
@@ -1711,14 +1794,22 @@ fn draw_pattern_grid(
                     Pos2::new(body_max_x, hdr_r.max.y),
                 );
                 if ui
-                    .interact(arrow_r, ui.id().with(("grp_lane_fold", gi)), Sense::click())
+                    .interact(
+                        arrow_r,
+                        ui.scope_id().with(("grp_lane_fold", gi)),
+                        Sense::click(),
+                    )
                     .clicked()
                 {
                     pending_action = Some(Action::GroupToggle(gi));
                 }
                 if body_r.width() > 2.0
                     && ui
-                        .interact(body_r, ui.id().with(("grp_lane_body", gi)), Sense::click())
+                        .interact(
+                            body_r,
+                            ui.scope_id().with(("grp_lane_body", gi)),
+                            Sense::click(),
+                        )
                         .clicked()
                 {
                     pending_action = Some(if shift_down {
@@ -1779,7 +1870,12 @@ fn draw_pattern_grid(
                 Pos2::new(rect.max.x - 1.0, rows_bottom),
             );
             p.rect_filled(track_r, 0.0, pal.scope_bg);
-            p.rect_stroke(track_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+            p.rect_stroke(
+                track_r,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line_dim),
+                egui::StrokeKind::Inside,
+            );
         }
         if let Some(a) = pending_action {
             app.execute_action(a);
@@ -2017,7 +2113,7 @@ fn draw_pattern_grid(
             i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()),
         )
     });
-    let drag_origin_id = egui::Id::new("lt_pat_drag_origin");
+    let drag_origin_id = egui::Id::unique("lt_pat_drag_origin");
     const DRAG_DEADZONE_PX: f32 = 6.0;
     if app.pattern.sel.is_none() {
         app.pattern.sel_loop = false;
@@ -2025,11 +2121,11 @@ fn draw_pattern_grid(
     }
     let fx_pop_open = ui
         .ctx()
-        .data(|d| d.get_temp::<CellPopover>(egui::Id::new(FX_VALUE_POPOVER_ID)))
+        .data(|d| d.get_temp::<CellPopover>(egui::Id::unique(FX_VALUE_POPOVER_ID)))
         .is_some();
     let root_piano_open = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_root_piano_open")))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("lt_pat_root_piano_open")))
         .unwrap_or(false);
     let interactive = app.dialog.is_none()
         && app.help.overlay.is_none()
@@ -2296,9 +2392,9 @@ fn draw_pattern_grid(
                                         anchor,
                                     });
                                     ui.ctx().data_mut(|d| {
-                                        d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
+                                        d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_ID), pop);
                                         d.insert_temp(
-                                            egui::Id::new(FX_VALUE_POPOVER_OPEN_ID),
+                                            egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID),
                                             true,
                                         );
                                     });
@@ -2330,9 +2426,9 @@ fn draw_pattern_grid(
                                         anchor,
                                     });
                                     ui.ctx().data_mut(|d| {
-                                        d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
+                                        d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_ID), pop);
                                         d.insert_temp(
-                                            egui::Id::new(FX_VALUE_POPOVER_OPEN_ID),
+                                            egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID),
                                             true,
                                         );
                                     });
@@ -2918,12 +3014,12 @@ fn draw_pattern_grid(
     // Ghost automation curve overlay along the right edge of visible channel columns.
     let auto_overlay_on = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(PAT_AUTO_OVERLAY_ID)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(PAT_AUTO_OVERLAY_ID)))
         .unwrap_or(true);
     if auto_overlay_on && !module.automation.is_empty() && rows > 0 {
         let pat_song_off = module.rows_before_order(header_slot).min(u32::MAX as u64) as u32;
         let strip_w = (22.0 * sc).clamp(16.0, 28.0);
-        let ghost_drag_id = egui::Id::new(PAT_GHOST_DRAG_ID);
+        let ghost_drag_id = egui::Id::unique(PAT_GHOST_DRAG_ID);
         let mut ghost_drag_edit: Option<(usize, u32, u8)> = None;
         for slot in 0..vis_cols {
             let Some(PatternLane::Channel(ch)) = lanes.get(scroll_ch + slot).copied() else {
@@ -2979,7 +3075,7 @@ fn draw_pattern_grid(
                     let hr = Rect::from_center_size(Pos2::new(px, py), Vec2::splat(7.0));
                     let resp = ui.interact(
                         hr.expand(2.0),
-                        ui.id().with(("pat_ghost_pt", lane_idx, pt.row)),
+                        ui.scope_id().with(("pat_ghost_pt", lane_idx, pt.row)),
                         Sense::click_and_drag(),
                     );
                     let active = resp.hovered() || resp.dragged();
@@ -3087,7 +3183,8 @@ fn draw_pattern_grid(
             );
             rp.rect_filled(band.expand2(Vec2::new(0.0, row_h * 0.45)), 0.0, bloom_col);
         }
-        let beat1_pulse = eng.playing && !eng.paused && !app.reduced_motion && (eng.row % 16 == 0);
+        let beat1_pulse =
+            eng.playing && !eng.paused && !app.reduced_motion && eng.row.is_multiple_of(16);
         rp.rect_filled(
             Rect::from_min_size(
                 band.min,
@@ -3130,7 +3227,12 @@ fn draw_pattern_grid(
         None
     };
     if let Some(col) = border_col {
-        p.rect_stroke(rows_clip, 0.0, Stroke::new(1.0_f32, col));
+        p.rect_stroke(
+            rows_clip,
+            0.0,
+            Stroke::new(1.0_f32, col),
+            egui::StrokeKind::Inside,
+        );
     }
 
     // ── Block selection border + Loop? / Transpose mini-bar ─────────────
@@ -3138,7 +3240,7 @@ fn draw_pattern_grid(
         if !sel.is_single_cell() {
             let armed = app.pattern.sel_loop;
             let col = if armed { pal.yellow } else { pal.white };
-            p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, col));
+            p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
             let bar_r = sel_bar_rect_for(sr);
             let by = bar_r.min.y;
             let mut bx = bar_r.min.x;
@@ -3150,7 +3252,8 @@ fn draw_pattern_grid(
             bx = up_r.max.x;
             if let Some((fx_code, fx_param, fx_lbl)) = fx_conv_opt {
                 let conv_r = Rect::from_min_max(Pos2::new(bx, by), bar_r.max);
-                let c_resp = ui.interact(conv_r, ui.id().with("sel_fx_to_auto"), Sense::click());
+                let c_resp =
+                    ui.interact(conv_r, ui.scope_id().with("sel_fx_to_auto"), Sense::click());
                 p.rect_filled(
                     conv_r,
                     0.0,
@@ -3160,7 +3263,12 @@ fn draw_pattern_grid(
                         pal.scope_bg
                     },
                 );
-                p.rect_stroke(conv_r, 0.0, Stroke::new(1.0_f32, pal.lgreen));
+                p.rect_stroke(
+                    conv_r,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.lgreen),
+                    egui::StrokeKind::Inside,
+                );
                 p.text(
                     conv_r.center(),
                     Align2::CENTER_CENTER,
@@ -3184,7 +3292,12 @@ fn draw_pattern_grid(
                 0.0,
                 if armed { pal.select_bg } else { pal.scope_bg },
             );
-            p.rect_stroke(loop_r, 0.0, Stroke::new(1.0_f32, col));
+            p.rect_stroke(
+                loop_r,
+                0.0,
+                Stroke::new(1.0_f32, col),
+                egui::StrokeKind::Inside,
+            );
             if armed {
                 p.text(
                     Pos2::new(loop_r.center().x - 5.0, loop_r.center().y),
@@ -3210,7 +3323,7 @@ fn draw_pattern_grid(
             }
             for (r, is_up, delta) in [(dn_r, false, -1), (up_r, true, 1)] {
                 p.rect_filled(r, 0.0, pal.scope_bg);
-                p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, col));
+                p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
                 let tri_sz = (ui_fs * 0.72).clamp(6.5, 9.5);
                 if is_up {
                     draw_triangle_up(&p, r.center(), tri_sz, pal.white);
@@ -3218,7 +3331,7 @@ fn draw_pattern_grid(
                     draw_triangle_down(&p, r.center(), tri_sz, pal.white);
                 }
                 if ui
-                    .interact(r, ui.id().with(("sel_tr", is_up)), Sense::click())
+                    .interact(r, ui.scope_id().with(("sel_tr", is_up)), Sense::click())
                     .clicked()
                 {
                     let step = if shift_down { delta * 12 } else { delta };
@@ -3226,7 +3339,11 @@ fn draw_pattern_grid(
                 }
             }
             if ui
-                .interact(loop_r, ui.id().with("sel_loop_toggle"), Sense::click())
+                .interact(
+                    loop_r,
+                    ui.scope_id().with("sel_loop_toggle"),
+                    Sense::click(),
+                )
                 .clicked()
             {
                 pending_action = Some(Action::ToggleSelectionLoop);
@@ -3241,7 +3358,12 @@ fn draw_pattern_grid(
             Pos2::new(rect.max.x - 1.0, rows_bottom),
         );
         p.rect_filled(track_r, 0.0, pal.scope_bg);
-        p.rect_stroke(track_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        p.rect_stroke(
+            track_r,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
 
         // 2D pattern minimap (channels × rows note overview + playhead line).
         let inner_track = track_r.shrink(1.0);
@@ -3325,14 +3447,19 @@ fn draw_pattern_grid(
                 0.0,
                 Color32::from_rgba_unmultiplied(tf.r(), tf.g(), tf.b(), 150),
             );
-            p.rect_stroke(thumb, 0.0, Stroke::new(1.0_f32, pal.lblue));
+            p.rect_stroke(
+                thumb,
+                0.0,
+                Stroke::new(1.0_f32, pal.lblue),
+                egui::StrokeKind::Inside,
+            );
 
             let tr = ui.interact(
                 track_r,
-                ui.id().with("pat_vscroll"),
+                ui.scope_id().with("pat_vscroll"),
                 Sense::click_and_drag(),
             );
-            let grab_id = egui::Id::new("lt_pat_vscroll_grab");
+            let grab_id = egui::Id::unique("lt_pat_vscroll_grab");
             if tr.drag_started() || (tr.clicked() && !tr.dragged()) {
                 let start_pos = ui
                     .input(|i| i.pointer.press_origin())
@@ -3449,7 +3576,12 @@ fn draw_channel_scrollbar(
     let scroll = app.scroll_channel.min(max_scroll);
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let arrow_w = (18.0 * sc).round();
     let l_btn = Rect::from_min_size(rect.min, Vec2::new(arrow_w, rect.height()));
     let r_btn = Rect::from_min_size(
@@ -3535,11 +3667,12 @@ fn draw_channel_scrollbar(
                 pal.panel_line_dim
             },
         ),
+        egui::StrokeKind::Inside,
     );
 
     if enabled {
         if ui
-            .interact(l_btn, ui.id().with("pat_hscroll_l"), Sense::click())
+            .interact(l_btn, ui.scope_id().with("pat_hscroll_l"), Sense::click())
             .clicked()
             && scroll > 0
         {
@@ -3547,15 +3680,19 @@ fn draw_channel_scrollbar(
             dirty = true;
         }
         if ui
-            .interact(r_btn, ui.id().with("pat_hscroll_r"), Sense::click())
+            .interact(r_btn, ui.scope_id().with("pat_hscroll_r"), Sense::click())
             .clicked()
             && scroll < max_scroll
         {
             app.scroll_channel = scroll + 1;
             dirty = true;
         }
-        let tr = ui.interact(track, ui.id().with("pat_hscroll"), Sense::click_and_drag());
-        let grab_id = egui::Id::new("lt_pat_hscroll_grab");
+        let tr = ui.interact(
+            track,
+            ui.scope_id().with("pat_hscroll"),
+            Sense::click_and_drag(),
+        );
+        let grab_id = egui::Id::unique("lt_pat_hscroll_grab");
         if tr.drag_started() || (tr.clicked() && !tr.dragged()) {
             let start_pos = ui
                 .input(|i| i.pointer.press_origin())
@@ -3607,7 +3744,12 @@ fn draw_tools_bar(
     let fs = (10.5 * sc).clamp(9.0, 13.0);
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.panel_bg2);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     let bh = if wrap_tools {
         ((rect.height() - 8.0) * 0.5).clamp(16.0, 24.0)
@@ -3632,7 +3774,7 @@ fn draw_tools_bar(
         {
             *act = Some(Action::OpenPatternTools);
         }
-        let mac_id = egui::Id::new(PAT_MACRO_BAR_OPEN_ID);
+        let mac_id = egui::Id::unique(PAT_MACRO_BAR_OPEN_ID);
         let mac_open = ui
             .ctx()
             .data(|d| d.get_temp::<bool>(mac_id))
@@ -3654,7 +3796,7 @@ fn draw_tools_bar(
             ui.ctx().data_mut(|d| d.insert_temp(mac_id, !mac_open));
             toggle_dirty = true;
         }
-        let auto_ov_id = egui::Id::new(PAT_AUTO_OVERLAY_ID);
+        let auto_ov_id = egui::Id::unique(PAT_AUTO_OVERLAY_ID);
         let auto_ov_on = ui
             .ctx()
             .data(|d| d.get_temp::<bool>(auto_ov_id))
@@ -3698,8 +3840,12 @@ fn draw_tools_bar(
         }
         let (step_r, _) = ui.allocate_exact_size(Vec2::new(24.0 * sc, bh), Sense::hover());
         ui.painter().rect_filled(step_r, 0.0, pal.black);
-        ui.painter()
-            .rect_stroke(step_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        ui.painter().rect_stroke(
+            step_r,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
         ui.painter().text(
             step_r.center(),
             Align2::CENTER_CENTER,
@@ -3775,7 +3921,7 @@ fn draw_tools_bar(
         );
         ui.ctx().data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(("lt_anchor_rect", "chord_menu")),
+                egui::Id::unique(("lt_anchor_rect", "chord_menu")),
                 chord_resp.rect,
             );
         });
@@ -3839,7 +3985,12 @@ fn draw_tools_bar(
         let ep = ui.painter();
         ep.rect_filled(edit_r, 0.0, e_bg);
         if app.pattern.edit_mode {
-            ep.rect_stroke(edit_r, 0.0, Stroke::new(1.0_f32, e_border));
+            ep.rect_stroke(
+                edit_r,
+                0.0,
+                Stroke::new(1.0_f32, e_border),
+                egui::StrokeKind::Inside,
+            );
         } else {
             draw_bevel(ep, edit_r, e_border, pal.btn_lo);
         }
@@ -3919,7 +4070,7 @@ fn draw_tools_bar(
         if lock_resp.clicked() {
             *act = Some(Action::JamScaleLockToggle);
         }
-        let root_open_id = egui::Id::new("lt_pat_root_piano_open");
+        let root_open_id = egui::Id::unique("lt_pat_root_piano_open");
         let root_open = ui
             .ctx()
             .data(|d| d.get_temp::<bool>(root_open_id))
@@ -3937,7 +4088,7 @@ fn draw_tools_bar(
         );
         ui.ctx().data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(("lt_anchor_rect", "root_piano_pattern")),
+                egui::Id::unique(("lt_anchor_rect", "root_piano_pattern")),
                 root_resp.rect,
             );
         });
@@ -3966,7 +4117,7 @@ fn draw_tools_bar(
         );
         ui.ctx().data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(("lt_anchor_rect", "scale_pattern")),
+                egui::Id::unique(("lt_anchor_rect", "scale_pattern")),
                 scale_resp.rect,
             );
         });
@@ -4041,14 +4192,14 @@ fn draw_tools_bar(
                 );
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(
-                        egui::Id::new(("lt_anchor_rect", "scale_pattern")),
+                        egui::Id::unique(("lt_anchor_rect", "scale_pattern")),
                         scale_resp.rect,
                     );
                 });
                 if scale_resp.clicked() {
                     act = Some(Action::ScaleMenuToggle(ScaleMenuAnchor::Pattern));
                 }
-                let root_open_id = egui::Id::new("lt_pat_root_piano_open");
+                let root_open_id = egui::Id::unique("lt_pat_root_piano_open");
                 let root_open = ui.ctx().data(|d| d.get_temp::<bool>(root_open_id)).unwrap_or(false);
                 let root_label = JAM_ROOT_NAMES[eng.module.scale_root_pc() as usize];
                 let root_resp = bevel_button(
@@ -4063,7 +4214,7 @@ fn draw_tools_bar(
                 );
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(
-                        egui::Id::new(("lt_anchor_rect", "root_piano_pattern")),
+                        egui::Id::unique(("lt_anchor_rect", "root_piano_pattern")),
                         root_resp.rect,
                     );
                 });
@@ -4108,8 +4259,8 @@ fn draw_tools_bar(
     }
 
     // ── Tactile 1-octave Piano Key Root Note Picker popup ──────────────
-    let root_open_id = egui::Id::new("lt_pat_root_piano_open");
-    let root_anchor_id = egui::Id::new(("lt_anchor_rect", "root_piano_pattern"));
+    let root_open_id = egui::Id::unique("lt_pat_root_piano_open");
+    let root_anchor_id = egui::Id::unique(("lt_anchor_rect", "root_piano_pattern"));
     if let Some(ar) = ui.ctx().data(|d| d.get_temp::<Rect>(root_anchor_id)) {
         if ui.rect_contains_pointer(ar) && app.dialog.is_none() && app.help.overlay.is_none() {
             let sy = ui.input(|i| i.smooth_scroll_delta.y);
@@ -4137,7 +4288,7 @@ fn draw_tools_bar(
             let scale_mask = eng.module.scale_mask();
             let w = (224.0 * sc).round();
             let est_h = (118.0 * sc).round();
-            let win = ui.ctx().screen_rect();
+            let win = ui.ctx().viewport_rect();
             let anchor = ui.ctx().data(|d| d.get_temp::<Rect>(root_anchor_id));
             let pos = if let Some(ar) = anchor {
                 let x = (ar.center().x - w * 0.5)
@@ -4196,7 +4347,8 @@ fn draw_tools_bar(
                             Pos2::new(kb_r.min.x + wi as f32 * ww, kb_r.min.y),
                             Vec2::new(ww - 1.0, kb_h),
                         );
-                        let resp = ui.interact(wr, ui.id().with(("root_wk", pc)), Sense::click());
+                        let resp =
+                            ui.interact(wr, ui.scope_id().with(("root_wk", pc)), Sense::click());
                         let is_root = pc == cur_pc;
                         let in_scale = (scale_mask
                             & (1u16 << ((pc as i32 - cur_pc as i32).rem_euclid(12) as u8)))
@@ -4225,6 +4377,7 @@ fn draw_tools_bar(
                                     pal.panel_line_dim
                                 },
                             ),
+                            egui::StrokeKind::Inside,
                         );
                         if in_scale && !is_root {
                             kp.rect_filled(
@@ -4257,7 +4410,8 @@ fn draw_tools_bar(
                     }
 
                     for (pc, br) in black_rects {
-                        let resp = ui.interact(br, ui.id().with(("root_bk", pc)), Sense::click());
+                        let resp =
+                            ui.interact(br, ui.scope_id().with(("root_bk", pc)), Sense::click());
                         let is_root = pc == cur_pc;
                         let in_scale = (scale_mask
                             & (1u16 << ((pc as i32 - cur_pc as i32).rem_euclid(12) as u8)))
@@ -4284,6 +4438,7 @@ fn draw_tools_bar(
                                     pal.panel_line
                                 },
                             ),
+                            egui::StrokeKind::Inside,
                         );
                         if in_scale && !is_root {
                             kp.rect_filled(
@@ -4386,7 +4541,7 @@ fn draw_tools_bar(
     // ── Compact volume / FX parameter / quick mix popover ──────────────
     let cell_pop = ui
         .ctx()
-        .data(|d| d.get_temp::<CellPopover>(egui::Id::new(FX_VALUE_POPOVER_ID)));
+        .data(|d| d.get_temp::<CellPopover>(egui::Id::unique(FX_VALUE_POPOVER_ID)));
     if let Some(pop) = cell_pop {
         let pop_pat = match &pop {
             CellPopover::FxValue(p) => Some(p.pat_idx),

@@ -62,8 +62,8 @@ in `Cargo.toml`:
 | [`ab_glyph`](https://crates.io/crates/ab_glyph) | 0.2.33 | Apache-2.0 | Pure-Rust TrueType/OpenType glyph rasterization for HiDPI UI text |
 | [`claxon`](https://crates.io/crates/claxon) | 0.4.3 | Apache-2.0 | Pure-Rust FLAC decoding for audio sample import |
 | [`cpal`](https://crates.io/crates/cpal) | 0.18.2 | Apache-2.0 | Cross-platform audio output (ALSA on Linux, CoreAudio on macOS, Windows audio APIs) |
-| [`eframe`](https://crates.io/crates/eframe) | 0.29.1 | MIT OR Apache-2.0 | Native GPU windowing host (`glow`/OpenGL backend via `winit`), drag-and-drop and close confirmation |
-| [`egui`](https://crates.io/crates/egui) | 0.29.1 | MIT OR Apache-2.0 | Immediate-mode GPU texture presentation and input/event handling |
+| [`eframe`](https://crates.io/crates/eframe) | 0.38.1 | MIT OR Apache-2.0 | Native GPU windowing host (`glow`/OpenGL backend via `winit`), drag-and-drop and close confirmation |
+| [`egui`](https://crates.io/crates/egui) | 0.38.1 | MIT OR Apache-2.0 | Immediate-mode GPU texture presentation and input/event handling |
 | [`libc`](https://crates.io/crates/libc) | 0.2.192 | MIT OR Apache-2.0 | Small libc call (restores default SIGPIPE in CLI) |
 | [`midir`](https://crates.io/crates/midir) | 0.11.2 | MIT | Cross-platform MIDI input (ALSA sequencer, CoreMIDI, WinMM) |
 | [`sidera`](https://crates.io/crates/sidera) | 1.1.1 | MIT | Clean-room, cycle-accurate MOS 6581/8580 SID emulator for ChipTune/SID voices |

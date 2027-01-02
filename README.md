@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak--studio-blue.svg)](https://franticnick.github.io/loomtrak-studio/)
-[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 1.0.5](https://img.shields.io/badge/version-1.0.5-informational.svg)](Cargo.toml)
 [![Tests: 588 passing](https://img.shields.io/badge/tests-588%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
@@ -56,7 +56,7 @@ Or build from source below.
 
 ### 1. Install prerequisites
 
-- **Rust 1.85 or newer** (edition 2021) — install with [rustup](https://rustup.rs/).
+- **Rust 1.95 or newer** (edition 2021) — install with [rustup](https://rustup.rs/).
 - **Linux build tools and ALSA headers** (for audio output and input), plus `pkg-config`:
   - Debian/Ubuntu: `sudo apt-get install -y build-essential pkg-config libasound2-dev`
   - Fedora: `sudo dnf install -y gcc pkgconf-pkg-config alsa-lib-devel`
@@ -485,7 +485,7 @@ LoomTrak Studio with credit (see [Community credits](#license-terms-and-third-pa
 
 ### Requirements
 
-- **Rust 1.85+** with Cargo (`edition = "2021"`), built with stable Rust
+- **Rust 1.95+** with Cargo (`edition = "2021"`), built with stable Rust
   during development.
 - **Linux:** a C compiler, `pkg-config`, ALSA development files
   (`libasound2-dev` on Debian/Ubuntu, `alsa-lib-devel` on Fedora/Arch
@@ -493,7 +493,7 @@ LoomTrak Studio with credit (see [Community credits](#license-terms-and-third-pa
   `eframe`/`winit` loads X11/Wayland and OpenGL libraries dynamically at runtime.
 - **Raspberry Pi / ARM64:** 64-bit Raspberry Pi OS (Pi 4/5 recommended) works
   with the same prerequisites; install Rust via `rustup` (the distro package may
-  be older than MSRV 1.85). ARM64 defaults to `--scale 1`;
+  be older than MSRV 1.95). ARM64 defaults to `--scale 1`;
   pass `--scale 2` for FullHD or `--scale 3` for 4K. Release packages include `linux-aarch64` `.deb`
   and `.tar.gz`.
 - **macOS / Windows:** CPAL and `eframe` support both platforms, but this project

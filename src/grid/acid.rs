@@ -512,7 +512,7 @@ pub fn mutate_acid_line(
             0 if cur.gate == AcidGate::Hit => cur.accent = !cur.accent,
             1 if cur.gate == AcidGate::Hit => cur.slide = !cur.slide,
             2 if cur.gate == AcidGate::Hit => {
-                let oct_shift = if acid_rng_next(&mut rng) % 2 == 0 {
+                let oct_shift = if acid_rng_next(&mut rng).is_multiple_of(2) {
                     12
                 } else {
                     -12

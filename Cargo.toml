@@ -2,7 +2,7 @@
 name = "loomtrak-studio"
 version = "1.0.5"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.95"
 authors = ["LoomTrak Studio contributors"]
 license = "MIT"
 description = "LoomTrak Studio - a modern music tracker studio with legacy tracker support, built from scratch in Rust"
@@ -24,8 +24,8 @@ path = "src/lib.rs"
 ab_glyph = "0.2.33"
 claxon = "0.4.3"
 cpal = "0.18.2"
-eframe = { version = "0.29.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
-egui = "0.29.1"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui = "0.38.1"
 midir = "0.11.2"
 sori-mp3-dec = "0.1.2"
 sidera = "1.1.1"

@@ -173,7 +173,7 @@ pub(crate) fn draw_quick_mix_popover(
         let title = format!("CH{:02} MIX & ROUTING", ch + 1);
         let w = (242.0 * sc).round();
         let est_h = (324.0 * sc).round();
-        let pos = popover_pos(pop.anchor, w, est_h, ctx.screen_rect());
+        let pos = popover_pos(pop.anchor, w, est_h, ctx.viewport_rect());
         let bh = (17.0 * sc).round();
 
         let mut next_vol: Option<u8> = None;
@@ -558,10 +558,10 @@ pub(crate) fn draw_quick_mix_popover(
     } else {
         ctx.data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(FX_VALUE_POPOVER_ID),
+                egui::Id::unique(FX_VALUE_POPOVER_ID),
                 CellPopover::QuickMix(pop),
             );
-            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+            d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID), true);
         });
     }
     dirty
@@ -806,8 +806,8 @@ fn volume_fx_title(volume: u8) -> &'static str {
 
 pub(crate) fn clear_cell_popover(ctx: &egui::Context) {
     ctx.data_mut(|d| {
-        d.remove::<CellPopover>(egui::Id::new(FX_VALUE_POPOVER_ID));
-        d.remove::<bool>(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID));
+        d.remove::<CellPopover>(egui::Id::unique(FX_VALUE_POPOVER_ID));
+        d.remove::<bool>(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID));
     });
 }
 
@@ -877,7 +877,12 @@ fn draw_popover_slider(
         );
         let sp = ui.painter();
         sp.rect_filled(sr, 0.0, pal.scope_bg);
-        sp.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border_col));
+        sp.rect_stroke(
+            sr,
+            0.0,
+            Stroke::new(1.0_f32, border_col),
+            egui::StrokeKind::Inside,
+        );
         for k in 1..4 {
             let gx = sr.min.x + sr.width() * (k as f32 / 4.0);
             sp.line_segment(
@@ -992,7 +997,7 @@ pub(crate) fn draw_fx_value_popover(
         let n_ctls = def.map(|d| d.controls.len()).unwrap_or(1);
         let w = (228.0 * sc).round();
         let est_h = (22.0 + n_ctls as f32 * 48.0 + 46.0) * sc;
-        let pos = popover_pos(pop.anchor, w, est_h, ctx.screen_rect());
+        let pos = popover_pos(pop.anchor, w, est_h, ctx.viewport_rect());
         let bh = (18.0 * sc).round();
 
         popup_menu(
@@ -1171,10 +1176,10 @@ pub(crate) fn draw_fx_value_popover(
     } else {
         ctx.data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(FX_VALUE_POPOVER_ID),
+                egui::Id::unique(FX_VALUE_POPOVER_ID),
                 CellPopover::FxValue(pop),
             );
-            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+            d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID), true);
         });
     }
     dirty
@@ -1216,7 +1221,7 @@ pub(crate) fn draw_volume_popover(
         let code = volume_cell_code(pop.volume);
         let w = (224.0 * sc).round();
         let est_h = (96.0 * sc).round();
-        let pos = popover_pos(pop.anchor, w, est_h, ctx.screen_rect());
+        let pos = popover_pos(pop.anchor, w, est_h, ctx.viewport_rect());
         let bh = (18.0 * sc).round();
 
         popup_menu(
@@ -1394,8 +1399,11 @@ pub(crate) fn draw_volume_popover(
         dirty = true;
     } else {
         ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), CellPopover::Volume(pop));
-            d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+            d.insert_temp(
+                egui::Id::unique(FX_VALUE_POPOVER_ID),
+                CellPopover::Volume(pop),
+            );
+            d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID), true);
         });
     }
     dirty
@@ -1534,7 +1542,12 @@ pub(crate) fn draw_channel_header(
         );
         if br.max.x < hdr_r.max.x - 16.0 * sc {
             p.rect_filled(br, 0.0, badge_bg);
-            p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, accent));
+            p.rect_stroke(
+                br,
+                0.0,
+                Stroke::new(1.0_f32, accent),
+                egui::StrokeKind::Inside,
+            );
             p.text(
                 br.center(),
                 Align2::CENTER_CENTER,
@@ -1543,7 +1556,7 @@ pub(crate) fn draw_channel_header(
                 accent,
             );
             if ui
-                .interact(br, ui.id().with(("ch_hdr_grid", ch)), Sense::click())
+                .interact(br, ui.scope_id().with(("ch_hdr_grid", ch)), Sense::click())
                 .clicked()
             {
                 pending_action = Some(Action::GridOpenAt(gidx));
@@ -1694,7 +1707,7 @@ pub(crate) fn draw_channel_header(
                         // each note so hidden pattern notes remain visible.
                         let serial = eng.channel_note_serial(ch);
                         let now_t = ui.input(|i| i.time);
-                        let lamp_id = egui::Id::new(("lt_ch_hit_lamp", ch));
+                        let lamp_id = egui::Id::unique(("lt_ch_hit_lamp", ch));
                         let mut st = ui
                             .ctx()
                             .data(|d| d.get_temp::<HitLampState>(lamp_id))
@@ -1721,7 +1734,12 @@ pub(crate) fn draw_channel_header(
                             hit_lamp_style(eng.channel_vu(ch), decay, solo_silenced, pal);
                         p.rect_filled(pad_r, 0.0, fill);
                         if let Some(outline_col) = outline {
-                            p.rect_stroke(pad_r, 0.0, Stroke::new(1.5_f32, outline_col));
+                            p.rect_stroke(
+                                pad_r,
+                                0.0,
+                                Stroke::new(1.5_f32, outline_col),
+                                egui::StrokeKind::Inside,
+                            );
                         }
                         if ui.rect_contains_pointer(pad_r) {
                             app.hover_hint = Some(if solo_silenced {
@@ -1782,7 +1800,12 @@ pub(crate) fn draw_channel_header(
             Vec2::new(pw, ph),
         );
         p.rect_filled(pr, 0.0, mix(pal.scope_bg, sc_col, 0.30));
-        p.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, sc_col));
+        p.rect_stroke(
+            pr,
+            0.0,
+            Stroke::new(1.0_f32, sc_col),
+            egui::StrokeKind::Inside,
+        );
         p.text(
             pr.center(),
             Align2::CENTER_CENTER,
@@ -1790,7 +1813,7 @@ pub(crate) fn draw_channel_header(
             font_mono((ui_fs - 3.2).max(6.8)),
             pal.white,
         );
-        let sc_resp = ui.interact(pr, ui.id().with(("ch_hdr_sc", ch)), Sense::click());
+        let sc_resp = ui.interact(pr, ui.scope_id().with(("ch_hdr_sc", ch)), Sense::click());
         if sc_resp.hovered() {
             hovered_sc_arcs = Some((ch, sc_src, sc_targets.clone()));
             let mut parts = Vec::new();
@@ -1825,7 +1848,7 @@ pub(crate) fn draw_channel_header(
     if !badge_clicked
         && !sc_pill_clicked
         && ui
-            .interact(hdr_r, ui.id().with(("ch_hdr", ch)), Sense::click())
+            .interact(hdr_r, ui.scope_id().with(("ch_hdr", ch)), Sense::click())
             .clicked()
     {
         app.selected_group = None;
@@ -1863,7 +1886,7 @@ pub(crate) fn draw_channel_header(
         // 1) Micro Mute [M] / Solo [S] buttons
         let ms_w = (12.5 * sc).round();
         let m_r = Rect::from_min_size(Pos2::new(cx, inner_top), Vec2::new(ms_w, inner_h));
-        let m_resp = ui.interact(m_r, ui.id().with(("ch_mix_m", ch)), Sense::click());
+        let m_resp = ui.interact(m_r, ui.scope_id().with(("ch_mix_m", ch)), Sense::click());
         p.rect_filled(
             m_r,
             0.0,
@@ -1886,6 +1909,7 @@ pub(crate) fn draw_channel_header(
                     pal.panel_line_dim
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         p.text(
             m_r.center(),
@@ -1907,7 +1931,7 @@ pub(crate) fn draw_channel_header(
         cx = m_r.max.x + 1.5;
 
         let s_r = Rect::from_min_size(Pos2::new(cx, inner_top), Vec2::new(ms_w, inner_h));
-        let s_resp = ui.interact(s_r, ui.id().with(("ch_mix_s", ch)), Sense::click());
+        let s_resp = ui.interact(s_r, ui.scope_id().with(("ch_mix_s", ch)), Sense::click());
         p.rect_filled(
             s_r,
             0.0,
@@ -1930,6 +1954,7 @@ pub(crate) fn draw_channel_header(
                     pal.panel_line_dim
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         p.text(
             s_r.center(),
@@ -2010,7 +2035,7 @@ pub(crate) fn draw_channel_header(
             );
             let pan_resp = ui.interact(
                 pan_r,
-                ui.id().with(("ch_mix_pan", ch)),
+                ui.scope_id().with(("ch_mix_pan", ch)),
                 Sense::click_and_drag(),
             );
             let cur_pan = eng.channel_pan_at(ch);
@@ -2026,6 +2051,7 @@ pub(crate) fn draw_channel_header(
                         pal.panel_line_dim
                     },
                 ),
+                egui::StrokeKind::Inside,
             );
             let mid_x = pan_r.center().x;
             let frac = cur_pan as f32 / 255.0;
@@ -2099,7 +2125,7 @@ pub(crate) fn draw_channel_header(
         }
 
         // Draw RT button
-        let rt_resp = ui.interact(rt_r, ui.id().with(("ch_mix_rt", ch)), Sense::click());
+        let rt_resp = ui.interact(rt_r, ui.scope_id().with(("ch_mix_rt", ch)), Sense::click());
         p.rect_filled(
             rt_r,
             0.0,
@@ -2124,6 +2150,7 @@ pub(crate) fn draw_channel_header(
                     pal.panel_line_dim
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         p.text(
             rt_r.center(),
@@ -2146,13 +2173,13 @@ pub(crate) fn draw_channel_header(
         let dots_hit_r = dots_r.expand(2.0);
         let dots_resp = ui.interact(
             dots_hit_r,
-            ui.id().with(("ch_mix_dots", ch)),
+            ui.scope_id().with(("ch_mix_dots", ch)),
             Sense::click(),
         );
-        let tip_open_id = egui::Id::new("lt_pat_ch_dots_tip_open");
+        let tip_open_id = egui::Id::unique("lt_pat_ch_dots_tip_open");
         let popover_open = ui
             .ctx()
-            .data(|d| d.get_temp::<bool>(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID)))
+            .data(|d| d.get_temp::<bool>(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID)))
             .unwrap_or(false);
         let mut tip_open_ch = if popover_open || app.dialog.is_some() || app.help.overlay.is_some()
         {
@@ -2168,7 +2195,12 @@ pub(crate) fn draw_channel_header(
         }
         let tip_active = tip_open_ch == Some(ch);
         if dots_resp.hovered() || tip_active {
-            p.rect_stroke(dots_hit_r, 0.0, Stroke::new(1.0_f32, pal.yellow));
+            p.rect_stroke(
+                dots_hit_r,
+                0.0,
+                Stroke::new(1.0_f32, pal.yellow),
+                egui::StrokeKind::Inside,
+            );
         }
         let off_dot = mix(pal.scope_bg, pal.panel_line_dim, 0.55);
         let dw = ((dots_r.width() - 3.0) / 3.0).clamp(2.0, 3.5);
@@ -2233,17 +2265,17 @@ pub(crate) fn draw_channel_header(
             ];
             let tip_w = (244.0 * sc).round();
             let tip_h = (76.0 * sc).round();
-            let tip_pos = popover_pos(dots_hit_r, tip_w, tip_h, ui.ctx().screen_rect());
+            let tip_pos = popover_pos(dots_hit_r, tip_w, tip_h, ui.ctx().viewport_rect());
             let mut tip_action: Option<(usize, i32)> = None;
-            let area_resp = egui::Area::new(ui.id().with(("ch_mix_dots_tip", ch)))
+            let area_resp = egui::Area::new(ui.scope_id().with(("ch_mix_dots_tip", ch)))
                 .order(egui::Order::Foreground)
                 .interactable(true)
                 .fixed_pos(tip_pos)
                 .show(ui.ctx(), |ui| {
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.panel_bg)
                         .stroke(Stroke::new(1.2_f32, pal.yellow))
-                        .inner_margin(egui::Margin::symmetric(7.0, 5.0))
+                        .inner_margin(egui::Margin::symmetric(7, 5))
                         .show(ui, |ui| {
                             ui.set_width(tip_w - 14.0);
                             ui.horizontal(|ui| {
@@ -2326,6 +2358,7 @@ pub(crate) fn draw_channel_header(
                                                     pal.panel_line_dim
                                                 },
                                             ),
+                                            egui::StrokeKind::Inside,
                                         );
                                         let sq = Rect::from_center_size(
                                             Pos2::new(cr.min.x + 7.0, cr.center().y),
@@ -2533,8 +2566,8 @@ pub(crate) fn draw_channel_header(
                 anchor: mix_r,
             });
             ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
-                d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+                d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_ID), pop);
+                d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID), true);
             });
             dirty = true;
         } else if rt_resp.secondary_clicked() || dots_resp.secondary_clicked() || open_full_routing
@@ -2578,7 +2611,11 @@ pub(crate) fn draw_channel_header(
             ],
             Stroke::new(1.0_f32, pal.white),
         );
-        let vol_resp = ui.interact(vol_r, ui.id().with(("ch_mix_vol", ch)), Sense::click());
+        let vol_resp = ui.interact(
+            vol_r,
+            ui.scope_id().with(("ch_mix_vol", ch)),
+            Sense::click(),
+        );
         if vol_resp.hovered() {
             app.hover_hint = Some(format!(
                 "CH{:02} Volume {}% · Click: Quick Mix",
@@ -2594,8 +2631,8 @@ pub(crate) fn draw_channel_header(
                 anchor: mix_r,
             });
             ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_ID), pop);
-                d.insert_temp(egui::Id::new(FX_VALUE_POPOVER_OPEN_ID), true);
+                d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_ID), pop);
+                d.insert_temp(egui::Id::unique(FX_VALUE_POPOVER_OPEN_ID), true);
             });
             dirty = true;
         }
@@ -2647,7 +2684,7 @@ pub(crate) fn draw_sidechain_arcs(
         let glow = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 80);
         let fg = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
-            egui::Id::new("lt_pat_sc_arcs"),
+            egui::Id::unique("lt_pat_sc_arcs"),
         ));
         fg.add(egui::Shape::line(pts.clone(), Stroke::new(4.0_f32, glow)));
         fg.add(egui::Shape::line(pts, Stroke::new(1.8_f32, col)));
@@ -2698,7 +2735,11 @@ pub(crate) fn draw_mix_row_toggle(
             Vec2::new((gutter_w - 2.0).max(16.0), (mix_h - 2.0).max(10.0)),
         )
     };
-    let tog_resp = ui.interact(tog_r, ui.id().with("pat_mix_row_toggle"), Sense::click());
+    let tog_resp = ui.interact(
+        tog_r,
+        ui.scope_id().with("pat_mix_row_toggle"),
+        Sense::click(),
+    );
     if tog_resp.hovered() {
         p.rect_filled(tog_r, 0.0, pal.btn_bg_hover);
         app.hover_hint = Some(

@@ -352,7 +352,9 @@ impl LoomTrakStudioShell {
             let vis_dialog_open = self.app.dialog.is_none()
                 && self.app.help.overlay.is_none()
                 && ctx
-                    .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
+                    .data(|d| {
+                        d.get_temp::<bool>(egui::Id::unique(super::dialogs::VIS_DIALOG_OPEN_ID))
+                    })
                     .unwrap_or(false);
             let vis_needed =
                 vis_telemetry_needed(self.app.screen, self.app.deck_spectrum, vis_dialog_open);
@@ -387,8 +389,10 @@ impl LoomTrakStudioShell {
 }
 
 impl eframe::App for LoomTrakStudioShell {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let win_rect = ctx.screen_rect();
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx_owned = ui.ctx().clone();
+        let ctx: &egui::Context = &ctx_owned;
+        let win_rect = ctx.viewport_rect();
         let lw = win_rect.width().round().max(0.0) as usize;
         let lh = win_rect.height().round().max(0.0) as usize;
         if lw > 0 && lh > 0 {
@@ -420,7 +424,7 @@ impl eframe::App for LoomTrakStudioShell {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect()
         });
         let had_drop = !dropped.is_empty();
@@ -478,13 +482,13 @@ impl eframe::App for LoomTrakStudioShell {
         keys.extend(self.app.poll_key_repeat(&held, Instant::now()));
         let rt_changed = self.poll_runtime();
         let had_text = !text_chars.is_empty() || !paste_chars.is_empty();
-        let text_edit_focused = ctx.wants_keyboard_input();
+        let text_edit_focused = ctx.egui_wants_keyboard_input();
         let fx_value_popover_open = matches!(self.app.screen, Screen::Pattern | Screen::Arranger)
             && self.app.dialog.is_none()
             && self.app.help.overlay.is_none()
             && ctx
                 .data(|d| {
-                    d.get_temp::<bool>(egui::Id::new(
+                    d.get_temp::<bool>(egui::Id::unique(
                         super::channel_header::FX_VALUE_POPOVER_OPEN_ID,
                     ))
                 })
@@ -492,12 +496,14 @@ impl eframe::App for LoomTrakStudioShell {
         let vis_dialog_open = self.app.dialog.is_none()
             && self.app.help.overlay.is_none()
             && ctx
-                .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
+                .data(|d| d.get_temp::<bool>(egui::Id::unique(super::dialogs::VIS_DIALOG_OPEN_ID)))
                 .unwrap_or(false);
         let manual_dialog_open = self.app.dialog.is_none()
             && self.app.help.overlay.is_none()
             && ctx
-                .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID)))
+                .data(|d| {
+                    d.get_temp::<bool>(egui::Id::unique(super::dialogs::MANUAL_DIALOG_OPEN_ID))
+                })
                 .unwrap_or(false);
         // Ctrl+K toggles the floating Visualizer Lab dialog instead of switching tabs.
         let mut keys = keys;
@@ -509,8 +515,8 @@ impl eframe::App for LoomTrakStudioShell {
             && !text_edit_focused
             && keys.contains(&Key::K)
         {
-            let vis_id = egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID);
-            let manual_id = egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID);
+            let vis_id = egui::Id::unique(super::dialogs::VIS_DIALOG_OPEN_ID);
+            let manual_id = egui::Id::unique(super::dialogs::MANUAL_DIALOG_OPEN_ID);
             ctx.data_mut(|d| {
                 d.insert_temp(vis_id, !vis_dialog_open);
                 if !vis_dialog_open {
@@ -564,7 +570,7 @@ impl eframe::App for LoomTrakStudioShell {
         self.app.update_visuals_from(&self.render_eng);
         self.app.hover_hint = None;
         self.app.hover_action = None;
-        let ui_mutated = super::shell::draw_native_shell(ctx, &mut self.app, &self.render_eng);
+        let ui_mutated = super::shell::draw_native_shell(ui, &mut self.app, &self.render_eng);
         if ui_mutated {
             self.sync_shadow(ctx, true);
         }

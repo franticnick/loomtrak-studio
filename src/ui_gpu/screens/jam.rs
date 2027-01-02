@@ -244,7 +244,7 @@ pub fn draw_jam_screen(
         let ch_count = channels;
         let max_ch_scroll = ch_count.saturating_sub(1);
         let max_ord_scroll = total.saturating_sub(1);
-        let sync_id = egui::Id::new("lt_jam_stems_sync");
+        let sync_id = egui::Id::unique("lt_jam_stems_sync");
         let prev_sync = st_ui.ctx().data(|d| d.get_temp::<(usize, usize)>(sync_id));
         let target_offset = if prev_sync != Some((app.scroll_channel, app.selected_order)) {
             let ox = app.scroll_channel.min(max_ch_scroll) as f32 * col_w;
@@ -311,7 +311,7 @@ pub fn draw_jam_screen(
                     Vec2::new(col_w - 2.0, head_h - 2.0),
                 );
                 let muted = eng.mute.get(ch).copied().unwrap_or(false);
-                let resp = ui.interact(hr, ui.id().with(("jam_ch_mute", ch)), Sense::click());
+                let resp = ui.interact(hr, ui.scope_id().with(("jam_ch_mute", ch)), Sense::click());
                 p.rect_filled(
                     hr,
                     0.0,
@@ -325,6 +325,7 @@ pub fn draw_jam_screen(
                     hr,
                     0.0,
                     Stroke::new(1.0_f32, if muted { pal.lred } else { pal.panel_line_dim }),
+                    egui::StrokeKind::Inside,
                 );
                 p.text(
                     Pos2::new(hr.center().x, hr.min.y + hr.height() * 0.36),
@@ -377,7 +378,7 @@ pub fn draw_jam_screen(
                     Pos2::new(area.min.x, ry),
                     Vec2::new(gutter_w - 2.0, row_h - 2.0),
                 );
-                let g_resp = ui.interact(gr, ui.id().with(("jam_scene", oi)), Sense::click());
+                let g_resp = ui.interact(gr, ui.scope_id().with(("jam_scene", oi)), Sense::click());
                 let gbg = if is_playing {
                     pal.play_bg
                 } else if is_queued {
@@ -401,6 +402,7 @@ pub fn draw_jam_screen(
                             pc
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 p.text(
                     Pos2::new(gr.min.x + 6.0, gr.min.y + gr.height() * 0.34),
@@ -458,7 +460,7 @@ pub fn draw_jam_screen(
                     let has_notes = !lane_off && channel_has_notes_in_slot(module, oi, ch);
                     let muted = eng.mute.get(ch).copied().unwrap_or(false);
                     let c_resp =
-                        ui.interact(cr, ui.id().with(("jam_stem", oi, ch)), Sense::click());
+                        ui.interact(cr, ui.scope_id().with(("jam_stem", oi, ch)), Sense::click());
                     let bg = if lane_off {
                         mix(pal.scope_bg, pal.red, 0.08)
                     } else if !has_notes {
@@ -480,7 +482,12 @@ pub fn draw_jam_screen(
                         pal.panel_line_dim
                     };
                     p.rect_filled(cr, 0.0, bg);
-                    p.rect_stroke(cr, 0.0, Stroke::new(1.0_f32, border));
+                    p.rect_stroke(
+                        cr,
+                        0.0,
+                        Stroke::new(1.0_f32, border),
+                        egui::StrokeKind::Inside,
+                    );
                     if lane_off {
                         p.text(
                             cr.center(),
@@ -522,10 +529,10 @@ pub fn draw_jam_screen(
             }
         });
         if target_offset.is_none() {
-            let new_ch =
-                ((scroll_out.state.offset.x / col_w.max(1.0)).round() as usize).min(max_ch_scroll);
-            let new_ord =
-                ((scroll_out.state.offset.y / row_h.max(1.0)).round() as usize).min(max_ord_scroll);
+            let new_ch = ((scroll_out.state.clamped_offset().x / col_w.max(1.0)).round() as usize)
+                .min(max_ch_scroll);
+            let new_ord = ((scroll_out.state.clamped_offset().y / row_h.max(1.0)).round() as usize)
+                .min(max_ord_scroll);
             app.scroll_channel = new_ch;
             app.jam.stems_scroll = new_ord;
         }
@@ -571,7 +578,7 @@ pub fn draw_jam_screen(
             let x = grid_rect.min.x + 4.0 + col as f32 * (cell_w + gx);
             let y = grid_rect.min.y + 4.0 + row as f32 * (cell_h + gy);
             let tr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_w, cell_h));
-            let resp = ui.interact(tr, ui.id().with(("jam_clip", oi)), Sense::click());
+            let resp = ui.interact(tr, ui.scope_id().with(("jam_clip", oi)), Sense::click());
 
             let pat_idx = module.pattern_for_order(oi);
             let pc = pat_color(app, pat_idx);
@@ -601,7 +608,12 @@ pub fn draw_jam_screen(
                 mix(pal.panel_line_dim, pc, 0.55)
             };
             p.rect_filled(tr, 0.0, bg);
-            p.rect_stroke(tr, 0.0, Stroke::new(1.0_f32, border));
+            p.rect_stroke(
+                tr,
+                0.0,
+                Stroke::new(1.0_f32, border),
+                egui::StrokeKind::Inside,
+            );
             p.rect_filled(
                 Rect::from_min_size(tr.min, Vec2::new(4.0, tr.height())),
                 0.0,
@@ -974,7 +986,7 @@ pub fn draw_jam_screen(
         );
         ui.ctx().data_mut(|d| {
             d.insert_temp(
-                egui::Id::new(("lt_anchor_rect", "scale_jam")),
+                egui::Id::unique(("lt_anchor_rect", "scale_jam")),
                 scale_resp.rect,
             );
         });
@@ -1068,7 +1080,12 @@ pub fn draw_jam_screen(
                             };
                             let p = ui.painter();
                             p.rect_filled(pr, 0.0, bg);
-                            p.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, border));
+                            p.rect_stroke(
+                                pr,
+                                0.0,
+                                Stroke::new(1.0_f32, border),
+                                egui::StrokeKind::Inside,
+                            );
                             p.text(
                                 pr.center(),
                                 Align2::CENTER_CENTER,

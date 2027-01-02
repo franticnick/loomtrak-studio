@@ -51,7 +51,12 @@ pub fn panel_frame(
     painter.rect_filled(rect, 0.0, pal.panel_bg);
     let head = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
     painter.rect_filled(head, 0.0, pal.panel_head);
-    painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
     painter.text(
         Pos2::new(head.min.x + 6.0, head.center().y),
         Align2::LEFT_CENTER,
@@ -130,7 +135,12 @@ pub fn badge(
     let g = p.layout_no_wrap(text.to_string(), font, fg);
     let rect = Rect::from_min_size(pos, Vec2::new(g.size().x + 8.0, g.size().y + 2.0));
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, border));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
     p.galley(Pos2::new(rect.min.x + 4.0, rect.min.y + 1.0), g, fg);
     rect
 }
@@ -146,7 +156,12 @@ pub fn mixer_bar(
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let frac = fraction.clamp(0.0, 1.0);
     let inner = rect.shrink(1.0);
     let fill_w = (inner.width() * frac).round();
@@ -160,7 +175,12 @@ pub fn mixer_bar(
 /// Crisp mono readout pill (`01`, `1/1`, `00`) used beside `<` `>` steppers.
 pub fn mono_box(p: &egui::Painter, rect: Rect, text: &str, fg: Color32, pal: &Palette, size: f32) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -173,7 +193,12 @@ pub fn mono_box(p: &egui::Painter, rect: Rect, text: &str, fg: Color32, pal: &Pa
 /// Draw a compact horizontal VU meter bar with green/yellow/red segments.
 pub fn draw_vu_bar(p: &egui::Painter, rect: Rect, level: f32, pal: &Palette) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let inner = rect.shrink(1.0);
     let lvl = level.clamp(0.0, 1.0);
     if lvl <= 0.005 || inner.width() <= 2.0 {
@@ -225,7 +250,12 @@ pub fn draw_scope_ring(
     pal: &Palette,
 ) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let mid_y = rect.center().y;
     let grid_col = mix(pal.scope_bg, pal.panel_line, 0.35);
     p.line_segment(
@@ -265,12 +295,12 @@ pub fn draw_scope_ring(
 
 /// Accumulate smooth/trackpad scroll deltas into discrete signed steps so
 /// trackpad gestures never jump multiple items per frame.
-pub fn scroll_wheel_steps(ui: &Ui, id: impl std::hash::Hash, delta: f32) -> i32 {
+pub fn scroll_wheel_steps(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, delta: f32) -> i32 {
     if delta.abs() <= 0.001 {
         return 0;
     }
     const THRESHOLD: f32 = 18.0;
-    let key = egui::Id::new(("lt_wheel_acc", id));
+    let key = egui::Id::unique(("lt_wheel_acc", id));
     let prev = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
     // Reset opposite-direction residue so reversals feel crisp immediately.
     let base = if prev * delta < 0.0 { 0.0 } else { prev };
@@ -310,7 +340,12 @@ pub fn draw_waveform_pcm(
     pal: &Palette,
 ) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let frames = pcm.frames();
     let v_start = view_start.min(frames);
     let v_end = view_end.min(frames).max(v_start);
@@ -506,7 +541,12 @@ pub fn draw_spectrum_bars(
     pal: &Palette,
 ) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let axis_h = if labels { 14.0 } else { 0.0 };
     let inner = Rect::from_min_max(
         Pos2::new(rect.min.x + 3.0, rect.min.y + 3.0),
@@ -601,7 +641,12 @@ pub fn draw_spectrum_bars(
 /// Draw a mini volume + pan envelope preview inside `rect`.
 pub fn draw_env_preview(p: &egui::Painter, rect: Rect, ins: &Instrument, pal: &Palette) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     // Quiet grid and midline so empty/disabled envelopes still read as a graph.
     for k in 1..4 {
         let x = rect.min.x + rect.width() * (k as f32 / 4.0);
@@ -720,7 +765,12 @@ pub fn draw_model_preview(
 ) {
     let cp = &p.with_clip_rect(rect);
     cp.rect_filled(rect, 0.0, pal.scope_bg);
-    cp.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    cp.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     if rect.width() < 24.0 || rect.height() < 20.0 {
         return;
     }
@@ -1025,7 +1075,12 @@ pub fn draw_amp_contour_preview(
 ) {
     let cp = &p.with_clip_rect(rect);
     cp.rect_filled(rect, 0.0, pal.scope_bg);
-    cp.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    cp.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let len = smp.frames();
     if len == 0 || rect.width() < 24.0 || rect.height() < 20.0 {
         return;
@@ -1173,7 +1228,7 @@ pub fn draw_instrument_waveform_preview(
             Vec2::new(bw, 11.0),
         );
         p.rect_filled(br, 0.0, mix(pal.scope_bg, col, 0.24));
-        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, col));
+        p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
         p.text(br.center(), Align2::CENTER_CENTER, txt, font_mono(7.0), col);
     }
 }
@@ -1181,9 +1236,9 @@ pub fn draw_instrument_waveform_preview(
 /// Full-screen transparent backdrop placed behind foreground popup menus to
 /// block clicks/drags/scrolls underneath and return `true` on outside click.
 pub fn popup_backdrop(ctx: &egui::Context, id: &str) -> bool {
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let mut dismissed = false;
-    egui::Area::new(egui::Id::new(id))
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Middle)
         .fixed_pos(win.min)
         .show(ctx, |ui| {
@@ -1197,7 +1252,6 @@ pub fn popup_backdrop(ctx: &egui::Context, id: &str) -> bool {
                 // Absorb wheel scroll so background lists/waveforms do not scroll.
                 ui.input_mut(|i| {
                     i.smooth_scroll_delta = Vec2::ZERO;
-                    i.raw_scroll_delta = Vec2::ZERO;
                 });
             }
         });
@@ -1217,21 +1271,21 @@ pub fn popup_menu(
     add_contents: impl FnOnce(&mut Ui),
 ) {
     let hdr_h = (18.0 * sc).round();
-    let _ = egui::Area::new(egui::Id::new(id))
+    let _ = egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
             ui.set_width(width);
-            let frame = egui::Frame::none()
+            let frame = egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.yellow))
                 .shadow(egui::epaint::Shadow {
-                    offset: egui::vec2(4.0, 4.0),
-                    blur: 0.0,
-                    spread: 0.0,
+                    offset: [4, 4],
+                    blur: 0,
+                    spread: 0,
                     color: Color32::from_rgba_unmultiplied(0, 0, 0, 155),
                 })
-                .inner_margin(egui::Margin::same(1.0));
+                .inner_margin(egui::Margin::same(1));
             frame.show(ui, |ui| {
                 let (hdr, _) =
                     ui.allocate_exact_size(Vec2::new(width - 2.0, hdr_h), Sense::hover());
@@ -1294,7 +1348,7 @@ impl Default for KnobEvent {
 #[allow(clippy::too_many_arguments)]
 pub fn rotary_knob(
     ui: &mut Ui,
-    id: impl std::hash::Hash,
+    id: impl std::hash::Hash + std::fmt::Debug,
     label: &str,
     readout: &str,
     value: i32,
@@ -1340,7 +1394,7 @@ pub fn rotary_knob_box_size(radius: f32, sc: f32) -> Vec2 {
 #[allow(clippy::too_many_arguments)]
 pub fn rotary_knob_ex(
     ui: &mut Ui,
-    id: impl std::hash::Hash,
+    id: impl std::hash::Hash + std::fmt::Debug,
     label: &str,
     readout: &str,
     value: i32,
@@ -1495,6 +1549,7 @@ pub fn rotary_knob_ex(
                 pal.panel_line_dim
             },
         ),
+        egui::StrokeKind::Inside,
     );
     p.text(
         pill_rect.center(),
@@ -1508,8 +1563,8 @@ pub fn rotary_knob_ex(
         },
     );
 
-    let drag_orig_key = egui::Id::new(("lt_knob_orig", &id));
-    let drag_acc_key = egui::Id::new(("lt_knob_acc", &id));
+    let drag_orig_key = egui::Id::unique(("lt_knob_orig", &id));
+    let drag_acc_key = egui::Id::unique(("lt_knob_acc", &id));
     if hovered || active {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
@@ -1825,6 +1880,7 @@ pub fn draw_icon(p: &egui::Painter, center: Pos2, size: f32, icon: VectorIcon, c
                 ),
                 0.0,
                 st,
+                egui::StrokeKind::Inside,
             );
             p.rect_filled(
                 Rect::from_min_max(
@@ -1959,7 +2015,7 @@ pub fn draw_icon(p: &egui::Painter, center: Pos2, size: f32, icon: VectorIcon, c
         }
         VectorIcon::PanelTop => {
             let b = Rect::from_center_size(center, Vec2::new(r * 1.8, r * 1.5));
-            p.rect_stroke(b, 0.0, st);
+            p.rect_stroke(b, 0.0, st, egui::StrokeKind::Inside);
             p.rect_filled(
                 Rect::from_min_max(b.min, Pos2::new(b.max.x, b.min.y + r * 0.55)),
                 0.0,
@@ -1968,7 +2024,7 @@ pub fn draw_icon(p: &egui::Painter, center: Pos2, size: f32, icon: VectorIcon, c
         }
         VectorIcon::PanelRight => {
             let b = Rect::from_center_size(center, Vec2::new(r * 1.8, r * 1.5));
-            p.rect_stroke(b, 0.0, st);
+            p.rect_stroke(b, 0.0, st, egui::StrokeKind::Inside);
             p.rect_filled(
                 Rect::from_min_max(Pos2::new(b.max.x - r * 0.6, b.min.y), b.max),
                 0.0,
@@ -2012,8 +2068,8 @@ pub fn icon_button(
 }
 
 /// Update a smooth slow-decay peak-hold value stored in `ctx.data_mut`.
-pub fn peak_hold_step(ui: &Ui, id: impl std::hash::Hash, level: f32) -> f32 {
-    let key = egui::Id::new(("lt_peak_hold", id));
+pub fn peak_hold_step(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, level: f32) -> f32 {
+    let key = egui::Id::unique(("lt_peak_hold", id));
     let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
     let prev = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
     let next = if level >= prev {
@@ -2092,6 +2148,7 @@ pub fn draw_mini_scope(
         rect,
         0.0,
         Stroke::new(1.0_f32, mix(pal.panel_line_dim, color, 0.25)),
+        egui::StrokeKind::Inside,
     );
     let inner_top = Color32::from_rgba_unmultiplied(0, 0, 0, if pal.is_light { 26 } else { 70 });
     let inner_bot =
@@ -2167,7 +2224,7 @@ pub fn draw_beat_leds(
     let led_h = (rect.height() - 4.0).clamp(4.0, 10.0);
     let y = rect.center().y - led_h * 0.5;
     let active_beat = (row / 4) % 4;
-    let on_beat_edge = (row % 4) == 0;
+    let on_beat_edge = row.is_multiple_of(4);
     for i in 0..count {
         let x = rect.min.x + i as f32 * (led_w + gap);
         let lr = Rect::from_min_size(Pos2::new(x, y), Vec2::new(led_w, led_h));
@@ -2190,7 +2247,12 @@ pub fn draw_beat_leds(
         } else {
             pal.panel_line_dim
         };
-        p.rect_stroke(lr, 0.0, Stroke::new(1.0_f32, border));
+        p.rect_stroke(
+            lr,
+            0.0,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
     }
 }
 
@@ -2266,7 +2328,12 @@ pub fn draw_theme_texture(
             } else {
                 Color32::from_rgba_unmultiplied(245, 165, 45, 14)
             };
-            p.rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(2.0_f32, glow));
+            p.rect_stroke(
+                rect.shrink(0.5),
+                0.0,
+                Stroke::new(2.0_f32, glow),
+                egui::StrokeKind::Inside,
+            );
         }
     }
 }
@@ -2295,6 +2362,7 @@ pub fn draw_pattern_silhouette(
         rect,
         0.0,
         Stroke::new(1.0_f32, mix(pal.panel_line_dim, accent, 0.22)),
+        egui::StrokeKind::Inside,
     );
 
     let channels = module.channels.clamp(1, 6);

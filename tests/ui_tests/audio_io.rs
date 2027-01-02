@@ -237,7 +237,7 @@ fn audio_render_regression_smoke() {
     let mut peak = 0.0f32;
     let mut nonzero = 0usize;
     let mut stereo_diff = 0.0f64;
-    for pair in first.chunks_exact(2) {
+    for pair in first.as_chunks::<2>().0 {
         for &s in pair {
             assert!(s.is_finite(), "render produced a non-finite sample");
             let a = s.abs();

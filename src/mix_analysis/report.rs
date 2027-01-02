@@ -171,7 +171,7 @@ fn analyze_mix_impl(
         capture_channels,
         true,
         |block| {
-            for pair in block.raw.chunks_exact(2) {
+            for pair in block.raw.as_chunks::<2>().0 {
                 let l = pair[0];
                 let r = pair[1];
                 if l.abs().max(r.abs()) > 1.0 {
@@ -1160,7 +1160,7 @@ pub fn analyze_arrangement(
         let mut frames = 0usize;
         if end_f > start_f {
             let slice = &heard.pcm[start_f * 2..end_f * 2];
-            for pair in slice.chunks_exact(2) {
+            for pair in slice.as_chunks::<2>().0 {
                 let l = pair[0] as f64;
                 let r = pair[1] as f64;
                 peak = peak.max(l.abs()).max(r.abs());

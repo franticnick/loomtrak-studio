@@ -57,7 +57,12 @@ fn draw_db_tick_labels(
 
 fn draw_audio_bar(p: &egui::Painter, rect: Rect, frac: f32, pal: &Palette) {
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let inner = rect.shrink(1.0);
     let f = frac.clamp(0.0, 1.0);
     if f <= 0.002 || inner.width() <= 2.0 {
@@ -670,10 +675,10 @@ pub(super) fn draw_audio_devices(
                 .truncate(),
             );
             ui.add_space(4.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
+                .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_adevs_scroll")
@@ -933,10 +938,10 @@ pub(super) fn draw_audio_record(
                     }
                 });
             });
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(2.0))
+                .inner_margin(egui::Margin::same(2))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_arec_devs")
@@ -1003,10 +1008,10 @@ pub(super) fn draw_audio_record(
             let seconds = recorder.map_or(0.0, |rec| rec.seconds());
             let frames = recorder.map_or(0, |rec| rec.frames());
             ui.columns(2, |cols| {
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                    .inner_margin(egui::Margin::same(6.0))
+                    .inner_margin(egui::Margin::same(6))
                     .show(&mut cols[0], |ui| {
                         ui.label(
                             egui::RichText::new("INPUT LEVELS")
@@ -1016,10 +1021,10 @@ pub(super) fn draw_audio_record(
                         draw_input_meter(ui, "L", peak_l, pal.lcyan, false, pal, sc, mono_fs);
                         draw_input_meter(ui, "R", peak_r, pal.lgreen, true, pal, sc, mono_fs);
                     });
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                    .inner_margin(egui::Margin::same(6.0))
+                    .inner_margin(egui::Margin::same(6))
                     .show(&mut cols[1], |ui| {
                         ui.label(
                             egui::RichText::new("TIME")
@@ -1034,10 +1039,10 @@ pub(super) fn draw_audio_record(
                             pal.dgray
                         };
                         ui.horizontal(|ui| {
-                            egui::Frame::none()
+                            egui::Frame::NONE
                                 .fill(pal.black)
                                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                                .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                                .inner_margin(egui::Margin::symmetric(8, 3))
                                 .show(ui, |ui| {
                                     ui.label(
                                         egui::RichText::new(fmt_time(seconds))
@@ -1331,6 +1336,7 @@ pub(super) fn draw_sample_render(
                             pal.panel_line_dim
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 vp.text(
                     vr.center(),
@@ -1612,12 +1618,17 @@ pub(super) fn draw_sample_slice(
                 Vec2::new(total_w, body_h),
             );
 
-            let s_resp = ui.interact(strip_r, ui.id().with("slice_strip"), Sense::click());
-            let w_resp = ui.interact(body_r, ui.id().with("slice_wave"), Sense::click());
+            let s_resp = ui.interact(strip_r, ui.scope_id().with("slice_strip"), Sense::click());
+            let w_resp = ui.interact(body_r, ui.scope_id().with("slice_wave"), Sense::click());
 
             let p = ui.painter();
             p.rect_filled(full_r, 0.0, pal.scope_bg);
-            p.rect_stroke(full_r, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+            p.rect_stroke(
+                full_r,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line),
+                egui::StrokeKind::Inside,
+            );
 
             if let Some(s) = smp {
                 let len = s.frames();
@@ -1671,7 +1682,12 @@ pub(super) fn draw_sample_slice(
                             Pos2::new(x1, body_r.max.y - 1.0),
                         );
                         p.rect_filled(gr, 0.0, Color32::from_rgba_unmultiplied(8, 10, 16, 200));
-                        p.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                        p.rect_stroke(
+                            gr,
+                            0.0,
+                            Stroke::new(1.0_f32, pal.panel_line_dim),
+                            egui::StrokeKind::Inside,
+                        );
                         if gr.width() >= 58.0 {
                             p.text(
                                 gr.center(),
@@ -1766,7 +1782,12 @@ pub(super) fn draw_sample_slice(
                                 Pos2::new(x1 - 1.0, strip_r.max.y - 1.0),
                             );
                             p.rect_filled(gr, 0.0, pal.black);
-                            p.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                            p.rect_stroke(
+                                gr,
+                                0.0,
+                                Stroke::new(1.0_f32, pal.panel_line_dim),
+                                egui::StrokeKind::Inside,
+                            );
                             if gr.width() >= 20.0 {
                                 p.text(
                                     gr.center(),
@@ -1811,7 +1832,12 @@ pub(super) fn draw_sample_slice(
                                 )
                             };
                             p.rect_filled(sr, 0.0, bg);
-                            p.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, border));
+                            p.rect_stroke(
+                                sr,
+                                0.0,
+                                Stroke::new(1.0_f32, border),
+                                egui::StrokeKind::Inside,
+                            );
                             if sr.width() >= 14.0 {
                                 p.text(
                                     sr.center(),
@@ -2402,10 +2428,10 @@ pub(super) fn draw_midi_export(
                     }
                 }
             };
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(6.0))
+                .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width() - 4.0);
                     ui.label(
@@ -2642,10 +2668,10 @@ pub(super) fn draw_mix_analysis(
             ui.add_space(4.0);
 
             let text_max_h = if show_dash { 228.0 * sc } else { 346.0 * sc };
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                .inner_margin(egui::Margin::same(4.0))
+                .inner_margin(egui::Margin::same(4))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("lt_mix_scroll")
@@ -2779,10 +2805,10 @@ pub(super) fn draw_mix_analysis(
                     }
                 }
                 ui.add_space(4.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(mix(pal.scope_bg, pal.panel_bg, 0.25))
                     .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                    .inner_margin(egui::Margin::same(6.0))
+                    .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.horizontal_top(|ui| {
                             ui.vertical(|ui| {
@@ -2814,6 +2840,7 @@ pub(super) fn draw_mix_analysis(
                                                 mr,
                                                 0.0,
                                                 Stroke::new(1.0_f32, pal.panel_line_dim),
+                                                egui::StrokeKind::Inside,
                                             );
                                             let frac = ((db + 36.0) / 36.0).clamp(0.0, 1.0);
                                             let col = if db >= hot {
@@ -2886,6 +2913,7 @@ pub(super) fn draw_mix_analysis(
                                         box_r,
                                         0.0,
                                         Stroke::new(1.0_f32, pal.panel_line_dim),
+                                        egui::StrokeKind::Inside,
                                     );
                                     let colors = [
                                         pal.lred,

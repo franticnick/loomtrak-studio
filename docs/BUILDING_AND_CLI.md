@@ -14,7 +14,7 @@ option, headless screenshots, testing and building this documentation site.
 
 ### Requirements
 
-- **Rust 1.85 or newer** (edition 2021, MSRV 1.85). Install via
+- **Rust 1.95 or newer** (edition 2021, MSRV 1.95). Install via
   [rustup](https://rustup.rs/).
 - **Linux build tools and ALSA headers** (for audio output and input), plus `pkg-config`:
 
@@ -235,7 +235,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
   Top-bar **`RESCAN`** / `Ctrl+Shift+R` closes and reopens MIDI ports for
   devices plugged in after launch. See [MIDI & Launchkey](MIDI_AND_LAUNCHKEY.md).
 - **Raspberry Pi / ARM64 Linux:** build and run on 64-bit Raspberry Pi OS (Pi
-  4/5 recommended) with the same prerequisites; use `rustup` for Rust 1.85+.
+  4/5 recommended) with the same prerequisites; use `rustup` for Rust 1.95+.
   Release builds include `loomtrak-studio_*_arm64.deb` and
   `LoomTrakStudio-*-linux-aarch64.tar.gz`; the GUI defaults to `--scale 1`
   on ARM64, pass `--scale 2` for FullHD.

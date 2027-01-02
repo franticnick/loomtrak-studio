@@ -477,7 +477,12 @@ pub fn draw_sample_screen(
     // Waveform outer frame
     let p = ui.painter();
     p.rect_filled(wave_rect, 0.0, pal.scope_bg);
-    p.rect_stroke(wave_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        wave_rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     let wt_h = (22.0 * sc).clamp(19.0, 26.0).round();
     let ruler_h = (16.0 * sc).round();
@@ -902,7 +907,7 @@ pub fn draw_sample_screen(
             // Interactive loop-lane dragging
             let loop_resp = ui.interact(
                 loop_rect,
-                ui.id().with("lt_smp_loop_lane"),
+                ui.scope_id().with("lt_smp_loop_lane"),
                 Sense::click_and_drag(),
             );
             set_hint_on_hover(
@@ -910,8 +915,8 @@ pub fn draw_sample_screen(
                 app,
                 "Loop lane: drag to set loop start and length",
             );
-            let anchor_id = ui.id().with("lt_smp_loop_anchor");
-            let loop_undo_id = ui.id().with("lt_smp_loop_before");
+            let anchor_id = ui.scope_id().with("lt_smp_loop_anchor");
+            let loop_undo_id = ui.scope_id().with("lt_smp_loop_before");
             if loop_resp.drag_started() {
                 if let Some(pos) = loop_resp.interact_pointer_pos() {
                     let f = px_to_frame(pos.x, loop_rect, view_start, view_span, sample_len);
@@ -968,7 +973,7 @@ pub fn draw_sample_screen(
             // Interactive waveform body selection dragging & click-to-clear
             let wave_resp = ui.interact(
                 body_rect,
-                ui.id().with("lt_smp_wave_body"),
+                ui.scope_id().with("lt_smp_wave_body"),
                 Sense::click_and_drag(),
             );
             set_hint_on_hover(
@@ -976,7 +981,7 @@ pub fn draw_sample_screen(
                 app,
                 "Drag to select; click clears selection; Wheel scrolls; Shift+Wheel zooms",
             );
-            let sel_anchor_id = ui.id().with("lt_smp_sel_anchor");
+            let sel_anchor_id = ui.scope_id().with("lt_smp_sel_anchor");
             if wave_resp.clicked() {
                 app.sample.wave_sel = None;
                 dirty = true;
@@ -1017,18 +1022,7 @@ pub fn draw_sample_screen(
             }
             // Mouse-wheel zoom/scroll across the entire waveform workspace (toolbar, ruler, lanes, body).
             if ui.rect_contains_pointer(wave_rect) && !modal_or_popup {
-                let (smooth_y, raw_y, shift) = ui.input(|i| {
-                    (
-                        i.smooth_scroll_delta.y,
-                        i.raw_scroll_delta.y,
-                        i.modifiers.shift,
-                    )
-                });
-                let scroll_y = if smooth_y.abs() > 0.1 {
-                    smooth_y
-                } else {
-                    raw_y
-                };
+                let (scroll_y, shift) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.shift));
                 let steps = scroll_wheel_steps(ui, "lt_smp_wave_wheel", scroll_y);
                 if steps != 0 {
                     let dir = steps.signum();

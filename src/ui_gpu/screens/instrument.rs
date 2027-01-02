@@ -191,7 +191,12 @@ fn meter_drag_cell(
         pal.panel_line_dim
     };
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, border));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
 
     // Bottom meter track + fill.
     let bar_h = 2.0;
@@ -381,7 +386,12 @@ fn flag_pill(
         pal.dgray
     };
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, border));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
     if active {
         p.rect_filled(
             Rect::from_min_size(
@@ -450,7 +460,12 @@ pub fn draw_instrument_screen(
     {
         let p = ui.painter();
         p.rect_filled(top_rect, 0.0, pal.panel_bg2);
-        p.rect_stroke(top_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+        p.rect_stroke(
+            top_rect,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line),
+            egui::StrokeKind::Inside,
+        );
         // Subtle top highlight stripe.
         p.line_segment(
             [
@@ -473,9 +488,12 @@ pub fn draw_instrument_screen(
     let (idx_rect, _) = top_ui.allocate_exact_size(Vec2::new(idx_w, bh), Sense::hover());
     let idx_rect = snap_rect(idx_rect, ppp);
     top_ui.painter().rect_filled(idx_rect, 0.0, pal.scope_bg);
-    top_ui
-        .painter()
-        .rect_stroke(idx_rect, 0.0, Stroke::new(1.0_f32, pal.yellow));
+    top_ui.painter().rect_stroke(
+        idx_rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.yellow),
+        egui::StrokeKind::Inside,
+    );
     top_ui.painter().text(
         idx_rect.center(),
         Align2::CENTER_CENTER,
@@ -527,6 +545,7 @@ pub fn draw_instrument_screen(
                     pal.panel_line
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         let iname = if ins.name.is_empty() {
             "(click to rename)"
@@ -761,7 +780,12 @@ pub fn draw_instrument_screen(
     {
         let p = ui.painter();
         p.rect_filled(left_rect, 0.0, pal.panel_bg);
-        p.rect_stroke(left_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+        p.rect_stroke(
+            left_rect,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line),
+            egui::StrokeKind::Inside,
+        );
         let head = Rect::from_min_size(left_rect.min, Vec2::new(left_rect.width(), header_h));
         p.rect_filled(head, 0.0, pal.panel_head);
 
@@ -960,7 +984,7 @@ pub fn draw_instrument_screen(
             );
             let g_resp = ui.interact(
                 g_rect,
-                ui.id().with("lt_env_graph"),
+                ui.scope_id().with("lt_env_graph"),
                 Sense::click_and_drag(),
             );
             let ticks = env_graph_ticks(ins);
@@ -1061,7 +1085,12 @@ pub fn draw_instrument_screen(
             {
                 let p = ui.painter();
                 p.rect_filled(g_rect, 0.0, pal.scope_bg);
-                p.rect_stroke(g_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+                p.rect_stroke(
+                    g_rect,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line),
+                    egui::StrokeKind::Inside,
+                );
 
                 for k in 1..4 {
                     let gx = snap_px(g_rect.min.x + g_rect.width() * (k as f32 / 4.0), ppp);
@@ -1158,7 +1187,7 @@ pub fn draw_instrument_screen(
                 // Live cyan stroke while Ctrl+dragging a freehand curve.
                 if let Some(ds) = ui
                     .ctx()
-                    .data(|d| d.get_temp::<EnvDragState>(ui.id().with("lt_ins_env_drag")))
+                    .data(|d| d.get_temp::<EnvDragState>(ui.scope_id().with("lt_ins_env_drag")))
                 {
                     if matches!(ds.mode, EnvDragMode::Freehand(_)) && ds.samples.len() >= 2 {
                         let preview: Vec<Pos2> =
@@ -1196,7 +1225,12 @@ pub fn draw_instrument_screen(
                         Vec2::new(103.0, 13.0),
                     );
                     p.rect_filled(br, 0.0, mix(pal.scope_bg, pal.select_bg, 0.5));
-                    p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, env_accent));
+                    p.rect_stroke(
+                        br,
+                        0.0,
+                        Stroke::new(1.0_f32, env_accent),
+                        egui::StrokeKind::Inside,
+                    );
                     p.text(
                         br.center(),
                         Align2::CENTER_CENTER,
@@ -1214,7 +1248,12 @@ pub fn draw_instrument_screen(
                                 Vec2::new(103.0, 13.0),
                             );
                             p.rect_filled(br, 0.0, mix(pal.scope_bg, pal.select_bg, 0.5));
-                            p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, env_accent));
+                            p.rect_stroke(
+                                br,
+                                0.0,
+                                Stroke::new(1.0_f32, env_accent),
+                                egui::StrokeKind::Inside,
+                            );
                             p.text(
                                 br.center(),
                                 Align2::CENTER_CENTER,
@@ -1281,8 +1320,8 @@ pub fn draw_instrument_screen(
             }
 
             // Pointer interaction on envelope graph.
-            let env_drag_id = ui.id().with("lt_ins_env_drag");
-            let env_undo_id = ui.id().with("lt_ins_env_undo");
+            let env_drag_id = ui.scope_id().with("lt_ins_env_drag");
+            let env_undo_id = ui.scope_id().with("lt_ins_env_undo");
             let ctrl_down = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
             set_hint_on_hover(
                 &g_resp,
@@ -1551,6 +1590,7 @@ pub fn draw_instrument_screen(
                             pal.btn_hi
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 p.text(
                     vbtn_rect.center(),
@@ -1699,7 +1739,7 @@ pub fn draw_instrument_screen(
             );
             let map_resp = ui.interact(
                 map_rect,
-                ui.id().with("lt_ins_map_grid"),
+                ui.scope_id().with("lt_ins_map_grid"),
                 Sense::click_and_drag(),
             );
             let hover_pos = ui.input(|i| i.pointer.hover_pos());
@@ -1750,7 +1790,12 @@ pub fn draw_instrument_screen(
                     };
                     let p = ui.painter();
                     p.rect_filled(cr, 0.0, bg);
-                    p.rect_stroke(cr, 0.0, Stroke::new(1.0_f32, border));
+                    p.rect_stroke(
+                        cr,
+                        0.0,
+                        Stroke::new(1.0_f32, border),
+                        egui::StrokeKind::Inside,
+                    );
                     let txt = if ins.samples.is_empty() {
                         "..".to_string()
                     } else {
@@ -1802,8 +1847,8 @@ pub fn draw_instrument_screen(
                 app,
                 "Sample map: click cycles layer, drag paints active layer (C-0..B-7)",
             );
-            let last_drag_id = ui.id().with("lt_ins_map_last");
-            let map_undo_id = ui.id().with("lt_ins_map_undo");
+            let last_drag_id = ui.scope_id().with("lt_ins_map_last");
+            let map_undo_id = ui.scope_id().with("lt_ins_map_undo");
             if map_resp.clicked() {
                 if let Some(pos) = map_resp.interact_pointer_pos() {
                     if let Some(note_idx) = map_note_at(pos) {
@@ -1939,12 +1984,7 @@ pub fn draw_instrument_screen(
 
     // Mouse-wheel layer cycling over the right layer workspace (matching classic scroll.rs).
     if !modal_or_popup && ui.rect_contains_pointer(right_rect) {
-        let (smooth_y, raw_y) = ui.input(|i| (i.smooth_scroll_delta.y, i.raw_scroll_delta.y));
-        let scroll_y = if smooth_y.abs() > 0.1 {
-            smooth_y
-        } else {
-            raw_y
-        };
+        let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
         let steps = scroll_wheel_steps(ui, "lt_ins_layer_wheel", scroll_y);
         if steps != 0 && !legacy_sid && !ins.samples.is_empty() {
             let dir = -steps.signum();
@@ -1971,11 +2011,20 @@ pub fn draw_instrument_screen(
                 ),
                 ppp,
             );
-            let resp = ui.interact(rr, ui.id().with(("lt_ins_layer", slot)), Sense::click());
+            let resp = ui.interact(
+                rr,
+                ui.scope_id().with(("lt_ins_layer", slot)),
+                Sense::click(),
+            );
 
             if legacy_sid && slot == 0 {
                 p.rect_filled(rr, 0.0, mix(pal.select_bg, pal.lgreen, 0.16));
-                p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                p.rect_stroke(
+                    rr,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.yellow),
+                    egui::StrokeKind::Inside,
+                );
                 p.rect_filled(
                     Rect::from_min_size(rr.min, Vec2::new(3.0, rr.height())),
                     0.0,
@@ -2036,7 +2085,12 @@ pub fn draw_instrument_screen(
                     pal.panel_line_dim
                 };
                 p.rect_filled(rr, 0.0, bg);
-                p.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, border));
+                p.rect_stroke(
+                    rr,
+                    0.0,
+                    Stroke::new(1.0_f32, border),
+                    egui::StrokeKind::Inside,
+                );
                 p.rect_filled(
                     Rect::from_min_size(rr.min, Vec2::new(3.0, rr.height())),
                     0.0,
@@ -2146,6 +2200,7 @@ pub fn draw_instrument_screen(
                     rr,
                     0.0,
                     Stroke::new(1.0_f32, mix(pal.scope_bg, pal.panel_line, 0.22)),
+                    egui::StrokeKind::Inside,
                 );
                 p.text(
                     Pos2::new(rr.min.x + 7.0, rr.center().y),
@@ -2188,6 +2243,7 @@ pub fn draw_instrument_screen(
             insp_rect,
             0.0,
             Stroke::new(1.0_f32, mix(pal.panel_line_dim, card_accent, 0.45)),
+            egui::StrokeKind::Inside,
         );
         let ch_h = (22.0 * sc).round();
         let chead = Rect::from_min_size(insp_rect.min, Vec2::new(insp_rect.width(), ch_h));
@@ -2264,7 +2320,12 @@ pub fn draw_instrument_screen(
                     ppp,
                 );
                 p.rect_filled(m_rect, 0.0, pal.scope_bg);
-                p.rect_stroke(m_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                p.rect_stroke(
+                    m_rect,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line_dim),
+                    egui::StrokeKind::Inside,
+                );
                 p.text(
                     Pos2::new(m_rect.min.x + 6.0, m_rect.center().y),
                     Align2::LEFT_CENTER,
@@ -2315,7 +2376,12 @@ pub fn draw_instrument_screen(
                         0.0,
                         mix(pal.scope_bg, card_accent, 0.24),
                     );
-                    p.rect_stroke(gr, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                    p.rect_stroke(
+                        gr,
+                        0.0,
+                        Stroke::new(1.0_f32, pal.panel_line_dim),
+                        egui::StrokeKind::Inside,
+                    );
                     p.text(
                         Pos2::new(gr.min.x + 6.0, gr.center().y),
                         Align2::LEFT_CENTER,
@@ -2454,7 +2520,12 @@ pub fn draw_instrument_screen(
                     ppp,
                 );
                 p.rect_filled(spec_rect, 0.0, pal.scope_bg);
-                p.rect_stroke(spec_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                p.rect_stroke(
+                    spec_rect,
+                    0.0,
+                    Stroke::new(1.0_f32, pal.panel_line_dim),
+                    egui::StrokeKind::Inside,
+                );
                 p.text(
                     Pos2::new(spec_rect.min.x + 6.0, spec_rect.center().y),
                     Align2::LEFT_CENTER,
@@ -2831,8 +2902,12 @@ pub fn draw_instrument_screen(
             let (st_r, _) = i_ui.allocate_exact_size(Vec2::new(50.0, 15.0), Sense::hover());
             i_ui.painter()
                 .rect_filled(st_r, 0.0, mix(pal.scope_bg, state_col, 0.22));
-            i_ui.painter()
-                .rect_stroke(st_r, 0.0, Stroke::new(1.0_f32, state_col));
+            i_ui.painter().rect_stroke(
+                st_r,
+                0.0,
+                Stroke::new(1.0_f32, state_col),
+                egui::StrokeKind::Inside,
+            );
             i_ui.painter().text(
                 st_r.center(),
                 Align2::CENTER_CENTER,
@@ -2909,7 +2984,7 @@ pub fn draw_instrument_screen(
                         let key_r = Rect::from_min_size(Pos2::new(kx, kr.min.y), Vec2::new(kw, kh));
                         let kresp = ui.interact(
                             key_r,
-                            ui.id().with(("lt_ins_aud_key", semi)),
+                            ui.scope_id().with(("lt_ins_aud_key", semi)),
                             Sense::click(),
                         );
                         let is_blk = IS_BLACK[semi as usize];
@@ -2933,7 +3008,12 @@ pub fn draw_instrument_screen(
                         };
                         let kp = ui.painter();
                         kp.rect_filled(key_r, 0.0, bg);
-                        kp.rect_stroke(key_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+                        kp.rect_stroke(
+                            key_r,
+                            0.0,
+                            Stroke::new(1.0_f32, pal.panel_line_dim),
+                            egui::StrokeKind::Inside,
+                        );
                         if kresp.hovered() {
                             app.hover_hint = Some(format!("Audition {}-4", NAMES[semi as usize]));
                         }
@@ -2948,7 +3028,11 @@ pub fn draw_instrument_screen(
                 Rect::from_min_max(Pos2::new(p_pad.min.x, info_rect.max.y + 4.0), p_pad.max),
                 ppp,
             );
-            let w_resp = ui.interact(wr, ui.id().with("lt_ins_wave"), Sense::click_and_drag());
+            let w_resp = ui.interact(
+                wr,
+                ui.scope_id().with("lt_ins_wave"),
+                Sense::click_and_drag(),
+            );
             hint_on_hover(&w_resp, app, &Action::PreviewScrub);
             let sel = app.sample.wave_sel.filter(|(a, b)| b > a && *b <= len);
             draw_pro_preview_waveform(
@@ -2971,7 +3055,12 @@ pub fn draw_instrument_screen(
             let empty_wr = snap_rect(p_pad, ppp);
             let p = ui.painter();
             p.rect_filled(empty_wr, 0.0, mapped(app.theme, 0x000810));
-            p.rect_stroke(empty_wr, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+            p.rect_stroke(
+                empty_wr,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line),
+                egui::StrokeKind::Inside,
+            );
             let cy = snap_px(empty_wr.center().y, ppp);
             p.line_segment(
                 [
@@ -3009,8 +3098,12 @@ pub fn draw_instrument_screen(
             let empty_wr = snap_rect(p_pad, ppp);
             ui.painter()
                 .rect_filled(empty_wr, 0.0, mapped(app.theme, 0x000810));
-            ui.painter()
-                .rect_stroke(empty_wr, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+            ui.painter().rect_stroke(
+                empty_wr,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line),
+                egui::StrokeKind::Inside,
+            );
             let mut e_ui = ui.new_child(egui::UiBuilder::new().max_rect(empty_wr));
             e_ui.centered_and_justified(|ui| {
                 ui.label(
@@ -3073,7 +3166,7 @@ pub fn draw_instrument_screen(
                         app.instrument.env_point_sel = Some(pos);
                         ui.ctx().data_mut(|d| {
                             d.insert_temp(
-                                ui.id().with("lt_ins_env_drag"),
+                                ui.scope_id().with("lt_ins_env_drag"),
                                 EnvDragState {
                                     mode: EnvDragMode::Point(kind, pos),
                                     samples: Vec::new(),
@@ -3176,7 +3269,7 @@ pub fn draw_instrument_screen(
             if let (Some(lbl), Some(b)) = (undo_label, before) {
                 app.record_module_undo_labeled(b, lbl);
             } else if is_drag_op {
-                let env_undo_id = ui.id().with("lt_ins_env_undo");
+                let env_undo_id = ui.scope_id().with("lt_ins_env_undo");
                 ui.ctx().data_mut(|d| {
                     if let Some((b, _, lbl)) =
                         d.get_temp::<(std::sync::Arc<crate::model::Module>, bool, &'static str)>(
@@ -3225,7 +3318,7 @@ pub fn draw_instrument_screen(
             if let Some(b) = before {
                 app.record_module_undo_labeled(b, "sample map");
             } else {
-                let map_undo_id = ui.id().with("lt_ins_map_undo");
+                let map_undo_id = ui.scope_id().with("lt_ins_map_undo");
                 ui.ctx().data_mut(|d| {
                     if let Some((b, _)) =
                         d.get_temp::<(std::sync::Arc<crate::model::Module>, bool)>(map_undo_id)
@@ -3493,6 +3586,7 @@ fn draw_env_curve_native(
                     r.expand(1.5),
                     0.0,
                     Stroke::new(1.0_f32, if is_sel { pal.yellow } else { pal.white }),
+                    egui::StrokeKind::Inside,
                 );
             }
         }
@@ -3524,7 +3618,12 @@ fn draw_pro_preview_waveform(
     let play_shadow = mapped(theme, 0x4A3D00);
 
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     // Loop region shading behind grid & waveform.
     if len > 0 && smp.has_valid_loop() {

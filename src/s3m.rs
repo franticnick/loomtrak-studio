@@ -1147,7 +1147,7 @@ pub(crate) mod tests {
                 out.extend_from_slice(&t);
             }
             let align = |v: &mut Vec<u8>| {
-                while v.len() % 16 != 0 {
+                while !v.len().is_multiple_of(16) {
                     v.push(0);
                 }
             };

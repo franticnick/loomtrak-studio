@@ -832,7 +832,7 @@ fn parse_instruments(payload: &[u8]) -> Result<Vec<Instrument>> {
             }
             let raw = c.take(byte_len, "sample data")?;
             let mut values = Vec::with_capacity(floats);
-            for b in raw.chunks_exact(4) {
+            for b in raw.as_chunks::<4>().0 {
                 values.push(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
             }
             smp.data = if pcm_channels == 2 {

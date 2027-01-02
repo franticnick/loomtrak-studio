@@ -229,6 +229,7 @@ fn draw_cartridge_cell(
                         mix(pal.panel_line_dim, pal.red, 0.35)
                     },
                 ),
+                egui::StrokeKind::Inside,
             );
             p.text(
                 rect.center(),
@@ -272,6 +273,7 @@ fn draw_cartridge_cell(
                             pal.panel_line_dim
                         },
                     ),
+                    egui::StrokeKind::Inside,
                 );
                 // Quiet recessed bay dots (zero repeated Pxx clutter!).
                 let dot_col = mix(bg, pal.dgray, if pal.is_light { 0.45 } else { 0.38 });
@@ -440,6 +442,7 @@ fn draw_cartridge_cell(
                     },
                     border,
                 ),
+                egui::StrokeKind::Inside,
             );
         }
     }
@@ -472,7 +475,7 @@ pub fn draw_arranger_screen(
     let restart_pos = module.restart_pos as usize;
     let ppp = ui.ctx().pixels_per_point();
 
-    let drag_slot_id = egui::Id::new("lt_arr_slot_drag");
+    let drag_slot_id = egui::Id::unique("lt_arr_slot_drag");
 
     let fs = (11.0 * sc).clamp(9.5, 13.5);
     let mono_fs = (11.0 * sc).clamp(9.5, 13.5);
@@ -512,7 +515,12 @@ pub fn draw_arranger_screen(
         let (lcd_r, _) = ui.allocate_exact_size(Vec2::new(84.0 * sc, bh), Sense::hover());
         let lp = ui.painter();
         lp.rect_filled(lcd_r, 0.0, pal.scope_bg);
-        lp.rect_stroke(lcd_r, 0.0, Stroke::new(1.0_f32, pal.lblue));
+        lp.rect_stroke(
+            lcd_r,
+            0.0,
+            Stroke::new(1.0_f32, pal.lblue),
+            egui::StrokeKind::Inside,
+        );
         lp.text(
             lcd_r.center(),
             Align2::CENTER_CENTER,
@@ -606,7 +614,12 @@ pub fn draw_arranger_screen(
             let (sky_r, sky_resp) = ui.allocate_exact_size(Vec2::new(sky_w, bh), Sense::click());
             let sp = ui.painter();
             sp.rect_filled(sky_r, 0.0, pal.scope_bg);
-            sp.rect_stroke(sky_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+            sp.rect_stroke(
+                sky_r,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line_dim),
+                egui::StrokeKind::Inside,
+            );
             let inner = sky_r.shrink(2.0);
             let bw = (inner.width() / orders as f32).max(2.0);
             for (oi, &en) in energies.iter().enumerate() {
@@ -656,7 +669,7 @@ pub fn draw_arranger_screen(
     let ch_hdr_h = (19.0 * sc).round();
     let mix_row_collapsed = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(MIX_ROW_COLLAPSED_ID)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(MIX_ROW_COLLAPSED_ID)))
         .unwrap_or(false);
     let mix_h = if mix_row_collapsed {
         0.0
@@ -712,7 +725,7 @@ pub fn draw_arranger_screen(
     let max_scroll_x = channels.saturating_sub(vis_cols);
 
     // Keep active slot/channel in view when keyboard nav or follow-playback changes it.
-    let nav_id = egui::Id::new("lt_arr_last_nav");
+    let nav_id = egui::Id::unique("lt_arr_last_nav");
     let cur_nav = (
         app.selected_order,
         app.cursor_channel,
@@ -870,8 +883,9 @@ pub fn draw_arranger_screen(
         mix_h,
         mix_row_collapsed,
     ) {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(MIX_ROW_COLLAPSED_ID), !mix_row_collapsed));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique(MIX_ROW_COLLAPSED_ID), !mix_row_collapsed)
+        });
         dirty = true;
     }
 
@@ -1026,7 +1040,7 @@ pub fn draw_arranger_screen(
             gutter_rects.push((s_idx, g_clip));
             let g_resp = ui.interact(
                 g_clip,
-                ui.id().with(("arr_slot", s_idx)),
+                ui.scope_id().with(("arr_slot", s_idx)),
                 Sense::click_and_drag(),
             );
             if g_resp.drag_started() {
@@ -1117,7 +1131,7 @@ pub fn draw_arranger_screen(
             if selected_cell {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(
-                        egui::Id::new(crate::ui_gpu::dialogs::LANE_PICKER_ANCHOR_ID),
+                        egui::Id::unique(crate::ui_gpu::dialogs::LANE_PICKER_ANCHOR_ID),
                         cell_rect,
                     )
                 });
@@ -1167,7 +1181,7 @@ pub fn draw_arranger_screen(
             if cell_clip.is_positive() {
                 let c_resp = ui.interact(
                     cell_clip,
-                    ui.id().with(("arr_cell", s_idx, ch)),
+                    ui.scope_id().with(("arr_cell", s_idx, ch)),
                     Sense::click(),
                 );
                 if c_resp.clicked() {
@@ -1180,7 +1194,7 @@ pub fn draw_arranger_screen(
                     } else {
                         ui.ctx().data_mut(|d| {
                             d.insert_temp(
-                                egui::Id::new(crate::ui_gpu::dialogs::LANE_PICKER_ANCHOR_ID),
+                                egui::Id::unique(crate::ui_gpu::dialogs::LANE_PICKER_ANCHOR_ID),
                                 cell_rect,
                             )
                         });
@@ -1201,7 +1215,7 @@ pub fn draw_arranger_screen(
                 .map(|pt| pt.rows.max(1))
                 .unwrap_or(64);
             let frac = (eng.row as f32 / play_rows as f32).clamp(0.0, 1.0);
-            let beat1 = !app.reduced_motion && eng.row % 16 == 0;
+            let beat1 = !app.reduced_motion && eng.row.is_multiple_of(16);
             bp.rect_filled(
                 Rect::from_min_size(
                     Pos2::new(row_rect.min.x, row_rect.max.y - 2.0),
@@ -1258,7 +1272,11 @@ pub fn draw_arranger_screen(
                 col,
             );
         }
-        let rresp = ui.interact(rail_rect, ui.id().with("arr_energy_rail"), Sense::click());
+        let rresp = ui.interact(
+            rail_rect,
+            ui.scope_id().with("arr_energy_rail"),
+            Sense::click(),
+        );
         if rresp.clicked() {
             if let Some(pos) = rresp.interact_pointer_pos() {
                 let frac =
@@ -1277,7 +1295,12 @@ pub fn draw_arranger_screen(
             Pos2::new(grid_rect.max.x - 1.0, body_bottom - 1.0),
         );
         p.rect_filled(track, 0.0, pal.scope_bg);
-        p.rect_stroke(track, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        p.rect_stroke(
+            track,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
         let thumb_frac = (vis_rows as f32 / orders.max(1) as f32).clamp(0.08, 1.0);
         let thumb_h = (track.height() * thumb_frac).max(16.0);
         let travel = (track.height() - thumb_h).max(0.0);
@@ -1291,9 +1314,18 @@ pub fn draw_arranger_screen(
             Vec2::new((track.width() - 2.0).max(2.0), thumb_h),
         );
         p.rect_filled(thumb, 0.0, pal.btn_bg_hover);
-        p.rect_stroke(thumb, 0.0, Stroke::new(1.0_f32, pal.lblue));
-        let tr = ui.interact(track, ui.id().with("arr_vscroll"), Sense::click_and_drag());
-        let grab_id = egui::Id::new("lt_arr_vscroll_grab");
+        p.rect_stroke(
+            thumb,
+            0.0,
+            Stroke::new(1.0_f32, pal.lblue),
+            egui::StrokeKind::Inside,
+        );
+        let tr = ui.interact(
+            track,
+            ui.scope_id().with("arr_vscroll"),
+            Sense::click_and_drag(),
+        );
+        let grab_id = egui::Id::unique("lt_arr_vscroll_grab");
         if tr.drag_started() || (tr.clicked() && !tr.dragged()) {
             let start_pos = ui
                 .input(|i| i.pointer.press_origin())
@@ -1337,7 +1369,12 @@ pub fn draw_arranger_screen(
             Pos2::new(body_right - 1.0, grid_rect.max.y - 1.0),
         );
         p.rect_filled(track, 0.0, pal.scope_bg);
-        p.rect_stroke(track, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        p.rect_stroke(
+            track,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
         let thumb_frac = (vis_cols as f32 / channels.max(1) as f32).clamp(0.08, 1.0);
         let thumb_w = (track.width() * thumb_frac).max(16.0);
         let travel = (track.width() - thumb_w).max(0.0);
@@ -1351,9 +1388,18 @@ pub fn draw_arranger_screen(
             Vec2::new(thumb_w, (track.height() - 2.0).max(2.0)),
         );
         p.rect_filled(thumb, 0.0, pal.btn_bg_hover);
-        p.rect_stroke(thumb, 0.0, Stroke::new(1.0_f32, pal.lblue));
-        let tr = ui.interact(track, ui.id().with("arr_hscroll"), Sense::click_and_drag());
-        let grab_id = egui::Id::new("lt_arr_hscroll_grab");
+        p.rect_stroke(
+            thumb,
+            0.0,
+            Stroke::new(1.0_f32, pal.lblue),
+            egui::StrokeKind::Inside,
+        );
+        let tr = ui.interact(
+            track,
+            ui.scope_id().with("arr_hscroll"),
+            Sense::click_and_drag(),
+        );
+        let grab_id = egui::Id::unique("lt_arr_hscroll_grab");
         if tr.drag_started() || (tr.clicked() && !tr.dragged()) {
             let start_pos = ui
                 .input(|i| i.pointer.press_origin())
@@ -1440,7 +1486,12 @@ pub fn draw_arranger_screen(
             0.0,
             pal.yellow,
         );
-        p.rect_stroke(pb, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+        p.rect_stroke(
+            pb,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line),
+            egui::StrokeKind::Inside,
+        );
         p.text(
             Pos2::new(footer_rect.max.x - 8.0, footer_rect.center().y),
             Align2::RIGHT_CENTER,
@@ -1483,7 +1534,7 @@ pub fn draw_arranger_screen(
                 dirty = true;
             }
         }
-        let win = ui.ctx().screen_rect();
+        let win = ui.ctx().viewport_rect();
         let w = (168.0 * sc).round();
         let est_h = (19.0 * sc * ARR_SLOT_MENU_COUNT as f32 + 28.0 * sc).round();
         let pos = Pos2::new(
@@ -1532,7 +1583,12 @@ pub fn draw_arranger_screen(
                     let mp = ui.painter();
                     mp.rect_filled(rr, 0.0, bg);
                     if hovered && *enabled {
-                        mp.rect_stroke(rr, 0.0, Stroke::new(1.0_f32, pal.white));
+                        mp.rect_stroke(
+                            rr,
+                            0.0,
+                            Stroke::new(1.0_f32, pal.white),
+                            egui::StrokeKind::Inside,
+                        );
                     }
                     mp.text(
                         Pos2::new(rr.min.x + 6.0, rr.center().y),
@@ -1557,7 +1613,7 @@ pub fn draw_arranger_screen(
 
     // ── Compact quick-mix popover opened from the channel header ────────
     let cell_pop = ui.ctx().data(|d| {
-        d.get_temp::<channel_header::CellPopover>(egui::Id::new(
+        d.get_temp::<channel_header::CellPopover>(egui::Id::unique(
             channel_header::FX_VALUE_POPOVER_ID,
         ))
     });
@@ -1628,9 +1684,9 @@ pub fn draw_arranger_screen(
 /// Transparent backdrop that also reports click position & secondary button so
 /// Arranger popups can switch directly to another PAN/ROUTE button in one click.
 fn popup_backdrop_pos(ctx: &egui::Context, id: &str) -> Option<(bool, Option<Pos2>, bool)> {
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let mut out = None;
-    egui::Area::new(egui::Id::new(id))
+    egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Middle)
         .fixed_pos(win.min)
         .show(ctx, |ui| {
@@ -1643,7 +1699,6 @@ fn popup_backdrop_pos(ctx: &egui::Context, id: &str) -> Option<(bool, Option<Pos
             if resp.hovered() {
                 ui.input_mut(|i| {
                     i.smooth_scroll_delta = Vec2::ZERO;
-                    i.raw_scroll_delta = Vec2::ZERO;
                 });
             }
         });

@@ -164,7 +164,7 @@ pub fn draw_visualizer_screen(
         ui.ctx().request_repaint();
     }
 
-    let mode_id = egui::Id::new(MODE_ID);
+    let mode_id = egui::Id::unique(MODE_ID);
     let mode = ui
         .ctx()
         .data(|d| d.get_temp::<VisMode>(mode_id))
@@ -172,7 +172,7 @@ pub fn draw_visualizer_screen(
     let (bars, bass) = live_spectrum(app, eng, t);
 
     // Update FFT scrolling history ring (~28 Hz).
-    let hist_id = egui::Id::new(HIST_ID);
+    let hist_id = egui::Id::unique(HIST_ID);
     let mut hist = ui
         .ctx()
         .data(|d| d.get_temp::<FftHistory>(hist_id))
@@ -195,7 +195,12 @@ pub fn draw_visualizer_screen(
     {
         let p = ui.painter();
         p.rect_filled(bar_rect, 0.0, pal.top_bar_bg);
-        p.rect_stroke(bar_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+        p.rect_stroke(
+            bar_rect,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line),
+            egui::StrokeKind::Inside,
+        );
     }
     let mut bar_ui = ui.new_child(
         egui::UiBuilder::new()
@@ -284,7 +289,7 @@ pub fn draw_visualizer_screen(
     };
 
     // Camera orbit interaction for 3D modes.
-    let cam_id = egui::Id::new(CAM_ID);
+    let cam_id = egui::Id::unique(CAM_ID);
     let mut cam = ui
         .ctx()
         .data(|d| d.get_temp::<CamOrbit>(cam_id))
@@ -292,7 +297,7 @@ pub fn draw_visualizer_screen(
     if mode == VisMode::Terrain3D || mode == VisMode::CyberCity {
         let drag_resp = ui.interact(
             main_rect,
-            ui.id().with("lt_vis_3d_orbit"),
+            ui.scope_id().with("lt_vis_3d_orbit"),
             Sense::click_and_drag(),
         );
         if drag_resp.double_clicked() {
@@ -387,7 +392,12 @@ fn draw_terrain_3d(
 ) {
     let bg = stage_bg(pal);
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     let horizon_y = rect.min.y + rect.height() * (0.36 + cam.pitch * 0.22);
     let cx = rect.center().x + cam.yaw * rect.width() * 0.16;
@@ -605,7 +615,12 @@ fn draw_radial_3d(
 ) {
     let bg = stage_bg(pal);
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     let center = rect.center();
     let max_r = (rect.width().min(rect.height()) * 0.44).max(30.0);
@@ -756,7 +771,12 @@ fn draw_cyber_city(
 ) {
     let bg = stage_bg(pal);
     p.rect_filled(rect, 0.0, bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
 
     let cx = rect.center().x;
     let base_y = rect.min.y + rect.height() * (0.72 + cam.pitch * 0.14);
@@ -825,7 +845,12 @@ fn draw_cyber_city(
             0.0,
             mix(col, bg, if pal.is_light { 0.22 } else { 0.30 }),
         );
-        p.rect_stroke(front, 0.0, Stroke::new(1.0_f32, col.gamma_multiply(0.75)));
+        p.rect_stroke(
+            front,
+            0.0,
+            Stroke::new(1.0_f32, col.gamma_multiply(0.75)),
+            egui::StrokeKind::Inside,
+        );
 
         // 3D side extruded face.
         let side_poly = if depth_x >= 0.0 {
@@ -897,6 +922,7 @@ fn draw_floating_vectorscope(
         hud,
         0.0,
         Stroke::new(1.0_f32, pal.lcyan.gamma_multiply(0.65)),
+        egui::StrokeKind::Inside,
     );
     let center = hud.center();
     let r = (sz * 0.42).max(10.0);
@@ -955,7 +981,12 @@ fn draw_channel_ribbon(
     let n = eng.module.channels.max(1);
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.panel_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
     let cw = (rect.width() - 4.0) / n as f32;
     for i in 0..n {
         let cell = Rect::from_min_size(
@@ -1001,6 +1032,7 @@ fn draw_channel_ribbon(
                     pal.panel_line_dim
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         cp.text(
             cell.center(),
@@ -1097,6 +1129,7 @@ fn draw_classic_vis(
                     pal.panel_line_dim
                 },
             ),
+            egui::StrokeKind::Inside,
         );
         let mid_y = cell.center().y;
         p.line_segment(
@@ -1192,7 +1225,12 @@ fn draw_vectorscope(
         Pos2::new(rect.max.x, (rect.max.y - meter_h).max(rect.min.y + 10.0)),
     );
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
 
     let size = scope_r.width().min(scope_r.height());
     let center = scope_r.center();

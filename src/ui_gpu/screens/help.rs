@@ -239,7 +239,12 @@ pub fn draw_tutorial_screen(
     let hdr_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_h));
     let p = ui.painter();
     p.rect_filled(hdr_rect, 0.0, pal.top_bar_bg);
-    p.rect_stroke(hdr_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+    p.rect_stroke(
+        hdr_rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         Pos2::new(hdr_rect.min.x + 10.0, hdr_rect.center().y),
         Align2::LEFT_CENTER,
@@ -310,10 +315,10 @@ pub fn draw_tutorial_screen(
             }
 
             ui.add_space(8.0);
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::same(10.0))
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.label(
                         egui::RichText::new("TRY THIS")
@@ -339,10 +344,10 @@ pub fn draw_tutorial_screen(
                         .color(pal.dgray),
                 );
                 for key in step.keys {
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.btn_bg)
                         .stroke(Stroke::new(1.0_f32, pal.lblue))
-                        .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                        .inner_margin(egui::Margin::symmetric(8, 3))
                         .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(*key)

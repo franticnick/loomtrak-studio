@@ -31,9 +31,11 @@ fn run_frame(
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
         ..Default::default()
     };
-    ctx.run(input, |ctx| {
-        let _ = shell::draw_native_shell(ctx, app, render_eng);
-    })
+    let mut out = ctx.run_pass(input, |ctx| {
+        let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
+    });
+    out.textures_delta.clear();
+    out
 }
 
 fn collect_text_positions(
@@ -108,8 +110,8 @@ fn collapsible_deck_and_sidebar_render_cleanly() {
 
     // Collapsed deck & sidebar
     ctx.data_mut(|d| {
-        d.insert_temp(egui::Id::new("lt_deck_collapsed"), true);
-        d.insert_temp(egui::Id::new("lt_sidebar_collapsed"), true);
+        d.insert_temp(egui::Id::unique("lt_deck_collapsed"), true);
+        d.insert_temp(egui::Id::unique("lt_sidebar_collapsed"), true);
     });
     let out_collapsed = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     assert!(!out_collapsed.shapes.is_empty());
@@ -487,9 +489,11 @@ fn run_events(
         events,
         ..Default::default()
     };
-    ctx.run(input, |ctx| {
-        let _ = shell::draw_native_shell(ctx, app, render_eng);
-    })
+    let mut out = ctx.run_pass(input, |ctx| {
+        let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
+    });
+    out.textures_delta.clear();
+    out
 }
 
 #[test]
@@ -1021,7 +1025,7 @@ fn ai_assist_paste_select_all_delete_and_multiline() {
         );
     }
     assert!(
-        ctx.wants_keyboard_input(),
+        ctx.egui_wants_keyboard_input(),
         "AI Assist prompt should auto-focus on open"
     );
 
@@ -1066,23 +1070,26 @@ fn ai_assist_paste_select_all_delete_and_multiline() {
         command: true,
         ..Default::default()
     };
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
-            modifiers: ctrl_cmd,
-            events: vec![egui::Event::Key {
-                key: egui::Key::A,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: ctrl_cmd,
-            }],
+            events: vec![
+                egui::Event::ModifiersChanged(ctrl_cmd),
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: ctrl_cmd,
+                },
+            ],
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
     let _ = run_events(
         &ctx,
         &mut app,
@@ -1530,11 +1537,11 @@ fn arranger_mute_and_drag_reorder() {
         ctrl: true,
         ..Default::default()
     };
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
-            modifiers: ctrl,
             events: vec![
+                egui::Event::ModifiersChanged(ctrl),
                 egui::Event::PointerMoved(cell_pt),
                 egui::Event::PointerButton {
                     pos: cell_pt,
@@ -1546,25 +1553,29 @@ fn arranger_mute_and_drag_reorder() {
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
-    let _ = ctx.run(
+    )
+    .drop_without_applying_deltas();
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
-            modifiers: ctrl,
-            events: vec![egui::Event::PointerButton {
-                pos: cell_pt,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: ctrl,
-            }],
+            events: vec![
+                egui::Event::ModifiersChanged(ctrl),
+                egui::Event::PointerButton {
+                    pos: cell_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: ctrl,
+                },
+            ],
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
     assert_eq!(eng_arc.lock().unwrap().module.lane_ref(0, 0), LaneRef::Off);
     *render_eng.module = eng_arc.lock().unwrap().module.clone();
 
@@ -1706,16 +1717,17 @@ fn arranger_header_shares_pattern_channel_controls() {
     );
     // The shared Quick Mix popover is actually drawn by the Arranger screen.
     t += 0.05;
-    let pop_out = ctx.run(
+    let mut pop_out = ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
     );
+    pop_out.textures_delta.clear();
     let mut pop_texts = Vec::new();
     collect_text_positions(&pop_out.shapes, &mut pop_texts);
     assert!(
@@ -1731,16 +1743,17 @@ fn arranger_header_shares_pattern_channel_controls() {
     );
     // One idle frame so the closed popover's backdrop leaves the hit-test.
     t += 0.05;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
 
     // 4. Clicking MIX collapses the shared second header row.
     send_single_click(
@@ -1753,7 +1766,7 @@ fn arranger_header_shares_pattern_channel_controls() {
         h,
     );
     let collapsed = ctx
-        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_mix_row_collapsed")))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("lt_pat_mix_row_collapsed")))
         .unwrap_or(false);
     assert!(
         collapsed,
@@ -2244,7 +2257,7 @@ fn pattern_root_note_piano_dropdown_picks_note_and_right_click_steps_down() {
         );
     }
     let pc_after = eng_arc.lock().unwrap().module.scale_root_pc();
-    let still_open = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_root_piano_open")));
+    let still_open = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("lt_pat_root_piano_open")));
     assert_eq!(
         JAM_ROOT_NAMES[pc_after as usize], "A",
         "clicking A key should jump root to A (hdr={root_hdr_pos:?}, key_a={key_a:?}, key_pt={key_pt:?}, still_open={still_open:?})"
@@ -2447,7 +2460,7 @@ fn prompt_dialog_stays_compact_at_720p() {
     let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     let _ = run_frame(&ctx, &mut app, &render_eng, 1280.0, 720.0);
     let h = ctx
-        .data(|d| d.get_temp::<f32>(egui::Id::new(("lt_dlg_prompt", "auto_h"))))
+        .data(|d| d.get_temp::<f32>(egui::Id::unique(("lt_dlg_prompt", "auto_h"))))
         .expect("prompt auto_h should be recorded");
     assert!(
         h > 60.0 && h < 180.0,
@@ -2696,9 +2709,10 @@ fn send_single_click(
             ],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            let _ = shell::draw_native_shell(ctx, app, render_eng);
-        });
+        ctx.run_pass(input, |ctx| {
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
+        })
+        .drop_without_applying_deltas();
     }
 }
 
@@ -2716,13 +2730,14 @@ fn send_esc(ctx: &Context, app: &mut App, render_eng: &Engine, t: &mut f64, w: f
         }],
         ..Default::default()
     };
-    let _ = ctx.run(esc_input, |ctx| {
-        let _ = shell::draw_native_shell(ctx, app, render_eng);
-    });
+    ctx.run_pass(esc_input, |ctx| {
+        let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
+    })
+    .drop_without_applying_deltas();
 }
 
 fn popover_is_open(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_fx_value_popover_open")))
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("lt_pat_fx_value_popover_open")))
         .unwrap_or(false)
 }
 
@@ -2759,16 +2774,17 @@ fn pattern_volume_and_fx_single_click_open_popovers_or_assist() {
         let eng = app.lock();
         Engine::new(eng.module.clone(), 44100)
     };
-    let out = ctx.run(
+    let mut out = ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
     );
+    out.textures_delta.clear();
     let mut texts = Vec::new();
     collect_text_positions(&out.shapes, &mut texts);
 
@@ -2841,16 +2857,17 @@ fn pattern_volume_and_fx_single_click_open_popovers_or_assist() {
     send_esc(&ctx, &mut app, &render_eng, &mut t, w, h);
     assert!(!popover_is_open(&ctx), "Escape should close volume popover");
     t += 0.05;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
 
     // 3. Single-clicking existing FX code `C` opens FX Assist loaded with C30.
     send_single_click(
@@ -2870,16 +2887,17 @@ fn pattern_volume_and_fx_single_click_open_popovers_or_assist() {
         other => panic!("expected FxAssist dialog on FX code click, got {other:?}"),
     }
     app.dialog = None;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t + 0.1),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
     t += 0.2;
 
     // 4. Single-clicking empty FX code `.` also opens FX Assist.
@@ -2894,32 +2912,34 @@ fn pattern_volume_and_fx_single_click_open_popovers_or_assist() {
     );
     assert!(matches!(app.dialog, Some(Dialog::FxAssist(_))));
     app.dialog = None;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t + 0.1),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
     t += 0.2;
 
     // 5. Single-clicking empty FX value `.` also opens FX Assist (no dead spot).
     send_single_click(&ctx, &mut app, &render_eng, empty_fx_val_pos, &mut t, w, h);
     assert!(matches!(app.dialog, Some(Dialog::FxAssist(_))));
     app.dialog = None;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t + 0.1),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
     t += 0.2;
 
     // 6. Single-clicking existing FX value digit `3` opens the compact FX slider popover.
@@ -2966,16 +2986,17 @@ fn pattern_channel_mix_row_controls_and_collapse() {
         let eng = app.lock();
         Engine::new(eng.module.clone(), 44100)
     };
-    let out = ctx.run(
+    let mut out = ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
     );
+    out.textures_delta.clear();
     let mut texts = Vec::new();
     collect_text_positions(&out.shapes, &mut texts);
 
@@ -3050,21 +3071,22 @@ fn pattern_channel_mix_row_controls_and_collapse() {
         "Escape should close Quick Mix popover"
     );
     t += 0.05;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
 
     // 4. Right-clicking RT opens the full Routing modal for CH01.
     for pressed in [true, false] {
         t += 0.03;
-        let _ = ctx.run(
+        ctx.run_pass(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
                 time: Some(t),
@@ -3080,9 +3102,10 @@ fn pattern_channel_mix_row_controls_and_collapse() {
                 ..Default::default()
             },
             |ctx| {
-                let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+                let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
             },
-        );
+        )
+        .drop_without_applying_deltas();
     }
     assert!(
         matches!(app.dialog, Some(Dialog::Routing(_))),
@@ -3090,16 +3113,17 @@ fn pattern_channel_mix_row_controls_and_collapse() {
     );
     app.dialog = None;
     t += 0.05;
-    let _ = ctx.run(
+    ctx.run_pass(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
             time: Some(t),
             ..Default::default()
         },
         |ctx| {
-            let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+            let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
         },
-    );
+    )
+    .drop_without_applying_deltas();
 
     // 5. Clicking MIX collapses the 2nd strip.
     send_single_click(
@@ -3112,7 +3136,7 @@ fn pattern_channel_mix_row_controls_and_collapse() {
         h,
     );
     let collapsed = ctx
-        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_mix_row_collapsed")))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("lt_pat_mix_row_collapsed")))
         .unwrap_or(false);
     assert!(
         collapsed,
@@ -3340,7 +3364,7 @@ fn routing_automation_usability_upgrades_work_end_to_end() {
         h,
     );
     let zoom_pat = ctx
-        .data(|d| d.get_temp::<bool>(egui::Id::new("lt_rt_auto_zoom_pat")))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("lt_rt_auto_zoom_pat")))
         .unwrap_or(false);
     assert!(zoom_pat, "expected PAT zoom button to enable pattern zoom");
 
@@ -3434,7 +3458,7 @@ fn routing_automation_usability_upgrades_work_end_to_end() {
         h,
     );
     assert!(
-        ctx.data(|d| d.get_temp::<bool>(egui::Id::new("lt_pat_macro_bar_open")))
+        ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("lt_pat_macro_bar_open")))
             .unwrap_or(false),
         "expected MAC button to open 1-row Macro strip"
     );
@@ -3471,7 +3495,7 @@ fn routing_automation_usability_upgrades_work_end_to_end() {
     // Hover sidechain pill `<1` to verify connector arc rendering runs cleanly.
     if let Some((_, sc_pos, _)) = p_texts.iter().find(|(txt, _, _)| txt == "<1") {
         t += 0.05;
-        let _ = ctx.run(
+        ctx.run_pass(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
                 time: Some(t),
@@ -3482,9 +3506,10 @@ fn routing_automation_usability_upgrades_work_end_to_end() {
                 ..Default::default()
             },
             |ctx| {
-                let _ = shell::draw_native_shell(ctx, &mut app, &render_eng);
+                let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, &mut app, &render_eng));
             },
-        );
+        )
+        .drop_without_applying_deltas();
     }
 }
 
@@ -3523,16 +3548,18 @@ fn grid_channel_header_solo_and_shift_mute() {
         *render_eng.module = snap.module.clone();
         drop(snap);
         *t += 0.05;
-        ctx.run(
+        let mut out = ctx.run_pass(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
                 time: Some(*t),
                 ..Default::default()
             },
             |ctx| {
-                let _ = shell::draw_native_shell(ctx, app, render_eng);
+                let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
             },
-        )
+        );
+        out.textures_delta.clear();
+        out
     };
     let click_hdr = |ctx: &egui::Context,
                      app: &mut App,
@@ -3542,12 +3569,12 @@ fn grid_channel_header_solo_and_shift_mute() {
                      t: &mut f64| {
         for pressed in [true, false] {
             *t += 0.05;
-            let _ = ctx.run(
+            ctx.run_pass(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
                     time: Some(*t),
-                    modifiers: mods,
                     events: vec![
+                        egui::Event::ModifiersChanged(mods),
                         egui::Event::PointerMoved(pt),
                         egui::Event::PointerButton {
                             pos: pt,
@@ -3559,9 +3586,10 @@ fn grid_channel_header_solo_and_shift_mute() {
                     ..Default::default()
                 },
                 |ctx| {
-                    let _ = shell::draw_native_shell(ctx, app, render_eng);
+                    let _ = ctx.root_ui(|ui| shell::draw_native_shell(ui, app, render_eng));
                 },
-            );
+            )
+            .drop_without_applying_deltas();
         }
     };
 

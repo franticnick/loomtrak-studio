@@ -41,15 +41,15 @@ use super::widgets::{
 };
 
 fn deck_collapsed_key() -> egui::Id {
-    egui::Id::new("lt_deck_collapsed")
+    egui::Id::unique("lt_deck_collapsed")
 }
 
 fn sidebar_collapsed_key() -> egui::Id {
-    egui::Id::new("lt_sidebar_collapsed")
+    egui::Id::unique("lt_sidebar_collapsed")
 }
 
 fn panel_layout_key() -> egui::Id {
-    egui::Id::new("lt_panel_layout")
+    egui::Id::unique("lt_panel_layout")
 }
 
 /// Store the saved main-screen splitter proportions in `egui` context data.
@@ -106,7 +106,7 @@ pub(crate) fn panel_splitter(
     }
     let resp = ui.interact(
         hit_rect,
-        egui::Id::new(("lt_split", id_salt)),
+        egui::Id::unique(("lt_split", id_salt)),
         Sense::click_and_drag(),
     );
     let hovered = resp.hovered();
@@ -124,7 +124,7 @@ pub(crate) fn panel_splitter(
         let color = if dragged { pal.lcyan } else { pal.cyan };
         let painter = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
-            egui::Id::new(("lt_split_paint", id_salt)),
+            egui::Id::unique(("lt_split_paint", id_salt)),
         ));
         let c = hit_rect.center();
         if horizontal {
@@ -169,11 +169,11 @@ pub(crate) fn panel_splitter(
 }
 
 fn store_anchor_rect(ctx: &egui::Context, key: &'static str, rect: Rect) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("lt_anchor_rect", key)), rect));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("lt_anchor_rect", key)), rect));
 }
 
 fn load_anchor_rect(ctx: &egui::Context, key: &'static str) -> Option<Rect> {
-    ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("lt_anchor_rect", key))))
+    ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique(("lt_anchor_rect", key))))
 }
 
 fn clamp_popup_pos(pos: Pos2, size: Vec2, win: Rect) -> Pos2 {
@@ -314,7 +314,12 @@ fn draw_dsp_bar(p: &egui::Painter, rect: Rect, frac: f32, pal: &Palette) {
         return;
     }
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let inner = rect.shrink(1.0);
     let filled = (frac.clamp(0.0, 1.0) * inner.width()).round();
     if filled <= 0.0 {
@@ -365,7 +370,12 @@ fn scrollbar_v(
 ) -> Option<usize> {
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let max_scroll = total.saturating_sub(visible);
     if total == 0 || max_scroll == 0 || rect.height() <= 6.0 {
         return None;
@@ -416,7 +426,12 @@ fn scrollbar_h(
 ) -> Option<usize> {
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.scope_bg);
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     let max_scroll = total.saturating_sub(visible);
     if total == 0 || max_scroll == 0 || rect.width() <= 6.0 {
         return None;
@@ -457,12 +472,14 @@ fn scrollbar_h(
 
 /// Draw the full native LoomTrak Studio shell and active screen.
 /// Returns `true` if any action mutated state (so the host syncs the render shadow).
-pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bool {
+pub fn draw_native_shell(ui: &mut Ui, app: &mut App, eng: &Engine) -> bool {
+    let ctx_owned = ui.ctx().clone();
+    let ctx: &egui::Context = &ctx_owned;
     let mut dirty = false;
     let pal = Palette::from_theme(app.theme);
     apply_visuals(ctx, &pal);
 
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let ui_scale = (win.height() / 720.0).clamp(0.88, 1.38);
     let tok = Tokens::from_scale(ui_scale);
     let top_h = (26.0 * ui_scale).round();
@@ -484,10 +501,11 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
         sidebar_max_w,
     );
 
-    egui::TopBottomPanel::top("lt_top_bar")
-        .exact_height(top_h)
-        .frame(egui::Frame::none().fill(pal.top_bar_bg))
-        .show(ctx, |ui| {
+    egui::Panel::top("lt_top_bar")
+        .show_separator_line(false)
+        .exact_size(top_h)
+        .frame(egui::Frame::NONE.fill(pal.top_bar_bg))
+        .show(ui, |ui| {
             dirty |= draw_top_bar(ui, app, eng, &pal, top_h, ui_scale);
         });
 
@@ -499,26 +517,28 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
         .unwrap_or(false);
 
     let mut status_rect = Rect::NOTHING;
-    egui::TopBottomPanel::bottom("lt_status_bar")
-        .exact_height(status_h)
-        .frame(egui::Frame::none().fill(pal.panel_bg))
-        .show(ctx, |ui| {
+    egui::Panel::bottom("lt_status_bar")
+        .show_separator_line(false)
+        .exact_size(status_h)
+        .frame(egui::Frame::NONE.fill(pal.panel_bg))
+        .show(ui, |ui| {
             status_rect = ui.max_rect();
         });
 
     if !sidebar_collapsed {
-        egui::SidePanel::right("lt_sidebar")
-            .exact_width(sidebar_w)
+        egui::Panel::right("lt_sidebar")
+            .show_separator_line(false)
+            .exact_size(sidebar_w)
             .resizable(false)
-            .frame(egui::Frame::none().fill(pal.bg))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::NONE.fill(pal.bg))
+            .show(ui, |ui| {
                 dirty |= draw_sidebar(ui, app, eng, &pal, ui_scale);
             });
     }
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::none().fill(pal.bg))
-        .show(ctx, |ui| {
+        .frame(egui::Frame::NONE.fill(pal.bg))
+        .show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             draw_theme_texture(ui.painter(), full, &pal, app.theme, app.reduced_motion);
             let tabs_h = (26.0 * ui_scale).round();
@@ -577,7 +597,7 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
         let seam_x = (win.max.x - sidebar_w).round();
         let seam_h = (win.height() - top_h - status_h).max(0.0);
         if seam_h > 4.0 {
-            egui::Area::new(egui::Id::new("lt_sidebar_splitter_area"))
+            egui::Area::new(egui::Id::unique("lt_sidebar_splitter_area"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(Pos2::new(seam_x - 2.0, top_h))
                 .show(ctx, |ui| {
@@ -617,7 +637,7 @@ pub fn draw_native_shell(ctx: &egui::Context, app: &mut App, eng: &Engine) -> bo
         let p = ctx
             .layer_painter(egui::LayerId::new(
                 egui::Order::Middle,
-                egui::Id::new("lt_status_bar_paint"),
+                egui::Id::unique("lt_status_bar_paint"),
             ))
             .with_clip_rect(status_rect);
         draw_status_bar(&p, status_rect, app, eng, &pal, ui_scale);
@@ -738,11 +758,11 @@ fn draw_top_bar(
 
     let vis_dialog_open = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(super::dialogs::VIS_DIALOG_OPEN_ID)))
         .unwrap_or(false);
     let manual_dialog_open = ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID)))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(super::dialogs::MANUAL_DIALOG_OPEN_ID)))
         .unwrap_or(false);
 
     // Right-side utility buttons are measured first so the left side never pushes them off-screen.
@@ -889,8 +909,12 @@ fn draw_top_bar(
                 if pal.is_light { 0.14 } else { 0.18 },
             ),
         );
-        ui.painter()
-            .rect_stroke(paula_r, 0.0, Stroke::new(1.0_f32, paula_col));
+        ui.painter().rect_stroke(
+            paula_r,
+            0.0,
+            Stroke::new(1.0_f32, paula_col),
+            egui::StrokeKind::Inside,
+        );
         ui.painter().text(
             paula_r.center(),
             Align2::CENTER_CENTER,
@@ -1239,13 +1263,13 @@ fn draw_top_bar(
                 if resp.clicked() {
                     let (target_id, other_id) = if is_vis {
                         (
-                            egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID),
-                            egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID),
+                            egui::Id::unique(super::dialogs::VIS_DIALOG_OPEN_ID),
+                            egui::Id::unique(super::dialogs::MANUAL_DIALOG_OPEN_ID),
                         )
                     } else {
                         (
-                            egui::Id::new(super::dialogs::MANUAL_DIALOG_OPEN_ID),
-                            egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID),
+                            egui::Id::unique(super::dialogs::MANUAL_DIALOG_OPEN_ID),
+                            egui::Id::unique(super::dialogs::VIS_DIALOG_OPEN_ID),
                         )
                     };
                     let cur = ui
@@ -1421,7 +1445,12 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         Vec2::new(16.0 * sc, row_h - 2.0),
     );
     ip_clip.rect_filled(r_prev, 0.0, pal.btn_bg);
-    ip_clip.rect_stroke(r_prev, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+    ip_clip.rect_stroke(
+        r_prev,
+        0.0,
+        Stroke::new(1.0_f32, pal.btn_hi),
+        egui::StrokeKind::Inside,
+    );
     ip_clip.text(
         r_prev.center(),
         Align2::CENTER_CENTER,
@@ -1438,7 +1467,12 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         mono_fs,
     );
     ip_clip.rect_filled(r_next, 0.0, pal.btn_bg);
-    ip_clip.rect_stroke(r_next, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+    ip_clip.rect_stroke(
+        r_next,
+        0.0,
+        Stroke::new(1.0_f32, pal.btn_hi),
+        egui::StrokeKind::Inside,
+    );
     ip_clip.text(
         r_next.center(),
         Align2::CENTER_CENTER,
@@ -1508,6 +1542,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                 pal.panel_line_dim
             },
         ),
+        egui::StrokeKind::Inside,
     );
     ip_clip.text(
         s_prev.center(),
@@ -1541,6 +1576,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                 pal.panel_line_dim
             },
         ),
+        egui::StrokeKind::Inside,
     );
     ip_clip.text(
         s_next.center(),
@@ -1645,11 +1681,21 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
             draw_amp_contour_preview(&ip_clip, env_rect, s, pal, sc);
         } else {
             ip_clip.rect_filled(env_rect, 0.0, pal.scope_bg);
-            ip_clip.rect_stroke(env_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+            ip_clip.rect_stroke(
+                env_rect,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line_dim),
+                egui::StrokeKind::Inside,
+            );
         }
     } else {
         ip_clip.rect_filled(env_rect, 0.0, pal.scope_bg);
-        ip_clip.rect_stroke(env_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        ip_clip.rect_stroke(
+            env_rect,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
     }
     if let Some(s) = smp.filter(|s| !s.data.is_empty()) {
         let play_frame = eng
@@ -1666,7 +1712,12 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         );
     } else {
         ip_clip.rect_filled(wav_rect, 0.0, pal.scope_bg);
-        ip_clip.rect_stroke(wav_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+        ip_clip.rect_stroke(
+            wav_rect,
+            0.0,
+            Stroke::new(1.0_f32, pal.panel_line_dim),
+            egui::StrokeKind::Inside,
+        );
         let empty_txt = if ins.is_some_and(|i| i.sid.is_some()) {
             "SID PATCH"
         } else {
@@ -1740,7 +1791,8 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         font_mono(mono_fs - 0.5),
         pal.yellow,
     );
-    let beat1_pulse = eng.playing && !eng.paused && !app.reduced_motion && (eng.row % 16 == 0);
+    let beat1_pulse =
+        eng.playing && !eng.paused && !app.reduced_motion && eng.row.is_multiple_of(16);
     pm.text(
         Pos2::new(mx, my + line_h),
         Align2::LEFT_TOP,
@@ -1797,6 +1849,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         mfx_pill,
         0.0,
         Stroke::new(1.0_f32, if mfx_on { mfx_accent } else { pal.panel_line }),
+        egui::StrokeKind::Inside,
     );
     pm.text(
         mfx_pill.center(),
@@ -2014,7 +2067,7 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
         }
     }
 
-    let drag_ord_id = egui::Id::new("lt_deck_ord_drag");
+    let drag_ord_id = egui::Id::unique("lt_deck_ord_drag");
     let mut pending_jump_cell: Option<(usize, usize)> = None;
     let mut pending_select_channel: Option<usize> = None;
     let mut pending_toggle_off: Option<(usize, usize, bool)> = None;
@@ -2314,7 +2367,12 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                         let bg_mix = (0.14 + density * 0.24 + vu_boost).clamp(0.14, 0.65);
                         p.rect_filled(cell_r, 0.0, mix(row_bg, base_col, bg_mix));
                         if is_override {
-                            p.rect_stroke(cell_r, 0.0, Stroke::new(1.0_f32, base_col));
+                            p.rect_stroke(
+                                cell_r,
+                                0.0,
+                                Stroke::new(1.0_f32, base_col),
+                                egui::StrokeKind::Inside,
+                            );
                             p.text(
                                 cell_r.center(),
                                 Align2::CENTER_CENTER,
@@ -2350,7 +2408,12 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
                     }
 
                     if cresp.hovered() {
-                        p.rect_stroke(cell_r, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                        p.rect_stroke(
+                            cell_r,
+                            0.0,
+                            Stroke::new(1.0_f32, pal.yellow),
+                            egui::StrokeKind::Inside,
+                        );
                         app.hover_hint = Some(format!(
                             "Ord {r:02X} P{lane_pat_idx:02X} CH{:02} ({note_count} notes) — click: open · right-click: mute lane",
                             ch + 1
@@ -2537,7 +2600,12 @@ fn draw_deck(ui: &mut Ui, rect: Rect, app: &mut App, eng: &Engine, pal: &Palette
             break;
         }
         fp.rect_filled(br, 0.0, pal.btn_bg);
-        fp.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+        fp.rect_stroke(
+            br,
+            0.0,
+            Stroke::new(1.0_f32, pal.btn_hi),
+            egui::StrokeKind::Inside,
+        );
         let fg = if lbl == "ARR" { pal.lcyan } else { pal.white };
         // `ProFont Bold` has no U+25B2/U+25BC glyphs, so draw the move arrows as vectors.
         let tri_sz = (fs - 2.2).clamp(7.5, 11.0);
@@ -3024,7 +3092,12 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
     ] {
         let p = ui.painter();
         p.rect_filled(r, 0.0, pal.btn_bg);
-        p.rect_stroke(r, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+        p.rect_stroke(
+            r,
+            0.0,
+            Stroke::new(1.0_f32, pal.btn_hi),
+            egui::StrokeKind::Inside,
+        );
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
@@ -3438,10 +3511,20 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
     // Draw source/target outlines and insertion line, and commit or cancel on release.
     if let Some(mut drag) = app.instrument_drag.filter(|d| d.active) {
         if let Some(sr) = src_row_rect {
-            lp.rect_stroke(sr.shrink(0.5), 0.0, Stroke::new(1.5_f32, pal.lcyan));
+            lp.rect_stroke(
+                sr.shrink(0.5),
+                0.0,
+                Stroke::new(1.5_f32, pal.lcyan),
+                egui::StrokeKind::Inside,
+            );
         }
         if let Some(tr) = tgt_row_rect {
-            lp.rect_stroke(tr.shrink(0.5), 0.0, Stroke::new(1.5_f32, pal.yellow));
+            lp.rect_stroke(
+                tr.shrink(0.5),
+                0.0,
+                Stroke::new(1.5_f32, pal.yellow),
+                egui::StrokeKind::Inside,
+            );
         }
         let target_changed = hovered_target != drag.target;
         drag.target = hovered_target;
@@ -3496,13 +3579,19 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                 pal.lred
             },
         ),
+        egui::StrokeKind::Inside,
     );
     let badge_r = Rect::from_min_size(
         Pos2::new(aud_rect.min.x + 2.0, aud_rect.min.y + 3.0),
         Vec2::new(40.0 * sc, aud_rect.height() - 6.0),
     );
     p.rect_filled(badge_r, 0.0, pal.btn_bg);
-    p.rect_stroke(badge_r, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+    p.rect_stroke(
+        badge_r,
+        0.0,
+        Stroke::new(1.0_f32, pal.btn_hi),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         badge_r.center(),
         Align2::CENTER_CENTER,
@@ -3662,6 +3751,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
             br,
             0.0,
             Stroke::new(1.0_f32, if active { pal.white } else { pal.btn_hi }),
+            egui::StrokeKind::Inside,
         );
         p.text(
             br.center(),
@@ -3937,7 +4027,12 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
                     bar_col,
                 );
             }
-            bp.rect_stroke(bar_r, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+            bp.rect_stroke(
+                bar_r,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line_dim),
+                egui::StrokeKind::Inside,
+            );
             bp.line_segment(
                 [
                     Pos2::new(mid_x, bar_r.min.y - 1.0),
@@ -4006,6 +4101,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
             m_btn,
             0.0,
             Stroke::new(1.0_f32, if muted { pal.white } else { pal.btn_hi }),
+            egui::StrokeKind::Inside,
         );
         p.text(
             m_btn.center(),
@@ -4026,6 +4122,7 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
             s_btn,
             0.0,
             Stroke::new(1.0_f32, if solo { pal.white } else { pal.btn_hi }),
+            egui::StrokeKind::Inside,
         );
         p.text(
             s_btn.center(),
@@ -4077,7 +4174,12 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
         pal.lgray
     };
     p.rect_filled(m_dec, 0.0, pal.btn_bg);
-    p.rect_stroke(m_dec, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+    p.rect_stroke(
+        m_dec,
+        0.0,
+        Stroke::new(1.0_f32, pal.btn_hi),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         m_dec.center(),
         Align2::CENTER_CENTER,
@@ -4094,7 +4196,12 @@ fn draw_sidebar(ui: &mut Ui, app: &mut App, eng: &Engine, pal: &Palette, sc: f32
         mono_fs - 1.0,
     );
     p.rect_filled(m_inc, 0.0, pal.btn_bg);
-    p.rect_stroke(m_inc, 0.0, Stroke::new(1.0_f32, pal.btn_hi));
+    p.rect_stroke(
+        m_inc,
+        0.0,
+        Stroke::new(1.0_f32, pal.btn_hi),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         m_inc.center(),
         Align2::CENTER_CENTER,
@@ -4708,6 +4815,7 @@ fn draw_sidebar_inspector(
                 pal.panel_line_dim
             },
         ),
+        egui::StrokeKind::Inside,
     );
     p.text(
         u_rect.center(),
@@ -4728,6 +4836,7 @@ fn draw_sidebar_inspector(
                 pal.panel_line_dim
             },
         ),
+        egui::StrokeKind::Inside,
     );
     p.text(
         r_rect.center(),
@@ -4904,7 +5013,7 @@ fn draw_open_popups(
 ) -> bool {
     let mut dirty = false;
     let mut act = None;
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let fs = (11.0 * sc).clamp(9.5, 13.5);
     let row_h = (20.0 * sc).clamp(17.0, 25.0).round();
     let ptr_moved = ctx.input(|i| i.pointer.delta().length_sq() > 0.01);
@@ -4960,6 +5069,7 @@ fn draw_open_popups(
                             rr.shrink(0.5),
                             0.0,
                             Stroke::new(1.0_f32, if highlighted { pal.white } else { pal.yellow }),
+                            egui::StrokeKind::Inside,
                         );
                     }
                     p.text(
@@ -5099,6 +5209,7 @@ fn draw_open_popups(
                             rr.shrink(0.5),
                             0.0,
                             Stroke::new(1.0_f32, if hovered { pal.white } else { pal.yellow }),
+                            egui::StrokeKind::Inside,
                         );
                     }
                     p.text(
@@ -5302,6 +5413,7 @@ fn draw_open_popups(
                             rr.shrink(0.5),
                             0.0,
                             Stroke::new(1.0_f32, if highlighted { pal.white } else { pal.yellow }),
+                            egui::StrokeKind::Inside,
                         );
                     }
                     p.text(
@@ -5458,6 +5570,7 @@ fn draw_open_popups(
                             rr.shrink(0.5),
                             0.0,
                             Stroke::new(1.0_f32, if highlighted { pal.white } else { pal.yellow }),
+                            egui::StrokeKind::Inside,
                         );
                     }
                     p.text(

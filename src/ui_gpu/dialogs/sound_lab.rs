@@ -80,10 +80,10 @@ pub(super) fn draw_sound_lab(
     let mut save_prompt_edit: Option<String> = None;
     let is_studio = !audio && state.model() == SoundModel::Studio;
     let mut lfo_armed: Option<usize> = if is_studio {
-        ctx.data(|d| d.get_temp::<i32>(egui::Id::new(SL_LFO_ASSIGN_KEY)))
+        ctx.data(|d| d.get_temp::<i32>(egui::Id::unique(SL_LFO_ASSIGN_KEY)))
             .and_then(|v| (v == 0 || v == 1).then_some(v as usize))
     } else {
-        ctx.data_mut(|d| d.remove_temp::<i32>(egui::Id::new(SL_LFO_ASSIGN_KEY)));
+        ctx.data_mut(|d| d.remove_temp::<i32>(egui::Id::unique(SL_LFO_ASSIGN_KEY)));
         None
     };
     let mut knob_lfo_assign: Option<(usize, u8)> = None;
@@ -106,10 +106,10 @@ pub(super) fn draw_sound_lab(
             let list_w = (196.0 * sc).round();
             ui.horizontal_top(|ui| {
                 // Left preset browser (or Audio Sample info).
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(pal.scope_bg)
                     .stroke(Stroke::new(1.0_f32, pal.panel_line))
-                    .inner_margin(egui::Margin::same(4.0))
+                    .inner_margin(egui::Margin::same(4))
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
                             ui.set_width(list_w - 8.0);
@@ -174,16 +174,16 @@ pub(super) fn draw_sound_lab(
                                     *act = Some(Action::SoundLabInit);
                                 }
                                 ui.add_space(3.0);
-                                let filter_key = egui::Id::new("lt_sl_preset_filter");
+                                let filter_key = egui::Id::unique("lt_sl_preset_filter");
                                 let mut query = ctx.data_mut(|d| {
                                     d.get_temp_mut_or_default::<String>(filter_key).clone()
                                 });
                                 let search_fs = (mono_fs - 0.5).max(8.0);
                                 let search_h = (19.0 * sc).round();
-                                egui::Frame::none()
+                                egui::Frame::NONE
                                     .fill(pal.surface_inset())
                                     .stroke(Stroke::new(1.0_f32, pal.border_subtle()))
-                                    .inner_margin(egui::Margin::symmetric(4.0, 2.0))
+                                    .inner_margin(egui::Margin::symmetric(4, 2))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 3.0;
@@ -212,9 +212,9 @@ pub(super) fn draw_sound_lab(
                                             let resp = ui.add_sized(
                                                 Vec2::new(edit_w, (search_h - 4.0).max(13.0)),
                                                 egui::TextEdit::singleline(&mut query)
-                                                    .id(egui::Id::new("lt_sl_preset_filter_edit"))
+                                                    .id(egui::Id::unique("lt_sl_preset_filter_edit"))
                                                     .font(font_mono(search_fs))
-                                                    .frame(false)
+                                                    .frame(egui::Frame::NONE)
                                                     .text_color(pal.text_primary())
                                                     .hint_text(
                                                         egui::RichText::new("Filter presets...")
@@ -287,24 +287,20 @@ pub(super) fn draw_sound_lab(
                                                     pal.select_bg
                                                 } else if resp.hovered() {
                                                     pal.btn_bg_hover
-                                                } else if shown % 2 == 0 {
+                                                } else if shown.is_multiple_of(2) {
                                                     mix(pal.scope_bg, pal.panel_bg, 0.35)
                                                 } else {
                                                     pal.panel_bg
                                                 },
                                             );
-                                            p.rect_stroke(
-                                                rr,
-                                                0.0,
-                                                Stroke::new(
+                                            p.rect_stroke(rr, 0.0, Stroke::new(
                                                     1.0_f32,
                                                     if sel || resp.hovered() {
                                                         pal.yellow
                                                     } else {
                                                         pal.panel_line_dim
                                                     },
-                                                ),
-                                            );
+                                                ), egui::StrokeKind::Inside);
                                             let fg = if sel {
                                                 pal.yellow
                                             } else if custom {
@@ -345,7 +341,7 @@ pub(super) fn draw_sound_lab(
 
                 // Right panel: Audio mode OR full generator faceplate.
                 let rw = (ui.available_width() - 4.0).max(260.0);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(if is_loom3 {
                         Color32::from_rgb(0x10, 0x0C, 0x0A)
                     } else {
@@ -359,7 +355,7 @@ pub(super) fn draw_sound_lab(
                             mix(model_col, pal.panel_line, 0.45)
                         },
                     ))
-                    .inner_margin(egui::Margin::same(8.0))
+                    .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
                             ui.set_width((rw - 16.0).max(240.0));
@@ -648,10 +644,10 @@ pub(super) fn draw_sound_lab(
                             ui.add_space(4.0);
 
                             // Engine-specific faceplate strip.
-                            egui::Frame::none()
+                            egui::Frame::NONE
                                 .fill(pal.scope_bg)
                                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                                .inner_margin(egui::Margin::symmetric(6, 4))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -1174,6 +1170,8 @@ pub(super) fn draw_sound_lab(
                                             .max_height(deck_max_h)
                                             .auto_shrink([false, false])
                                             .show(ui, |ui| {
+                                                // Rows already space themselves with explicit add_space(3.0).
+                                                ui.spacing_mut().item_spacing.y = 0.0;
                                                 for chunk_idx in
                                                     0..visible_ctrls.len().div_ceil(per_row)
                                                 {
@@ -1272,7 +1270,7 @@ pub(super) fn draw_sound_lab(
                                                                             lfo_armed = None;
                                                                             ctx.data_mut(|d| {
                                                                                 d.insert_temp(
-                                                                                    egui::Id::new(
+                                                                                    egui::Id::unique(
                                                                                         SL_LFO_ASSIGN_KEY,
                                                                                     ),
                                                                                     -1i32,
@@ -1284,7 +1282,9 @@ pub(super) fn draw_sound_lab(
                                                             }
                                                         }
                                                     });
-                                                    ui.add_space(3.0);
+                                                    let last_main_row = chunk_idx + 1
+                                                        == visible_ctrls.len().div_ceil(per_row);
+                                                    ui.add_space(if last_main_row { 1.0 } else { 3.0 });
                                                 }
                                                 // Modulator deck: LFO1 / LFO2 as knob clusters in
                                                 // the one spare row under the main knobs.
@@ -1360,10 +1360,10 @@ pub(super) fn draw_sound_lab(
                                                 }
                                                 changed = true;
                                             }
-                                            egui::Frame::none()
+                                            egui::Frame::NONE
                                                 .fill(pal.scope_bg)
                                                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                                                .inner_margin(egui::Margin::symmetric(6, 4))
                                                 .show(ui, |ui| {
                                                     egui::ScrollArea::vertical()
                                                         .id_salt("lt_sl_studio_ext")
@@ -1554,11 +1554,11 @@ pub(super) fn draw_sound_lab(
                             // Inline Save Preset prompt with auto-focus & Enter-to-confirm.
                             if let Some(name) = state.preset_save_prompt.as_ref() {
                                 let mut buf = name.clone();
-                                let focus_id = egui::Id::new(SL_SAVE_FOCUS_INIT_ID);
-                                egui::Frame::none()
+                                let focus_id = egui::Id::unique(SL_SAVE_FOCUS_INIT_ID);
+                                egui::Frame::NONE
                                     .fill(mix(pal.scope_bg, pal.panel_head, 0.45))
                                     .stroke(Stroke::new(1.0_f32, pal.lcyan))
-                                    .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                                    .inner_margin(egui::Margin::symmetric(6, 4))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.label(
@@ -1890,7 +1890,7 @@ pub(super) fn draw_sound_lab(
     if help {
         *act = Some(Action::OpenContextHelp);
     } else if closed {
-        ctx.data_mut(|d| d.remove_temp::<i32>(egui::Id::new(SL_LFO_ASSIGN_KEY)));
+        ctx.data_mut(|d| d.remove_temp::<i32>(egui::Id::unique(SL_LFO_ASSIGN_KEY)));
         *act = Some(Action::SoundLabCancel);
     }
     false
@@ -1941,7 +1941,12 @@ fn draw_lfo_ring(
         0.0,
         mix(pal.scope_bg, color, if pick_hover { 0.55 } else { 0.25 }),
     );
-    p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, color));
+    p.rect_stroke(
+        br,
+        0.0,
+        Stroke::new(1.0_f32, color),
+        egui::StrokeKind::Inside,
+    );
     p.text(
         br.center(),
         Align2::CENTER_CENTER,
@@ -2128,7 +2133,7 @@ fn draw_lfo_cluster(
                         *lfo_armed = if armed { None } else { Some(li) };
                         ctx.data_mut(|d| {
                             d.insert_temp(
-                                egui::Id::new(SL_LFO_ASSIGN_KEY),
+                                egui::Id::unique(SL_LFO_ASSIGN_KEY),
                                 if armed { -1 } else { li as i32 },
                             )
                         });
@@ -2197,10 +2202,10 @@ fn draw_envelope_visualizer(
         SoundModel::Acid => "LOOM3 FILTER & AMP",
         SoundModel::Studio => "ADSR + SVF FILTER",
     };
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(pal.scope_bg)
         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-        .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+        .inner_margin(egui::Margin::symmetric(6, 4))
         .show(ui, |ui| {
             ui.label(
                 egui::RichText::new(title)
@@ -2444,6 +2449,11 @@ fn draw_envelope_visualizer(
                     draw_curve(&resp, pal.yellow, 0);
                 }
             }
-            p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+            p.rect_stroke(
+                rect,
+                0.0,
+                Stroke::new(1.0_f32, pal.panel_line_dim),
+                egui::StrokeKind::Inside,
+            );
         });
 }

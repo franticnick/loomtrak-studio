@@ -59,7 +59,7 @@ pub(super) fn show_modal_frame(
 /// Previous-frame natural outer heights `(left, right)` for side-by-side cards
 /// so each card stretches only to the taller sibling and shrinks immediately.
 pub(super) fn sibling_pair_heights(ctx: &egui::Context, key: &str) -> (f32, f32) {
-    ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::new(key)))
+    ctx.data(|d| d.get_temp::<(f32, f32)>(egui::Id::unique(key)))
         .unwrap_or((0.0, 0.0))
 }
 
@@ -72,7 +72,7 @@ pub(super) fn store_sibling_pair_heights(
 ) {
     let next = (nat_a.round(), nat_b.round());
     if (next.0 - prev.0).abs() > 1.0 || (next.1 - prev.1).abs() > 1.0 {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(key), next));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(key), next));
         ctx.request_repaint();
     }
 }
@@ -95,11 +95,11 @@ pub(super) fn show_modal_frame_ex(
     drag_id: Option<egui::Id>,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> (bool, bool) {
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let tok = Tokens::from_scale(sc);
     let auto_h = size.y <= 0.0;
-    let last_h_id = egui::Id::new((id, "auto_h"));
-    let anchor_id = egui::Id::new((id, "anchor_y"));
+    let last_h_id = egui::Id::unique((id, "auto_h"));
+    let anchor_id = egui::Id::unique((id, "anchor_y"));
     let mw = size.x.min((win.width() - 24.0).max(240.0)).round();
     let mh = if auto_h {
         ctx.data(|d| d.get_temp::<f32>(last_h_id))
@@ -148,7 +148,7 @@ pub(super) fn show_modal_frame_ex(
 
     // Dimmed backdrop covering the entire viewport (blocks clicks, drags & scrolls behind),
     // plus a crisp sharp hardware-style drop shadow behind the modal frame.
-    egui::Area::new(egui::Id::new((id, "backdrop")))
+    egui::Area::new(egui::Id::unique((id, "backdrop")))
         .order(Order::Middle)
         .fixed_pos(win.min)
         .show(ctx, |ui| {
@@ -164,7 +164,6 @@ pub(super) fn show_modal_frame_ex(
             if resp.hovered() {
                 ui.input_mut(|i| {
                     i.smooth_scroll_delta = Vec2::ZERO;
-                    i.raw_scroll_delta = Vec2::ZERO;
                 });
             }
         });
@@ -173,26 +172,29 @@ pub(super) fn show_modal_frame_ex(
     let mut help_clicked = false;
     let mut next_pos = pos;
 
-    egui::Area::new(egui::Id::new(id))
+    egui::Area::new(egui::Id::unique(id))
         .order(Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
-            let frame = egui::Frame::none()
+            // egui 0.38 reserves stroke.width in layout in addition to inner_margin:
+            // keep outer rect exactly mw x mh with a 1.5px stroke and zero inner margin.
+            let frame = egui::Frame::NONE
                 .fill(pal.panel_bg)
                 .stroke(Stroke::new(1.5_f32, pal.yellow))
-                .inner_margin(egui::Margin::same(1.0));
+                .inner_margin(egui::Margin::ZERO);
+            let inner_w = (mw - 3.0).max(120.0);
             let fresp = frame.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.set_width(mw - 2.0);
+                ui.set_width(inner_w);
                 if !auto_h {
-                    ui.set_min_height(mh - 2.0);
+                    ui.set_min_height(mh - 3.0);
                 }
                 let hdr_sense = if drag_id.is_some() {
                     Sense::click_and_drag()
                 } else {
                     Sense::hover()
                 };
-                let (hdr, hdr_resp) = ui.allocate_exact_size(Vec2::new(mw - 2.0, hdr_h), hdr_sense);
+                let (hdr, hdr_resp) = ui.allocate_exact_size(Vec2::new(inner_w, hdr_h), hdr_sense);
                 if drag_id.is_some() && hdr_resp.dragged() {
                     let delta = hdr_resp.drag_delta();
                     next_pos.x = (next_pos.x + delta.x)
@@ -218,9 +220,14 @@ pub(super) fn show_modal_frame_ex(
                         Pos2::new(rx - bw, hdr.min.y + 2.0),
                         Vec2::new(bw, hdr_h - 4.0),
                     );
-                    let resp = ui.interact(br, ui.id().with((id, "close")), Sense::click());
+                    let resp = ui.interact(br, ui.scope_id().with((id, "close")), Sense::click());
                     hp.rect_filled(br, 0.0, if resp.hovered() { pal.red } else { pal.btn_bg });
-                    hp.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+                    hp.rect_stroke(
+                        br,
+                        0.0,
+                        Stroke::new(1.0_f32, pal.panel_line),
+                        egui::StrokeKind::Inside,
+                    );
                     draw_icon(
                         hp,
                         br.center(),
@@ -239,7 +246,7 @@ pub(super) fn show_modal_frame_ex(
                         Pos2::new(rx - bw, hdr.min.y + 2.0),
                         Vec2::new(bw, hdr_h - 4.0),
                     );
-                    let resp = ui.interact(br, ui.id().with((id, "help")), Sense::click());
+                    let resp = ui.interact(br, ui.scope_id().with((id, "help")), Sense::click());
                     hp.rect_filled(
                         br,
                         0.0,
@@ -249,7 +256,12 @@ pub(super) fn show_modal_frame_ex(
                             pal.btn_bg
                         },
                     );
-                    hp.rect_stroke(br, 0.0, Stroke::new(1.0_f32, pal.lcyan));
+                    hp.rect_stroke(
+                        br,
+                        0.0,
+                        Stroke::new(1.0_f32, pal.lcyan),
+                        egui::StrokeKind::Inside,
+                    );
                     hp.text(
                         br.center(),
                         Align2::CENTER_CENTER,
@@ -289,9 +301,9 @@ pub(super) fn show_modal_frame_ex(
 
                 let pad = tok.pad_md;
                 let max_body_h = (win.height() - hdr_h - 32.0 - pad * 2.0).max(40.0);
-                let body_h = (mh - hdr_h - 2.0).max(60.0);
-                egui::Frame::none()
-                    .inner_margin(egui::Margin::same(pad))
+                let body_h = (mh - hdr_h - 3.0).max(60.0);
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::same((pad).round().clamp(-128.0, 127.0) as i8))
                     .show(ui, |ui| {
                         if auto_h {
                             ui.set_max_height(max_body_h);
@@ -299,7 +311,7 @@ pub(super) fn show_modal_frame_ex(
                             ui.set_min_height((body_h - pad * 2.0).max(32.0));
                             ui.set_max_height((body_h - pad * 2.0).max(32.0));
                         }
-                        ui.set_width((mw - 2.0 - pad * 2.0).max(120.0));
+                        ui.set_width((inner_w - pad * 2.0).max(120.0));
                         add_contents(ui);
                     });
             });
@@ -319,7 +331,7 @@ pub(super) fn show_modal_frame_ex(
     } else if auto_h {
         ctx.data_mut(|d| {
             d.insert_temp(anchor_id, (win.height(), pos.y, next_anchor_settled));
-            d.insert_temp(egui::Id::new(MODAL_ANCHOR_TRACK_ID), Some(anchor_id));
+            d.insert_temp(egui::Id::unique(MODAL_ANCHOR_TRACK_ID), Some(anchor_id));
         });
     }
 
@@ -338,14 +350,14 @@ pub fn draw_active_dialog(
     // Clear one-shot auto-focus flags whenever their prompt dialog is not active
     // so reopening a prompt with the same title always auto-focuses.
     if !matches!(app.dialog, Some(Dialog::Prompt { .. })) {
-        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(PROMPT_FOCUS_INIT_ID)));
+        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(PROMPT_FOCUS_INIT_ID)));
     }
     if !matches!(&app.dialog, Some(Dialog::SoundLab(st)) if st.preset_save_prompt.is_some()) {
-        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SL_SAVE_FOCUS_INIT_ID)));
+        ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(SL_SAVE_FOCUS_INIT_ID)));
     }
 
-    let track_key = egui::Id::new(MODAL_ANCHOR_TRACK_ID);
-    let disc_key = egui::Id::new("lt_modal_last_disc");
+    let track_key = egui::Id::unique(MODAL_ANCHOR_TRACK_ID);
+    let disc_key = egui::Id::unique("lt_modal_last_disc");
     let cur_disc = app.dialog.as_ref().map(std::mem::discriminant);
     let prev_disc = ctx.data(|d| d.get_temp::<Option<std::mem::Discriminant<Dialog>>>(disc_key));
     if prev_disc != Some(cur_disc) {
@@ -590,7 +602,12 @@ fn draw_key_badge(
 ) {
     let rect = Rect::from_min_size(pos, Vec2::new(width, height));
     p.rect_filled(rect, 0.0, mix(pal.scope_bg, pal.blue, 0.25));
-    p.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, pal.panel_line_dim));
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0_f32, pal.panel_line_dim),
+        egui::StrokeKind::Inside,
+    );
     p.with_clip_rect(rect.shrink(1.0)).text(
         Pos2::new(rect.min.x + 4.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -855,10 +872,10 @@ fn draw_full_manual(ui: &mut egui::Ui, pal: &Palette, _sc: f32, mono_fs: f32) {
         .show(ui, |ui| {
             ui.columns(2, |cols| {
                 let pane_frame = |_ui: &mut egui::Ui| {
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(mix(pal.scope_bg, pal.panel_bg, 0.25))
                         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                        .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
                 };
                 pane_frame(&mut cols[0]).show(&mut cols[0], |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
@@ -950,7 +967,7 @@ fn draw_overview_map(
             let (map_rect, _) = ui.allocate_exact_size(Vec2::new(left_w, map_h), Sense::hover());
             let mp = ui.painter();
             mp.rect_filled(map_rect, 0.0, pal.scope_bg);
-            mp.rect_stroke(map_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+            mp.rect_stroke(map_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line), egui::StrokeKind::Inside);
 
             // Normalize block Y extents inside padded map_rect so schematics
             // never leave a dead black strip at the bottom (e.g. Confirm stops at 0.90).
@@ -969,13 +986,13 @@ fn draw_overview_map(
                 let bw = (block.w * inner_map.width()).max(18.0).min(inner_map.max.x - bx);
                 let bh = (block.h * y_scale * inner_map.height()).max(14.0).min(inner_map.max.y - by);
                 let br = Rect::from_min_size(Pos2::new(bx, by), Vec2::new(bw, bh));
-                let resp = ui.interact(br, ui.id().with(("ctx_map_blk", std::mem::discriminant(&state.target), idx)), Sense::click());
+                let resp = ui.interact(br, ui.scope_id().with(("ctx_map_blk", std::mem::discriminant(&state.target), idx)), Sense::click());
                 let (fill, border, text_col) = tone_colors(theme, block.tone);
                 let draw_fill = if resp.hovered() { mix(fill, pal.white, 0.14) } else { fill };
                 let draw_border = if resp.hovered() { pal.yellow } else { border };
                 let p = ui.painter();
                 p.rect_filled(br, 0.0, draw_fill);
-                p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, draw_border));
+                p.rect_stroke(br, 0.0, Stroke::new(1.0_f32, draw_border), egui::StrokeKind::Inside);
 
                 let badge_w = (18.0 * sc).round();
                 let badge_h = (15.0 * sc).round().min((bh - 4.0).max(11.0));
@@ -984,7 +1001,7 @@ fn draw_overview_map(
                     Vec2::new(badge_w, badge_h),
                 );
                 p.rect_filled(pin_r, 0.0, pal.yellow);
-                p.rect_stroke(pin_r, 0.0, Stroke::new(1.0_f32, pal.white));
+                p.rect_stroke(pin_r, 0.0, Stroke::new(1.0_f32, pal.white), egui::StrokeKind::Inside);
                 p.text(pin_r.center(), Align2::CENTER_CENTER, format!("{}", idx + 1), font_mono((mono_fs - 0.8).max(8.0)), pal.black);
 
                 let tx = pin_r.max.x + 5.0;
@@ -1040,9 +1057,9 @@ fn draw_overview_map(
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     for (idx, item) in page.items.iter().enumerate() {
-                        let resp = egui::Frame::none()
+                        let resp = egui::Frame::NONE
                             .fill(if idx % 2 == 0 { mix(pal.panel_bg, pal.panel_bg2, 0.35) } else { pal.panel_bg })
-                            .inner_margin(egui::Margin::symmetric(4.0, 4.0))
+                            .inner_margin(egui::Margin::symmetric(4, 4))
                             .show(ui, |ui| {
                                 ui.set_width(right_w - 16.0);
                                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -1050,7 +1067,7 @@ fn draw_overview_map(
                                     let (pr, _) = ui.allocate_exact_size(Vec2::new(18.0 * sc, 15.0 * sc), Sense::hover());
                                     let pp = ui.painter();
                                     pp.rect_filled(pr, 0.0, pal.yellow);
-                                    pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, pal.white));
+                                    pp.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, pal.white), egui::StrokeKind::Inside);
                                     pp.text(pr.center(), Align2::CENTER_CENTER, format!("{}", idx + 1), font_mono((mono_fs - 0.8).max(8.0)), pal.black);
                                     ui.label(egui::RichText::new(item.title).font(font_ui_bold(fs - 0.2)).color(pal.lcyan));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1060,9 +1077,9 @@ fn draw_overview_map(
                                 ui.label(egui::RichText::new(item.text).font(font_ui(fs - 0.8)).color(pal.lgray));
                             })
                             .response;
-                        let click = ui.interact(resp.rect, ui.id().with(("ctx_leg_row", std::mem::discriminant(&state.target), idx)), Sense::click());
+                        let click = ui.interact(resp.rect, ui.scope_id().with(("ctx_leg_row", std::mem::discriminant(&state.target), idx)), Sense::click());
                         if click.hovered() {
-                            ui.painter().rect_stroke(resp.rect, 0.0, Stroke::new(1.0_f32, pal.yellow));
+                            ui.painter().rect_stroke(resp.rect, 0.0, Stroke::new(1.0_f32, pal.yellow), egui::StrokeKind::Inside);
                         }
                         if click.clicked() {
                             *act = Some(Action::ContextHelpItem(idx));
@@ -1255,6 +1272,7 @@ fn draw_detail_view(
                                         pal.panel_line_dim
                                     },
                                 ),
+                                egui::StrokeKind::Inside,
                             );
                             let br = Rect::from_min_size(
                                 Pos2::new(rr.min.x + 3.0, rr.min.y + 3.0),
@@ -1276,6 +1294,7 @@ fn draw_detail_view(
                                     1.0_f32,
                                     if active { pal.white } else { pal.panel_line },
                                 ),
+                                egui::StrokeKind::Inside,
                             );
                             p.text(
                                 br.center(),
@@ -1358,7 +1377,7 @@ pub fn scale_fit_pending(
     module: &crate::model::Module,
 ) -> Option<(u8, usize)> {
     let cur = (module.scale_root_pc(), module.scale_idx());
-    let id = egui::Id::new(FIT_BASELINE_ID);
+    let id = egui::Id::unique(FIT_BASELINE_ID);
     let base = ctx.data(|d| d.get_temp::<(u8, usize)>(id));
     match base {
         None => {
@@ -1374,7 +1393,7 @@ pub fn scale_fit_pending(
 pub fn open_fit_scale_dialog(ctx: &egui::Context, module: &crate::model::Module) {
     let cur = (module.scale_root_pc(), module.scale_idx());
     let (from_root, from_scale_idx) = ctx
-        .data(|d| d.get_temp::<(u8, usize)>(egui::Id::new(FIT_BASELINE_ID)))
+        .data(|d| d.get_temp::<(u8, usize)>(egui::Id::unique(FIT_BASELINE_ID)))
         .unwrap_or(cur);
     let root_changed = from_root != cur.0;
     let scale_changed = from_scale_idx != cur.1;
@@ -1389,7 +1408,7 @@ pub fn open_fit_scale_dialog(ctx: &egui::Context, module: &crate::model::Module)
         .collect();
     ctx.data_mut(|d| {
         d.insert_temp(
-            egui::Id::new(FIT_STATE_ID),
+            egui::Id::unique(FIT_STATE_ID),
             FitScaleState {
                 from_root,
                 from_scale_idx,
@@ -1409,7 +1428,7 @@ pub fn draw_fit_scale_dialog(
     pal: &Palette,
     sc: f32,
 ) -> bool {
-    let state_id = egui::Id::new(FIT_STATE_ID);
+    let state_id = egui::Id::unique(FIT_STATE_ID);
     let Some(mut st) = ctx.data(|d| d.get_temp::<FitScaleState>(state_id)) else {
         return false;
     };
@@ -1470,10 +1489,10 @@ pub fn draw_fit_scale_dialog(
             ui.spacing_mut().item_spacing.y = 6.0;
 
             // Header badge: FROM -> TO (shortest signed interval)
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(pal.scope_bg)
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -1621,10 +1640,10 @@ pub fn draw_fit_scale_dialog(
             });
 
             // Live preview summary bar
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(mix(pal.scope_bg, pal.panel_bg2, 0.35))
                 .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+                .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
                     ui.label(
                         egui::RichText::new(format!(
@@ -1717,7 +1736,7 @@ pub fn draw_fit_scale_dialog(
             app.set_status("No notes needed changing for this scale");
         }
         ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::new(FIT_BASELINE_ID), (to_root, to_scale_idx));
+            d.insert_temp(egui::Id::unique(FIT_BASELINE_ID), (to_root, to_scale_idx));
             d.remove::<FitScaleState>(state_id);
         });
         return true;
@@ -1725,7 +1744,7 @@ pub fn draw_fit_scale_dialog(
 
     if close_now {
         ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::new(FIT_BASELINE_ID), (to_root, to_scale_idx));
+            d.insert_temp(egui::Id::unique(FIT_BASELINE_ID), (to_root, to_scale_idx));
             d.remove::<FitScaleState>(state_id);
         });
         return true;
@@ -1752,12 +1771,12 @@ pub fn draw_vis_and_manual_dialogs(
     if app.dialog.is_some() || app.help.overlay.is_some() {
         return false;
     }
-    let vis_id = egui::Id::new(VIS_DIALOG_OPEN_ID);
-    let manual_id = egui::Id::new(MANUAL_DIALOG_OPEN_ID);
+    let vis_id = egui::Id::unique(VIS_DIALOG_OPEN_ID);
+    let manual_id = egui::Id::unique(MANUAL_DIALOG_OPEN_ID);
     let vis_open = ctx.data(|d| d.get_temp::<bool>(vis_id)).unwrap_or(false);
     let manual_open = ctx.data(|d| d.get_temp::<bool>(manual_id)).unwrap_or(false);
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let win = ctx.screen_rect();
+    let win = ctx.viewport_rect();
     let mut dirty = false;
 
     if vis_open {
@@ -1775,7 +1794,7 @@ pub fn draw_vis_and_manual_dialogs(
             sc,
             true,
             false,
-            Some(egui::Id::new("lt_dlg_vis_pos")),
+            Some(egui::Id::unique("lt_dlg_vis_pos")),
             |ui| {
                 let (body_r, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body_r));
@@ -1803,7 +1822,7 @@ pub fn draw_vis_and_manual_dialogs(
             sc,
             true,
             false,
-            Some(egui::Id::new("lt_dlg_manual_pos")),
+            Some(egui::Id::unique("lt_dlg_manual_pos")),
             |ui| {
                 let (body_r, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body_r));

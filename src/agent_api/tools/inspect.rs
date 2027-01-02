@@ -556,7 +556,7 @@ impl AgentSession {
         let mut clips = 0usize;
         let mut mono = Vec::with_capacity(frames);
 
-        for pair in interleaved.chunks_exact(2) {
+        for pair in interleaved.as_chunks::<2>().0 {
             let l = pair[0] as f64;
             let r = pair[1] as f64;
             let al = l.abs();

@@ -256,9 +256,10 @@ pub fn font_mono(size: f32) -> FontId {
 /// keeping default `egui` glyphs as fallbacks for Unicode arrows/symbols.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("profont-bold".into(), FontData::from_static(FONT_MONO));
+    fonts.font_data.insert(
+        "profont-bold".into(),
+        std::sync::Arc::new(FontData::from_static(FONT_MONO)),
+    );
 
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
     prop.insert(0, "profont-bold".into());
@@ -348,13 +349,13 @@ pub fn apply_visuals(ctx: &egui::Context, p: &Palette) {
     v.faint_bg_color = p.panel_bg2;
     v.selection.bg_fill = p.select_bg;
     v.selection.stroke = egui::Stroke::new(1.0_f32, p.lcyan);
-    v.window_rounding = egui::Rounding::ZERO;
-    v.menu_rounding = egui::Rounding::ZERO;
-    v.widgets.noninteractive.rounding = egui::Rounding::ZERO;
-    v.widgets.inactive.rounding = egui::Rounding::ZERO;
-    v.widgets.hovered.rounding = egui::Rounding::ZERO;
-    v.widgets.active.rounding = egui::Rounding::ZERO;
-    v.widgets.open.rounding = egui::Rounding::ZERO;
+    v.window_corner_radius = egui::CornerRadius::ZERO;
+    v.menu_corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.active.corner_radius = egui::CornerRadius::ZERO;
+    v.widgets.open.corner_radius = egui::CornerRadius::ZERO;
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.panel_line);
     v.widgets.inactive.bg_fill = p.btn_bg;
     v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.btn_hi);
@@ -364,14 +365,14 @@ pub fn apply_visuals(ctx: &egui::Context, p: &Palette) {
     v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.white);
     // Keep scrollbar aesthetics aligned with the sharp hardware tracker theme.
     v.window_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(4.0, 4.0),
-        blur: 0.0,
-        spread: 0.0,
+        offset: [4, 4],
+        blur: 0,
+        spread: 0,
         color: Color32::from_rgba_unmultiplied(0, 0, 0, if p.is_light { 36 } else { 140 }),
     };
     ctx.set_visuals(v);
 
-    ctx.style_mut(|s| {
+    ctx.all_styles_mut(|s| {
         s.spacing.scroll = egui::style::ScrollStyle {
             floating: false,
             bar_width: 9.0,
@@ -387,6 +388,7 @@ pub fn apply_visuals(ctx: &egui::Context, p: &Palette) {
             dormant_handle_opacity: 0.85,
             active_handle_opacity: 1.0,
             interact_handle_opacity: 1.0,
+            ..Default::default()
         };
     });
 }

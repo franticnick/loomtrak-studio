@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(mesh.indices.len(), (pts.len() - 1) * 6);
         assert!(mesh.vertices.iter().all(|v| v.color == color));
         let mut area = 0.0f32;
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let a = mesh.vertices[tri[0] as usize].pos;
             let b = mesh.vertices[tri[1] as usize].pos;
             let c = mesh.vertices[tri[2] as usize].pos;

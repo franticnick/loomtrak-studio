@@ -95,7 +95,7 @@ pub fn parse_wav(data: &[u8]) -> Result<WavData> {
     if fmt_tag == 3 && bits == 64 {
         return format_err("64-bit float WAV is not supported");
     }
-    if bits == 0 || bits > 32 || bits % 8 != 0 {
+    if bits == 0 || bits > 32 || !bits.is_multiple_of(8) {
         return format_err(format!("unsupported WAV bit depth {bits}"));
     }
     if !matches!(

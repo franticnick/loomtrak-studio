@@ -1227,7 +1227,7 @@ mod tests {
     impl BitWriter {
         fn write(&mut self, value: u32, n: u32) {
             for i in 0..n {
-                if self.bit % 8 == 0 {
+                if self.bit.is_multiple_of(8) {
                     self.bytes.push(0);
                 }
                 if value >> i & 1 != 0 {

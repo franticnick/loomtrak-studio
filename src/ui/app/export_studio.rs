@@ -151,7 +151,7 @@ fn format_sample_rate(rate: u32) -> String {
         44_100 => "44.1 kHz".to_string(),
         48_000 => "48 kHz".to_string(),
         96_000 => "96 kHz".to_string(),
-        _ if rate % 1000 == 0 => format!("{} kHz", rate / 1000),
+        _ if rate.is_multiple_of(1000) => format!("{} kHz", rate / 1000),
         _ => format!("{:.2} kHz", rate as f64 / 1000.0),
     }
 }

@@ -34,10 +34,13 @@ fn card(
     add_contents: impl FnOnce(&mut Ui),
 ) {
     let pad = 8.0 * sc;
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(mix(pal.panel_bg, pal.panel_bg2, 0.35))
         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-        .inner_margin(egui::Margin::symmetric(pad, 7.0 * sc))
+        .inner_margin(egui::Margin::symmetric(
+            (pad).round().clamp(-128.0, 127.0) as i8,
+            (7.0 * sc).round().clamp(-128.0, 127.0) as i8,
+        ))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
@@ -725,10 +728,10 @@ pub fn draw_export_screen(
                     });
                     ui.add_space(3.0 * sc);
                     let list_h = (152.0 * sc).max(110.0);
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(pal.scope_bg)
                         .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                        .inner_margin(egui::Margin::same(3.0))
+                        .inner_margin(egui::Margin::same(3))
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .id_salt("lt_export_sfx_presets")
@@ -821,10 +824,10 @@ pub fn draw_export_screen(
                             });
                             if !slots.is_empty() {
                                 ui.add_space(3.0 * sc);
-                                egui::Frame::none()
+                                egui::Frame::NONE
                                     .fill(pal.scope_bg)
                                     .stroke(Stroke::new(1.0_f32, pal.panel_line_dim))
-                                    .inner_margin(egui::Margin::same(4.0))
+                                    .inner_margin(egui::Margin::same(4))
                                     .show(ui, |ui| {
                                         egui::ScrollArea::vertical()
                                             .id_salt("lt_export_target_ins")
@@ -1197,7 +1200,7 @@ pub fn draw_export_screen(
                         mix(pal.cyan, pal.lgreen, snap.fraction.clamp(0.0, 1.0))
                     };
                     p.rect_filled(fill_rect, 0.0, fill_col);
-                    p.rect_stroke(bar_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line));
+                    p.rect_stroke(bar_rect, 0.0, Stroke::new(1.0_f32, pal.panel_line), egui::StrokeKind::Inside);
                     p.text(
                         bar_rect.center(),
                         egui::Align2::CENTER_CENTER,
