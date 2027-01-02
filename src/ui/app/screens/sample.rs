@@ -68,7 +68,7 @@ impl App {
                     .lock()
                     .module
                     .instruments
-                    .get((self.selected_instrument - 1) as usize)
+                    .get(self.selected_instrument.saturating_sub(1) as usize)
                     .map(|i| i.samples.len())
                     .unwrap_or(0);
                 if count > 0 {
@@ -85,7 +85,7 @@ impl App {
                     .lock()
                     .module
                     .instruments
-                    .get((self.selected_instrument - 1) as usize)
+                    .get(self.selected_instrument.saturating_sub(1) as usize)
                     .map(|i| i.samples.len())
                     .unwrap_or(0);
                 if count > 0 {
@@ -107,7 +107,7 @@ impl App {
                     let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                     eng.module
                         .instruments
-                        .get((self.selected_instrument - 1) as usize)
+                        .get(self.selected_instrument.saturating_sub(1) as usize)
                         .map(|i| self.selected_sample < i.samples.len())
                         .unwrap_or(false)
                 };
@@ -120,7 +120,7 @@ impl App {
                 }
             }
             Action::SampleLoopCycle => {
-                let ins_idx = (self.selected_instrument - 1) as usize;
+                let ins_idx = self.selected_instrument.saturating_sub(1) as usize;
                 let smp_idx = self.selected_sample;
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -171,7 +171,7 @@ impl App {
                 }
             }
             Action::SampleBitsCycle => {
-                let ins_idx = (self.selected_instrument - 1) as usize;
+                let ins_idx = self.selected_instrument.saturating_sub(1) as usize;
                 let smp_idx = self.selected_sample;
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());

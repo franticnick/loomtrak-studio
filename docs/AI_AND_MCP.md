@@ -315,8 +315,8 @@ song state and suggested next steps:
   with style groove and last-bar fill, bass, a 3-channel chord pad, lead/arp,
   scale lock, balanced channel volumes/pans and light reverb/delay sends.
   `style` is one of `techno`, `house`, `acid`, `synthwave`, `chiptune`, `dnb`,
-  `hiphop`, `electro`; `key`, `scale`, `bpm`, `bars`, `channels` (15 or more,
-  default 16; dynamic with no fixed cap), `name` and `seed` are optional. The response returns `drums`
+  `hiphop`, `electro`; `key`, `scale`, `bpm`, `bars`, `channels` (15–1024,
+  default 16), `name` and `seed` are optional. The response returns `drums`
   mapping, melodic `instruments`, `progression_degrees`, `chord_bars`,
   `grid_index`, mixer layout hints and `suggested_next`.
 - **`list_presets`** now returns `{index, name, model, role, tags, looped,

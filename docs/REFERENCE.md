@@ -1878,7 +1878,7 @@ stretch so repeated song sections are not mistaken for the loop), or after
 ## Testing and verification
 
 ```bash
-cargo test                 # 554 tests: 428 library unit + 126 UI integration
+cargo test                 # 588 tests: 459 library unit + 129 UI integration
 cargo build --release
 ```
 
@@ -1955,7 +1955,8 @@ reconstruction of either 1990s binary:
   per-channel lane references, slot mutes, exact stereo PCM and all metadata
   chunks without flattening; XM/MOD export writers are not part of 1.0.2.
 - Samples per instrument are limited to 16, instruments to 255, patterns to
-  512 and orders to 256. Channels grow dynamically with no fixed cap. Patterns
+  512 and orders to 256. Channels grow dynamically up to a 1,024 memory-safety
+  ceiling (no 32/64-channel limit). Patterns
   can hold up to 512 rows; oversized imported rows/counts are clamped during
   import and rejected by the native project loader.
 - Live Jam uses existing orders/patterns as clips; it does not record audio

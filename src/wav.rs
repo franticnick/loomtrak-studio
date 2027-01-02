@@ -236,8 +236,11 @@ fn wav_header_channels(sample_rate: u32, channels: u16, data_len: u32) -> Vec<u8
     out.extend_from_slice(&1u16.to_le_bytes()); // PCM
     out.extend_from_slice(&channels.to_le_bytes());
     out.extend_from_slice(&sample_rate.to_le_bytes());
-    out.extend_from_slice(&(sample_rate * channels as u32 * (bits / 8) as u32).to_le_bytes());
-    out.extend_from_slice(&(channels * (bits / 8)).to_le_bytes());
+    let byte_rate = sample_rate
+        .saturating_mul(channels as u32)
+        .saturating_mul((bits / 8) as u32);
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&channels.saturating_mul(bits / 8).to_le_bytes());
     out.extend_from_slice(&bits.to_le_bytes());
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
@@ -246,6 +249,10 @@ fn wav_header_channels(sample_rate: u32, channels: u16, data_len: u32) -> Vec<u8
 
 fn pcm16_bytes(samples: &[f32], out: &mut Vec<u8>) {
     out.clear();
+    append_pcm16(samples, out);
+}
+
+fn append_pcm16(samples: &[f32], out: &mut Vec<u8>) {
     out.reserve(samples.len() * 2);
     for &s in samples {
         let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
@@ -255,13 +262,15 @@ fn pcm16_bytes(samples: &[f32], out: &mut Vec<u8>) {
 
 /// Encode interleaved stereo f32 samples as 16-bit PCM WAV bytes.
 pub fn encode_wav(sample_rate: u32, interleaved_stereo: &[f32]) -> Vec<u8> {
-    let data_len =
-        (interleaved_stereo.len().saturating_mul(2)).min((u32::MAX - 36) as usize) as u32;
+    // Keep payload size exactly equal to header `data_len` even beyond the 4 GB
+    // RIFF limit, rounding down to whole stereo frames, and write directly into
+    // `out` without an intermediate full-size scratch buffer.
+    let max_samples = (((u32::MAX - 36) / 2) as usize) & !1;
+    let n = interleaved_stereo.len().min(max_samples);
+    let data_len = (n * 2) as u32;
     let mut out = wav_header(sample_rate, data_len);
     out.reserve(data_len as usize);
-    let mut scratch = Vec::new();
-    pcm16_bytes(interleaved_stereo, &mut scratch);
-    out.extend_from_slice(&scratch);
+    append_pcm16(&interleaved_stereo[..n], &mut out);
     out
 }
 
@@ -309,7 +318,7 @@ impl WavStreamWriter {
         Ok(())
     }
 
-    /// Rewrite the RIFF/data sizes at the start of the file and flush.
+    /// Rewrite the RIFF/data sizes at the start of the file and flush to disk.
     pub fn finish(mut self) -> Result<u64> {
         if self.data_bytes > (u32::MAX as u64) - 36 {
             return format_err("WAV export exceeds the 4 GB RIFF size limit");
@@ -321,10 +330,42 @@ impl WavStreamWriter {
             let file = self.writer.get_mut();
             file.seek(SeekFrom::Start(0))?;
             file.write_all(&header)?;
-            file.flush()?;
+            file.sync_all()?;
         }
         Ok(frames)
     }
+}
+
+/// Whether `path` has a `.wav` extension (case-insensitive).
+pub fn is_wav_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+}
+
+/// Stream a 16-bit stereo WAV to `path` atomically: write into an exclusively
+/// created sibling temp file, `fsync` it, and rename over `path` only when the
+/// whole write succeeds. On any failure the temp file is removed and any
+/// existing file at `path` is left untouched.
+pub fn write_wav_stream_atomic<F>(path: &Path, sample_rate: u32, write: F) -> Result<u64>
+where
+    F: FnOnce(&mut WavStreamWriter) -> Result<()>,
+{
+    let temp = crate::project::unique_sibling_temp_path(path);
+    // `create_new` (O_EXCL) guarantees the temp file was created by us, so
+    // removing it on error can never delete a pre-existing file.
+    let mut writer = WavStreamWriter::create_new(&temp, sample_rate)?;
+    let frames = match write(&mut writer).and_then(|()| writer.finish()) {
+        Ok(frames) => frames,
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
+        }
+    };
+    if let Err(e) = crate::project::commit_atomic_rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return format_err(format!("could not replace {}: {e}", path.display()));
+    }
+    Ok(frames)
 }
 
 pub fn write_wav(path: &Path, sample_rate: u32, interleaved_stereo: &[f32]) -> Result<()> {
@@ -488,5 +529,22 @@ mod tests {
         assert!((wav.samples[1] - 0.5).abs() < 1e-6);
         assert!((wav.samples[2] + 0.5).abs() < 1e-6);
         assert!((wav.samples[3] + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn encode_wav_header_matches_payload_and_saturates_byte_rate() {
+        // Normal tiny buffer roundtrip consistency.
+        let samples = vec![0.0f32, 0.25, -0.25, 0.5];
+        let bytes = encode_wav(44_100, &samples);
+        assert_eq!(&bytes[0..4], b"RIFF");
+        let riff_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let data_len = u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
+        assert_eq!(riff_len + 8, bytes.len());
+        assert_eq!(data_len, bytes.len() - 44);
+
+        // Absurd sample rate must not overflow byte_rate (`u32::MAX` saturates).
+        let hot = encode_wav(u32::MAX, &samples);
+        let byte_rate = u32::from_le_bytes(hot[28..32].try_into().unwrap());
+        assert_eq!(byte_rate, u32::MAX);
     }
 }

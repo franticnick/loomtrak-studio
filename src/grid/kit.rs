@@ -114,6 +114,11 @@ fn find_sid_preset_by_name(name: &str) -> Option<usize> {
 }
 
 fn grow_channels(module: &mut Module, need: usize) -> Result<(), String> {
+    if need > MAX_CHANNELS {
+        return Err(format!(
+            "channel count {need} exceeds the maximum of {MAX_CHANNELS} channels"
+        ));
+    }
     if need > module.channels {
         let old = module.channels;
         for pat in &mut module.patterns {

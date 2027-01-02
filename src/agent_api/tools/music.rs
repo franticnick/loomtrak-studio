@@ -1227,9 +1227,10 @@ impl AgentSession {
             .unwrap_or(4)
             .clamp(2, 16);
         let channels = args.get("channels").and_then(Json::as_usize).unwrap_or(16);
-        if channels < 15 {
+        if !(15..=crate::model::MAX_CHANNELS).contains(&channels) {
             return Err(format!(
-                "starter needs at least 15 channels (10 drum-kit channels + bass + 3 chord channels + lead), got {channels}"
+                "starter needs between 15 and {} channels (10 drum-kit channels + bass + 3 chord channels + lead), got {channels}",
+                crate::model::MAX_CHANNELS
             ));
         }
         let seed = args.get("seed").and_then(Json::as_u64).unwrap_or(1);

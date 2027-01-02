@@ -18,6 +18,23 @@ use crate::model::{Module, MAX_INSTRUMENTS, NOTE_OFF};
 
 const MAX_UNDO: usize = 32;
 
+/// Tools that write files to disk and therefore require explicit user
+/// confirmation in AI Assist and are not allowed inside `apply_song_patch`.
+pub const FILE_WRITE_TOOLS: &[&str] = &[
+    "save_song",
+    "export_wav",
+    "export_stems",
+    "export_midi",
+    "export_loop",
+    "generate_sfx_pack",
+    "export_preview",
+];
+
+/// Whether `name` is a file-writing tool (see [`FILE_WRITE_TOOLS`]).
+pub fn is_file_write_tool(name: &str) -> bool {
+    FILE_WRITE_TOOLS.contains(&name)
+}
+
 /// Stateful headless editing session backing MCP and AI Assist tool loops.
 /// Two-digit uppercase hex label matching the Pattern/GRID instrument numbers
 /// (e.g. slot 13 displays as `0D`).
@@ -233,6 +250,26 @@ impl AgentSession {
             .map(|s| format!("AI: {}", s.trim()))
             .unwrap_or_else(|| "AI: song patch".to_string());
 
+        // Reject policy-violating ops up front so no partial batch runs and no
+        // disk write can ever slip past confirmation or `dry_run`.
+        for (idx, op) in ops.iter().enumerate() {
+            let tool = op
+                .get("tool")
+                .or_else(|| op.get("name"))
+                .and_then(Json::as_str)
+                .ok_or_else(|| format!("op[{idx}] missing 'tool' string"))?;
+            if matches!(tool, "apply_song_patch" | "undo" | "redo" | "transport") {
+                return Err(format!(
+                    "op[{idx}] tool '{tool}' is not allowed inside apply_song_patch"
+                ));
+            }
+            if is_file_write_tool(tool) {
+                return Err(format!(
+                    "op[{idx}] file-writing tool '{tool}' is not allowed inside apply_song_patch (call it directly so it is explicit)"
+                ));
+            }
+        }
+
         let mut scratch = AgentSession::with_mix(
             self.module.clone(),
             self.mix.clone(),
@@ -247,27 +284,15 @@ impl AgentSession {
                 .get("tool")
                 .or_else(|| op.get("name"))
                 .and_then(Json::as_str)
-                .ok_or_else(|| format!("op[{idx}] missing 'tool' string"))?;
-            if matches!(tool, "apply_song_patch" | "undo" | "redo" | "transport") {
-                let err = format!("op[{idx}] tool '{tool}' is not allowed inside apply_song_patch");
-                if stop_on_error {
-                    return Err(err);
-                }
-                failed += 1;
-                results.push(Json::obj(vec![
-                    ("index", Json::int(idx as i64)),
-                    ("tool", Json::str(tool)),
-                    ("ok", Json::Bool(false)),
-                    ("error", Json::str(err)),
-                ]));
-                continue;
-            }
+                .unwrap_or("");
             let op_args = op
                 .get("arguments")
                 .or_else(|| op.get("args"))
                 .cloned()
                 .unwrap_or_else(|| Json::obj(vec![]));
-            match scratch.call_tool(tool, &op_args) {
+            let res = scratch.call_tool(tool, &op_args);
+            scratch.sync_mix_from_module();
+            match res {
                 Ok(val) => {
                     applied += 1;
                     results.push(Json::obj(vec![

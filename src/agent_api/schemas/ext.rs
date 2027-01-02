@@ -429,7 +429,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
 
         tool_def(
             "apply_song_patch",
-            "Execute an ordered batch of tool operations atomically against the song, rolling back on failure (when stop_on_error is true) and committing in a single undo step.",
+            "Execute an ordered batch of tool operations atomically against the song, rolling back on failure (when stop_on_error is true) and committing in a single undo step. File-writing tools and transport/undo tools are not allowed inside ops; call them directly.",
             vec![
                 (
                     "ops",

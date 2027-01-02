@@ -64,10 +64,13 @@ pub fn draw_orders_screen(
     let right_rect = Rect::from_min_max(Pos2::new(left_rect.max.x + gap, rect.min.y), rect.max);
 
     // Count pattern usage across primary orders and per-channel lane overrides.
+    // Deduplicate patterns per slot with a stamp array (O(orders * channels)
+    // per frame, zero per-slot Vec allocations or O(channels) `contains` scans).
     let mut pat_counts = vec![0usize; total_pats];
+    let mut seen_stamp = vec![0u32; total_pats];
     for slot in 0..total_orders {
+        let stamp = (slot as u32).wrapping_add(1);
         let primary = module.pattern_for_order(slot);
-        let mut slot_uses = Vec::new();
         for ch in 0..ch_count {
             let eff = match module.lane_ref(slot, ch) {
                 LaneRef::Primary => Some(primary),
@@ -75,13 +78,11 @@ pub fn draw_orders_screen(
                 LaneRef::Off => None,
             };
             if let Some(p) = eff {
-                if p < total_pats && !slot_uses.contains(&p) {
-                    slot_uses.push(p);
+                if p < total_pats && seen_stamp[p] != stamp {
+                    seen_stamp[p] = stamp;
+                    pat_counts[p] += 1;
                 }
             }
-        }
-        for p in slot_uses {
-            pat_counts[p] += 1;
         }
     }
     let used_pats = pat_counts.iter().filter(|&&c| c > 0).count();

@@ -1226,26 +1226,37 @@ impl Engine {
         let ch_count = self.module.channels.max(1);
         // A row preview processes only its selected channel(s): notes/effects/
         // global commands on other channels must not colour the audition.
-        let preview_mask = self.row_preview.map(|rp| rp.channels);
-        let preview_channel = |c: usize| preview_mask.is_none_or(|mask| (mask & (1u32 << c)) != 0);
+        let preview_mask: Option<Vec<bool>> =
+            self.row_preview.as_ref().map(|rp| rp.channels.clone());
+        let preview_channel = |c: usize| {
+            preview_mask
+                .as_ref()
+                .is_none_or(|mask| mask.get(c).copied().unwrap_or(false))
+        };
         if read_new_notes {
             let pattern_idx = self.pattern_index;
             let row = self.row;
-            let mut cells = vec![Cell::default(); ch_count];
-            let use_arranger = matches!(self.mode, PlayMode::Song | PlayMode::Jam)
-                && self.module.arranger.is_some();
-            if use_arranger {
-                let slot = self.song_pos;
-                for (c, cell) in cells.iter_mut().enumerate().take(ch_count) {
-                    *cell = self.module.arranger_cell(slot, c, row);
-                }
-            } else if let Some(pat) = self.module.patterns.get(pattern_idx) {
-                for (c, slot) in cells.iter_mut().enumerate().take(ch_count) {
-                    *slot = pat.get(row, c, ch_count);
-                }
+            // Reuse the persistent row buffer instead of allocating a fresh Vec
+            // on every pattern row tick on the audio thread.
+            let mut cells = std::mem::take(&mut self.row_cells_scratch);
+            if cells.len() < ch_count {
+                cells.resize(ch_count, Cell::default());
             }
             if let Some(preview_cells) = self.row_preview_cells.as_ref() {
-                cells.clone_from(preview_cells);
+                cells[..ch_count].copy_from_slice(&preview_cells[..ch_count]);
+            } else {
+                let use_arranger = matches!(self.mode, PlayMode::Song | PlayMode::Jam)
+                    && self.module.arranger.is_some();
+                if use_arranger {
+                    let slot = self.song_pos;
+                    for (c, cell) in cells.iter_mut().enumerate().take(ch_count) {
+                        *cell = self.module.arranger_cell(slot, c, row);
+                    }
+                } else if let Some(pat) = self.module.patterns.get(pattern_idx) {
+                    for (c, slot) in cells.iter_mut().enumerate().take(ch_count) {
+                        *slot = pat.get(row, c, ch_count);
+                    }
+                }
             }
             if let Some(fp) = self.fx_preview {
                 if fp.pattern == pattern_idx && fp.row == row && fp.ch < ch_count {
@@ -1258,6 +1269,7 @@ impl Engine {
                 }
                 self.process_row_channel(c, cells[c]);
             }
+            self.row_cells_scratch = cells;
         } else {
             for c in 0..ch_count {
                 if !preview_channel(c) {
@@ -1443,14 +1455,14 @@ impl Engine {
             return;
         }
         self.tick += 1;
-        if let Some(rp) = self.row_preview {
+        if let Some(mask) = self.row_preview.as_ref().map(|rp| rp.channels.clone()) {
             // Hold the clicked row: wrap the tick timeline without reading new
             // notes, so the notes sustain and their effect state keeps evolving.
             let ch_count = self.module.channels.max(1);
             if self.tick >= self.speed.max(1) {
                 self.tick = 0;
                 for c in 0..ch_count {
-                    if rp.channels & (1u32 << c) != 0 {
+                    if mask.get(c).copied().unwrap_or(false) {
                         self.update_channel(c);
                     }
                 }
@@ -1458,7 +1470,7 @@ impl Engine {
             } else {
                 let tick = self.tick;
                 for c in 0..ch_count {
-                    if rp.channels & (1u32 << c) != 0 {
+                    if mask.get(c).copied().unwrap_or(false) {
                         let mut ch = self.channels[c];
                         self.handle_effects_tick_nonzero_ch(&mut ch, tick);
                         self.channels[c] = ch;

@@ -207,16 +207,8 @@ impl App {
                 }
             }
         }
-        dirs.sort_by(|a, b| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-        });
-        files.sort_by(|a, b| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-        });
+        dirs.sort_by_cached_key(|e| e.name.to_ascii_lowercase());
+        files.sort_by_cached_key(|e| e.name.to_ascii_lowercase());
         entries.extend(dirs);
         entries.extend(files);
         state.entries = entries;
@@ -1023,7 +1015,6 @@ impl App {
         self.sample.map_drag_active = false;
         self.sample.map_drag_before = None;
         self.mixer_drag = None;
-        self.scroll_drag = None;
         self.pat_ch_drag = None;
         self.fx_drag = None;
         self.selected_order = 0;
@@ -1048,6 +1039,10 @@ impl App {
     }
 
     pub fn perform_save(&mut self, path: PathBuf, mode: FileMode) {
+        if self.async_io && matches!(mode, FileMode::SaveProject | FileMode::SaveModule) {
+            self.start_background_save(path, mode);
+            return;
+        }
         match mode {
             FileMode::SaveProject => {
                 let module = { self.lock().module.clone() };
@@ -1128,6 +1123,103 @@ impl App {
         }
     }
 
+    pub fn poll_manual_save(&mut self) -> bool {
+        let Some(job) = self.pending_manual_save.as_ref() else {
+            return false;
+        };
+        let res = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("save worker stopped unexpectedly".to_string())
+            }
+        };
+        let Some(job) = self.pending_manual_save.take() else {
+            return false;
+        };
+        let is_project = job.is_project;
+        match res {
+            Ok(()) => {
+                // Only clear `modified` if no edits happened while saving; path
+                // is updated either way so the next save targets the new file.
+                let clean = {
+                    let mut eng = self.lock();
+                    // Check serial BEFORE assigning `path` (which goes through
+                    // `DerefMut` and bumps `edit_serial`).
+                    let unchanged = eng.module.edit_serial() == job.serial;
+                    eng.module.path = Some(job.path.clone());
+                    if unchanged {
+                        eng.module.modified = false;
+                    }
+                    unchanged
+                };
+                self.imported_from = None;
+                if let Some(parent) = job.path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        self.last_dir = parent.to_path_buf();
+                    }
+                }
+                self.refresh_song_folder_nav();
+                self.autosave_clear();
+                self.record_recent_project(&job.path);
+                if clean {
+                    self.set_status(if is_project {
+                        format!("Saved project {}", job.path.display())
+                    } else {
+                        format!("Saved {}", job.path.display())
+                    });
+                    self.finish_close_after_save();
+                } else {
+                    self.pending_quit_after_save = false;
+                    self.set_status(format!(
+                        "Saved {} (newer edits during save remain unsaved)",
+                        job.path.display()
+                    ));
+                }
+            }
+            Err(e) => {
+                self.pending_quit_after_save = false;
+                self.dialog = Some(Dialog::Message {
+                    title: if is_project {
+                        "Project save failed".into()
+                    } else {
+                        "Save failed".into()
+                    },
+                    lines: wrap_text(&e, 62),
+                    error: true,
+                });
+            }
+        }
+        true
+    }
+
+    fn start_background_save(&mut self, path: PathBuf, mode: FileMode) {
+        if self.pending_manual_save.is_some() {
+            self.set_status("A project save is already running...");
+            return;
+        }
+        let (module, serial) = {
+            let eng = self.lock();
+            (eng.module.clone(), eng.module.edit_serial())
+        };
+        let write_path = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = crate::catch_worker("Project save worker", || {
+                crate::project::write_project(&write_path, &module)
+            })
+            .and_then(|inner| inner.map_err(|e| e.to_string()));
+            let _ = tx.send(res);
+        });
+        self.pending_manual_save = Some(PendingManualSave {
+            path: path.clone(),
+            serial,
+            is_project: matches!(mode, FileMode::SaveProject),
+            rx,
+        });
+        self.set_status(format!("Saving {}...", path.display()));
+    }
+
     pub fn quick_save(&mut self) {
         let path = self.lock().module.path.clone();
         if let Some(native) = path
@@ -1183,6 +1275,9 @@ impl App {
     /// stay alive (the unsaved-changes prompt or a pending save dialog is
     /// active); returns `false` when the app is allowed to exit.
     pub fn handle_window_close_request(&mut self) -> bool {
+        if self.pending_manual_save.is_some() {
+            return true;
+        }
         if self.pending_quit_after_save
             && matches!(
                 self.dialog,
@@ -1218,6 +1313,10 @@ impl App {
         }
         if matches!(self.dialog, Some(Dialog::Message { .. })) {
             self.pending_quit_after_save = false;
+            return;
+        }
+        if self.pending_manual_save.is_some() {
+            self.set_status("Saving song before closing...");
             return;
         }
         if !self.module_modified() {

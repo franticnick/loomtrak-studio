@@ -4603,7 +4603,7 @@ fn draw_grid_acid(
                             ui.ctx().data_mut(|d| {
                                 d.insert_temp(
                                     note_drag_id,
-                                    (start_y, start_note, start_note, eng.module.clone()),
+                                    (start_y, start_note, start_note, std::sync::Arc::new(eng.module.clone())),
                                 );
                             });
                             app.grid.row = step;
@@ -4612,7 +4612,7 @@ fn draw_grid_acid(
                             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                 if let Some((start_y, start_note, _, before_mod)) = ui
                                     .ctx()
-                                    .data(|d| d.get_temp::<(f32, u8, u8, Module)>(note_drag_id))
+                                    .data(|d| d.get_temp::<(f32, u8, u8, std::sync::Arc<crate::model::Module>)>(note_drag_id))
                                 {
                                     app.grid_acid_set_note(step, start_note, false);
                                     ui.ctx().data_mut(|d| {
@@ -4625,7 +4625,7 @@ fn draw_grid_acid(
                                 }
                             } else if let Some((start_y, start_note, last_note, before_mod)) = ui
                                 .ctx()
-                                .data(|d| d.get_temp::<(f32, u8, u8, Module)>(note_drag_id))
+                                .data(|d| d.get_temp::<(f32, u8, u8, std::sync::Arc<crate::model::Module>)>(note_drag_id))
                             {
                                 if let Some(pos) = resp.interact_pointer_pos() {
                                     let delta =
@@ -4646,10 +4646,10 @@ fn draw_grid_acid(
                         } else if valid && resp.drag_stopped() {
                             if let Some((_, start_note, last_note, before_mod)) = ui
                                 .ctx()
-                                .data_mut(|d| d.remove_temp::<(f32, u8, u8, Module)>(note_drag_id))
+                                .data_mut(|d| d.remove_temp::<(f32, u8, u8, std::sync::Arc<crate::model::Module>)>(note_drag_id))
                             {
                                 if last_note != start_note {
-                                    app.record_module_undo_labeled(before_mod, "acid pitch");
+                                    app.record_module_undo_labeled((*before_mod).clone(), "acid pitch");
                                     dirty = true;
                                 }
                             }

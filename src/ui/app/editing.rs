@@ -1540,12 +1540,6 @@ impl App {
         }
     }
 
-    /// Step the pattern channel viewport by `delta` slots.
-    pub fn scroll_pattern_channels(&mut self, delta: i32) {
-        let target = (self.scroll_channel as i32 + delta).max(0) as usize;
-        self.set_pattern_channel_scroll(target);
-    }
-
     pub fn ensure_cursor_visible(&mut self) {
         let pattern_screen = self.screen == Screen::Pattern;
         let (lanes, chrome) = {

@@ -115,6 +115,18 @@ fn load_window_icon() -> Option<egui::IconData> {
     })
 }
 
+/// Whether the audio thread should publish the visualizer ring buffers this
+/// frame: while a scope-bearing screen, the deck spectrum, or the floating VIS
+/// dialog is visible.
+fn vis_telemetry_needed(screen: Screen, deck_spectrum: bool, vis_dialog_open: bool) -> bool {
+    vis_dialog_open
+        || deck_spectrum
+        || matches!(
+            screen,
+            Screen::Visualizer | Screen::Pattern | Screen::Arranger
+        )
+}
+
 struct LoomTrakStudioShell {
     app: App,
     mute_midi: bool,
@@ -323,7 +335,7 @@ impl LoomTrakStudioShell {
             || midi_rescan_handled
     }
 
-    fn sync_shadow(&mut self, force: bool) {
+    fn sync_shadow(&mut self, ctx: &egui::Context, force: bool) {
         if force {
             let mut eng = self.app.lock();
             eng.publish_telemetry();
@@ -334,10 +346,16 @@ impl LoomTrakStudioShell {
             }
         }
         if let Some(rx) = self.telemetry_rx.as_mut() {
-            let vis_needed = matches!(
-                self.app.screen,
-                Screen::Visualizer | Screen::Pattern | Screen::Arranger
-            ) || self.app.deck_spectrum;
+            // The Visualizer Lab is normally shown as a floating dialog over
+            // the current screen, so the active screen alone is not enough to
+            // know whether the scope/spectrum ring buffers are being watched.
+            let vis_dialog_open = self.app.dialog.is_none()
+                && self.app.help.overlay.is_none()
+                && ctx
+                    .data(|d| d.get_temp::<bool>(egui::Id::new(super::dialogs::VIS_DIALOG_OPEN_ID)))
+                    .unwrap_or(false);
+            let vis_needed =
+                vis_telemetry_needed(self.app.screen, self.app.deck_spectrum, vis_dialog_open);
             rx.set_vis_wanted(vis_needed);
             rx.apply_to(&mut self.render_eng);
         }
@@ -539,13 +557,16 @@ impl eframe::App for LoomTrakStudioShell {
         } else {
             self.app.handle_keys(&keys, shift, ctrl);
         }
-        self.sync_shadow(rt_changed || had_drop || had_text || !keys.is_empty() || scrolled);
+        self.sync_shadow(
+            ctx,
+            rt_changed || had_drop || had_text || !keys.is_empty() || scrolled,
+        );
         self.app.update_visuals_from(&self.render_eng);
         self.app.hover_hint = None;
         self.app.hover_action = None;
         let ui_mutated = super::shell::draw_native_shell(ctx, &mut self.app, &self.render_eng);
         if ui_mutated {
-            self.sync_shadow(true);
+            self.sync_shadow(ctx, true);
         }
         if self.app.quit && !self.allow_close {
             self.allow_close = true;
@@ -625,4 +646,33 @@ pub fn run_eframe(app: App, mute_midi: bool, default_window: (f32, f32)) -> Resu
         }),
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vis_telemetry_stays_enabled_while_vis_dialog_is_open() {
+        // Regression: the VIS dialog overlays whichever screen is active, so
+        // screens without scopes (Instrument, Grid, …) must still publish the
+        // visualizer ring buffers while the dialog is open.
+        for screen in [
+            Screen::Instrument,
+            Screen::Sample,
+            Screen::Orders,
+            Screen::Grid,
+            Screen::Jam,
+            Screen::Export,
+            Screen::Help,
+            Screen::Tutorial,
+        ] {
+            assert!(!vis_telemetry_needed(screen, false, false));
+            assert!(vis_telemetry_needed(screen, false, true));
+        }
+        assert!(vis_telemetry_needed(Screen::Pattern, false, false));
+        assert!(vis_telemetry_needed(Screen::Arranger, false, false));
+        assert!(vis_telemetry_needed(Screen::Visualizer, false, false));
+        assert!(vis_telemetry_needed(Screen::Grid, true, false));
+    }
 }

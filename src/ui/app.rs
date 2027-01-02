@@ -80,7 +80,6 @@ pub struct App {
     pub engine: Arc<Mutex<Engine>>,
     pub screen: Screen,
     pub dialog: Option<Dialog>,
-    pub hotspots: Vec<Hotspot>,
     pub quit: bool,
     /// Set while a close-save flow is waiting on the Save/Overwrite dialog.
     pub pending_quit_after_save: bool,
@@ -137,7 +136,6 @@ pub struct App {
     pub scale_menu_scroll: usize,
     pub selected_instrument: u16,
     pub selected_sample: usize,
-    pub inst_list_scroll: usize,
     // GRID screen
     pub grid: GridState,
     /// First channel shown in the sidebar mixer panel (page of 10).
@@ -154,7 +152,6 @@ pub struct App {
 
     // Sidebar mixer fader drag (master or a channel), scrollbars and channel bar
     pub mixer_drag: Option<MixerTarget>,
-    pub scroll_drag: Option<ScrollDrag>,
     pub pat_ch_drag: Option<i32>,
     /// Active horizontal thumb drag in the deck ORDER lane matrix.
     pub deck_ch_drag: Option<i32>,
@@ -163,14 +160,12 @@ pub struct App {
     /// Active vertical drag on a Loom3 rotary knob: `(control_idx, start_y, start_val)`.
     pub acid_knob_drag: Option<(usize, i32, i32)>,
     /// Active vertical drag on a Master FX Rack knob: `(knob_idx, start_y, start_val, undo_before)`.
-    pub master_fx_knob_drag: Option<(usize, i32, i32, Option<Module>)>,
     /// Slice sensitivity knob drag: `(start_y, start_sensitivity)`.
     pub slice_sensitivity_drag: Option<(i32, f32)>,
     /// Active Slice dialog slice audition (single slice or full sequence).
     pub slice_preview: Option<SlicePreviewState>,
     /// Active vertical drag on a Routing CHANNELS knob:
     /// `(channel, field, start_y, start_value, undo_before)`.
-    pub routing_knob_drag: Option<(usize, usize, i32, i32, Module)>,
     /// Currently selected Master FX knob (Left/Right, click, scroll) for MIDI learn.
     pub master_fx_selected: usize,
     /// Armed MIDI-learn target, captured by the next incoming CC.
@@ -262,6 +257,9 @@ pub struct App {
     /// Decode module loads and audio imports on worker threads (interactive
     /// runs). Off in tests and headless runs, where results are synchronous.
     pub async_io: bool,
+    pub pending_manual_save: Option<PendingManualSave>,
+    pub mix_analysis_job: Option<MixAnalysisJob>,
+    pub pending_sample_slot_import: Option<PendingSampleSlotImport>,
     pending_load: Option<PendingModuleLoad>,
     pending_audio_import: Option<PendingAudioImport>,
     /// Autosave of unsaved work for crash recovery (`None` in screenshots
@@ -375,7 +373,6 @@ impl App {
             engine,
             screen: Screen::Pattern,
             dialog: None,
-            hotspots: Vec::new(),
             quit: false,
             pending_quit_after_save: false,
             mouse_ctrl: false,
@@ -409,7 +406,6 @@ impl App {
             scale_menu_scroll: 0,
             selected_instrument: 1,
             selected_sample: 0,
-            inst_list_scroll: 0,
             grid: GridState::default(),
             ch_page: 0,
             mixer_mode: MixerMode::Volume,
@@ -417,16 +413,13 @@ impl App {
             sample: SampleEditorState::default(),
             drag: DragState::None,
             mixer_drag: None,
-            scroll_drag: None,
             pat_ch_drag: None,
             deck_ch_drag: None,
             fx_assist_last_def: None,
             fx_drag: None,
             acid_knob_drag: None,
-            master_fx_knob_drag: None,
             slice_sensitivity_drag: None,
             slice_preview: None,
-            routing_knob_drag: None,
             master_fx_selected: 0,
             midi_learn: None,
             fx_assist_auto_preview: true,
@@ -470,6 +463,9 @@ impl App {
             pending_drop_audio: None,
             bookmarks: Vec::new(),
             async_io: false,
+            pending_manual_save: None,
+            mix_analysis_job: None,
+            pending_sample_slot_import: None,
             pending_load: None,
             pending_audio_import: None,
             autosave_path: None,

@@ -7,7 +7,7 @@
 //! that dies (device unplugged, backend error) is rebuilt automatically with
 //! backoff; until it is back, the UI's silent clock keeps playback moving.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -96,13 +96,63 @@ fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
     )
 }
 
-#[derive(Default)]
 struct HealthInner {
     failed: AtomicBool,
     error: Mutex<Option<String>>,
+    started: Instant,
+    last_beat_ms: AtomicU64,
+}
+
+impl Default for HealthInner {
+    fn default() -> Self {
+        Self {
+            failed: AtomicBool::new(false),
+            error: Mutex::new(None),
+            started: Instant::now(),
+            last_beat_ms: AtomicU64::new(0),
+        }
+    }
 }
 
 impl StreamHealth {
+    fn note_callback(&self) {
+        let ms = self.0.started.elapsed().as_millis() as u64;
+        self.0.last_beat_ms.store(ms, Ordering::Relaxed);
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.0.started.elapsed().as_millis() as u64
+    }
+
+    fn last_beat_ms(&self) -> u64 {
+        self.0.last_beat_ms.load(Ordering::Relaxed)
+    }
+
+    /// A stream whose CPAL thread stops invoking the data callback without a
+    /// fatal error (e.g. an ALSA poll stall or unrecovered Xrun loop) never
+    /// calls `fail()`, so `is_live()` alone cannot detect it. Returns `true`
+    /// when callbacks have stopped for >2 s (or never started within 4 s of
+    /// opening), after which `poll` drops the stream and the UI silent clock
+    /// takes over while retries back off.
+    fn is_stalled(&self) -> bool {
+        if self.0.failed.load(Ordering::Acquire) {
+            return false;
+        }
+        self.is_stalled_at(self.now_ms())
+    }
+
+    fn is_stalled_at(&self, now_ms: u64) -> bool {
+        if self.0.failed.load(Ordering::Acquire) {
+            return false;
+        }
+        let beat = self.last_beat_ms();
+        if beat > 0 {
+            now_ms.saturating_sub(beat) > 2_000
+        } else {
+            now_ms > 4_000
+        }
+    }
+
     fn fail(&self, reason: &str) {
         if let Ok(mut error) = self.0.error.lock() {
             // The first report is the cause; later ones add nothing.
@@ -252,21 +302,45 @@ impl Audio {
             return pending;
         }
         if self.stream.is_some() {
-            if let Some(reason) = self.health.take_error() {
-                // Drop the dead stream and fall back to the silent clock.
+            let reason = self.health.take_error().or_else(|| {
+                if self.health.is_stalled() {
+                    Some("audio stream stopped delivering callbacks (device stalled)".to_string())
+                } else {
+                    None
+                }
+            });
+            if let Some(reason) = reason {
+                // Escalating backoff: a device that keeps opening and failing
+                // at runtime (or stalls repeatedly) retries at 1→2→4→8→15 s
+                // instead of hammering every second forever. Backoff resets
+                // once a stream stays healthy for 10 s (below).
+                let idx = (self.retries as usize).min(RETRY_DELAYS.len() - 1);
+                self.retry_at = Some(Instant::now() + RETRY_DELAYS[idx]);
+                self.retries = self.retries.saturating_add(1);
+                if self.retries as usize >= RETRY_DELAYS.len() {
+                    // Re-try alternate configs next cycle once short delays run out.
+                    self.probed.clear();
+                }
                 self.stream = None;
                 self.info = None;
-                self.retries = 0;
-                self.retry_at = Some(Instant::now() + RETRY_DELAYS[0]);
                 self.last_error = Some(reason.clone());
                 return Some(AudioEvent::Lost(reason));
+            }
+            // Reset backoff after 10 s of healthy callback delivery.
+            let now_ms = self.health.now_ms();
+            let beat_ms = self.health.last_beat_ms();
+            if self.retries > 0
+                && now_ms > 10_000
+                && beat_ms > 0
+                && now_ms.saturating_sub(beat_ms) < 1_000
+            {
+                self.retries = 0;
             }
             return pending;
         }
         if self.retry_at.is_some_and(|at| Instant::now() >= at) {
             match self.reopen() {
                 Ok(info) => {
-                    self.retries = 0;
                     self.retry_at = None;
                     self.last_error = None;
                     return Some(AudioEvent::Recovered(info.label()));
@@ -311,7 +385,9 @@ impl Audio {
         self.info = Some(info);
         self.device = device;
         self.last_error = None;
+        self.retries = 0;
         self.retry_at = None;
+        self.set_handoff_mute(false);
         self.event = Some(AudioEvent::Recovered(label.clone()));
         Ok(label)
     }
@@ -325,13 +401,19 @@ impl Audio {
             return Err("audio output is muted".into());
         }
         let frames = frames.filter(|&frames| frames > 0);
-        let (stream, health, info) = Self::open(
+        let opened = Self::open(
             &self.engine,
             self.device.as_deref(),
             frames,
             &mut self.probed,
-        )
-        .map_err(|e| e.to_string())?;
+        );
+        let (stream, health, info) = match opened {
+            Ok(v) => v,
+            Err(e) => {
+                self.set_handoff_mute(false);
+                return Err(e.to_string());
+            }
+        };
         let message = match info.buffer_frames {
             Some(actual) => format!("{} ({actual} frames)", info.label()),
             None => format!("{} (device default buffer)", info.label()),
@@ -342,14 +424,17 @@ impl Audio {
         self.buffer_pref = frames;
         self.last_error = None;
         self.retry_at = None;
+        self.set_handoff_mute(false);
         Ok(message)
     }
 
-    /// Try the current device again now, ignoring the retry delay.
+    /// Try the current device again now, ignoring the retry delay and the
+    /// configuration-probe cache.
     pub fn retry_now(&mut self) -> Result<String, String> {
         if self.muted {
             return Err("audio output is muted".into());
         }
+        self.probed.clear();
         match self.reopen() {
             Ok(info) => {
                 self.retries = 0;
@@ -387,6 +472,7 @@ impl Audio {
         let (stream, health, info) = match opened {
             Ok(opened) => opened,
             Err(e) => {
+                self.set_handoff_mute(false);
                 self.last_error = Some(e.to_string());
                 return Err(e);
             }
@@ -394,7 +480,13 @@ impl Audio {
         self.stream = Some(stream);
         self.health = health;
         self.info = Some(info.clone());
+        self.set_handoff_mute(false);
         Ok(info)
+    }
+
+    fn set_handoff_mute(&self, on: bool) {
+        let mut eng = self.engine.lock().unwrap_or_else(|p| p.into_inner());
+        eng.handoff_mute = on;
     }
 
     fn open(
@@ -421,7 +513,13 @@ impl Audio {
             }
         }
         if probed.iter().any(|p| p == &probe_key) {
-            return Err(OpenError::Config(failures.join("; ")));
+            let reason = if failures.is_empty() {
+                "default configuration failed and alternate configurations were skipped (already probed)"
+                    .to_string()
+            } else {
+                failures.join("; ")
+            };
+            return Err(OpenError::Config(reason));
         }
         probed.push(probe_key);
 
@@ -544,12 +642,19 @@ fn try_supported(
     for config in &configs {
         match build_stream(device, config, format, channels as usize, engine, &health) {
             Ok(stream) => {
+                {
+                    // Mute output while both old and new streams briefly run
+                    // during handoff so neither pulls live song ticks from the
+                    // engine at an inconsistent mix rate.
+                    let mut eng = engine.lock().unwrap_or_else(|p| p.into_inner());
+                    eng.handoff_mute = true;
+                    eng.set_mix_rate(sample_rate);
+                }
                 if let Err(e) = stream.play() {
+                    let mut eng = engine.lock().unwrap_or_else(|p| p.into_inner());
+                    eng.handoff_mute = false;
                     last_err = Some(format!("failed to start audio stream: {e}"));
                     continue;
-                }
-                if let Ok(mut eng) = engine.lock() {
-                    eng.set_mix_rate(sample_rate);
                 }
                 let buffer_frames = match config.buffer_size {
                     BufferSize::Fixed(frames) => Some(frames),
@@ -616,11 +721,15 @@ fn build_typed<T: OutputSample>(
 ) -> Result<Stream, String> {
     let engine = Arc::clone(engine);
     let error_health = health.clone();
+    let cb_health = health.clone();
     let mut temp: Vec<f32> = Vec::with_capacity(16384);
     device
         .build_output_stream(
             *config,
-            move |data: &mut [T], _| fill_stream(data, channels, &engine, &mut temp),
+            move |data: &mut [T], _| {
+                cb_health.note_callback();
+                fill_stream(data, channels, &engine, &mut temp);
+            },
             move |err| {
                 if is_fatal_stream_error(err.kind()) {
                     error_health.fail(&err.to_string());
@@ -670,13 +779,17 @@ fn render_stereo(engine: &Arc<Mutex<Engine>>, frames: usize, temp: &mut Vec<f32>
         temp.resize(need, 0.0);
     }
     let buf = &mut temp[..need];
-    match engine.lock() {
-        Ok(mut eng) => {
-            let started = Instant::now();
-            eng.render(buf);
-            eng.note_render_time(started.elapsed(), frames);
-        }
-        Err(_) => buf.fill(0.0),
+    // Recover a poisoned engine mutex (a panicked UI/render thread must not
+    // silence audio forever — the UI's App::lock() also recovers poison), and
+    // never let a render panic unwind across the CPAL C callback boundary.
+    let mut eng = engine.lock().unwrap_or_else(|p| p.into_inner());
+    let started = Instant::now();
+    let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        eng.render(buf);
+        eng.note_render_time(started.elapsed(), frames);
+    }));
+    if rendered.is_err() {
+        buf.fill(0.0);
     }
 }
 
@@ -953,5 +1066,55 @@ mod tests {
                 audio.last_error()
             );
         }
+    }
+
+    #[test]
+    fn stream_health_stall_thresholds_are_deterministic() {
+        let h = StreamHealth::default();
+        assert!(!h.is_stalled_at(3_000));
+        assert!(
+            h.is_stalled_at(4_001),
+            "no callback within 4 s is a startup stall"
+        );
+
+        // Simulate a stream that started delivering callbacks at t=200 ms.
+        h.0.last_beat_ms.store(200, Ordering::Relaxed);
+        assert!(!h.is_stalled_at(2_200), "2.0 s gap is within tolerance");
+        assert!(h.is_stalled_at(2_201), ">2 s without callbacks is a stall");
+
+        h.fail("device lost");
+        assert!(
+            !h.is_stalled_at(99_999),
+            "failed streams handled via take_error"
+        );
+    }
+
+    #[test]
+    fn render_stereo_recovers_poisoned_engine_mutex() {
+        let eng = Arc::new(Mutex::new(Engine::new(
+            crate::demo::build_demo_song(),
+            44100,
+        )));
+        // Lock, start playback, and panic while holding the guard to poison Mutex<Engine>.
+        let poisoner = {
+            let eng = Arc::clone(&eng);
+            std::thread::spawn(move || {
+                let mut guard = eng.lock().unwrap();
+                guard.play_song(0, 0);
+                panic!("intentional test poison");
+            })
+        };
+        assert!(poisoner.join().is_err());
+        assert!(
+            eng.lock().is_err(),
+            "engine mutex must be poisoned for this test"
+        );
+
+        let mut temp = vec![0.0f32; 2 * 8192];
+        render_stereo(&eng, 8192, &mut temp);
+        assert!(
+            temp.iter().any(|v| v.abs() > 1e-4),
+            "audio must keep rendering from a poisoned engine mutex instead of going permanently silent"
+        );
     }
 }

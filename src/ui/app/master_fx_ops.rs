@@ -9,13 +9,11 @@ impl App {
             Action::MasterFxLearnMidi => self.master_fx_arm_learn(),
             Action::MasterFxClearMidi => self.master_fx_clear_midi(),
             Action::OpenMasterFx => {
-                self.master_fx_knob_drag = None;
                 self.midi_learn = None;
                 self.dialog = Some(Dialog::MasterFx);
                 self.set_status("Master FX Rack - drag knobs or scroll wheel, Space play/pause");
             }
             Action::MasterFxClose => {
-                self.master_fx_knob_drag = None;
                 self.midi_learn = None;
                 self.dialog = None;
             }

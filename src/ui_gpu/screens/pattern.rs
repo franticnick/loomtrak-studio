@@ -92,14 +92,14 @@ const PAT_GHOST_DRAG_ID: &str = "lt_pat_ghost_auto_drag";
 
 #[derive(Clone)]
 struct GhostAutoDrag {
-    before: Module,
+    before: std::sync::Arc<Module>,
     changed: bool,
 }
 
 impl Default for GhostAutoDrag {
     fn default() -> Self {
         Self {
-            before: Module::new(1),
+            before: std::sync::Arc::new(Module::new(1)),
             changed: false,
         }
     }
@@ -486,8 +486,8 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
     let now = ctx.input(|i| i.time);
     let seed =
         ((now * 1000.0) as u64 ^ (app.pattern.cursor_row as u64).wrapping_mul(2654435761)) & 0xFFFF;
-    let (pat_idx, before_pat, new_pat, changed_cells, msg) = {
-        let mut eng = app.lock();
+    let (pat_idx, before_pat, changed_cells, msg) = {
+        let eng = app.lock();
         let pat_idx = app.current_pattern_index(&eng.module);
         let Some(before_pat) = eng.module.pattern_at(pat_idx).cloned() else {
             return false;
@@ -511,6 +511,9 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
                 app.cursor_channel,
             )
         };
+        let ch_n = eng.module.channels;
+        let module_snap = eng.module.clone();
+        drop(eng);
         let channels: Vec<Json> = (c0..=c1).map(|c| Json::int(c as i64)).collect();
         let args = match kind {
             "humanize" => Json::obj(vec![
@@ -547,9 +550,11 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
                 ("steps", Json::int(if seed % 2 == 0 { 1 } else { -1 })),
             ]),
         };
-        let mut session = crate::agent_api::AgentSession::new(eng.module.clone());
-        let res = session.call_tool("transform_pattern", &args);
-        let Ok(_) = res else {
+        let mut session = crate::agent_api::AgentSession::new(module_snap);
+        let res = crate::catch_worker("Studio dice transform", || {
+            session.call_tool("transform_pattern", &args)
+        });
+        let Ok(Ok(_)) = res else {
             return false;
         };
         let Some(after_pat) = session.module.patterns.get(pat_idx).cloned() else {
@@ -557,10 +562,8 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
         };
         let mut changed_cells = Vec::new();
         for r in r0..=r1.min(before_pat.rows.saturating_sub(1)) {
-            for ch in c0..=c1.min(eng.module.channels.saturating_sub(1)) {
-                if before_pat.get(r, ch, eng.module.channels)
-                    != after_pat.get(r, ch, eng.module.channels)
-                {
+            for ch in c0..=c1.min(ch_n.saturating_sub(1)) {
+                if before_pat.get(r, ch, ch_n) != after_pat.get(r, ch, ch_n) {
                     changed_cells.push((r, ch));
                 }
             }
@@ -568,10 +571,13 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
         if changed_cells.is_empty() {
             return false;
         }
-        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            *p = after_pat.clone();
+        {
+            let mut eng = app.lock();
+            if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                *p = after_pat;
+            }
+            eng.module.modified = true;
         }
-        eng.module.modified = true;
         let label = match kind {
             "humanize" => "Humanized",
             "groove" => "Grooved",
@@ -581,9 +587,8 @@ fn apply_studio_dice(ctx: &egui::Context, app: &mut App, kind: &str) -> bool {
             "Dice {label} {} cell(s) (Ctrl+Z to undo)",
             changed_cells.len()
         );
-        (pat_idx, before_pat, after_pat, changed_cells, msg)
+        (pat_idx, before_pat, changed_cells, msg)
     };
-    let _ = new_pat;
     app.push_undo_labeled(pat_idx, &before_pat, "studio dice");
     app.set_status(msg);
     if !app.reduced_motion {
@@ -3000,7 +3005,7 @@ fn draw_pattern_grid(
                             d.insert_temp(
                                 ghost_drag_id,
                                 GhostAutoDrag {
-                                    before: eng.module.clone(),
+                                    before: std::sync::Arc::new(eng.module.clone()),
                                     changed: false,
                                 },
                             );
@@ -3019,7 +3024,10 @@ fn draw_pattern_grid(
                             .data_mut(|d| d.remove_temp::<GhostAutoDrag>(ghost_drag_id))
                         {
                             if gd.changed {
-                                app.record_module_undo_labeled(gd.before, "nudge automation point");
+                                app.record_module_undo_labeled(
+                                    (*gd.before).clone(),
+                                    "nudge automation point",
+                                );
                                 dirty = true;
                             }
                         }

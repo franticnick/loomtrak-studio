@@ -179,7 +179,6 @@ impl App {
             Dialog::Routing(_) => self.handle_routing_key(key, shift, ctrl),
             Dialog::MasterFx => match key {
                 Key::Escape => {
-                    self.master_fx_knob_drag = None;
                     if self.midi_learn.take().is_some() {
                         self.set_status("MIDI learn cancelled");
                     } else {

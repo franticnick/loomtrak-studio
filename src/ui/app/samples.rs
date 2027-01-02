@@ -247,7 +247,7 @@ impl App {
     }
 
     pub fn env_toggle_flag(&mut self, kind: EnvKind, flag: u8) {
-        let ins_idx = (self.selected_instrument - 1) as usize;
+        let ins_idx = self.selected_instrument.saturating_sub(1) as usize;
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         let before = eng.module.clone();
@@ -1183,6 +1183,10 @@ impl App {
     }
 
     pub fn import_sample_from(&mut self, path: PathBuf) {
+        if self.async_io {
+            self.start_async_sample_slot_import(path);
+            return;
+        }
         let audio = match audiofile::load_audio_file(&path) {
             Ok(a) => a,
             Err(e) => {
@@ -1196,11 +1200,100 @@ impl App {
         };
         let stem = path
             .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Sample".into());
         let new_sample = audiofile::audio_to_sample(&audio, &stem);
+        let ins_idx = self.selected_instrument.saturating_sub(1) as usize;
+        self.apply_imported_sample_to_slot(ins_idx, path, stem, new_sample);
+    }
+
+    fn start_async_sample_slot_import(&mut self, path: PathBuf) {
+        if self.pending_sample_slot_import.is_some() {
+            self.set_status("A sample import is already in progress...");
+            return;
+        }
+        let ins_idx = self.selected_instrument.saturating_sub(1) as usize;
+        // Reject full/missing instrument slots immediately without decoding.
+        {
+            let arc = std::sync::Arc::clone(&self.engine);
+            let eng = arc.lock().unwrap_or_else(|p| p.into_inner());
+            let can_add = eng
+                .module
+                .instruments
+                .get(ins_idx)
+                .map(|i| i.samples.len() < MAX_SAMPLES_PER_INSTRUMENT)
+                .unwrap_or(false);
+            if !can_add {
+                self.dialog = Some(Dialog::Message {
+                    title: "Import failed".into(),
+                    lines: vec!["This instrument already has the maximum of 16 samples.".into()],
+                    error: true,
+                });
+                return;
+            }
+        }
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Sample".into());
+        let worker_stem = stem.clone();
+        let worker_path = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = crate::catch_worker("Sample decode worker", || {
+                audiofile::load_audio_file(&worker_path)
+            })
+            .and_then(|inner| inner.map_err(|e| format!("{}: {e}", worker_path.display())))
+            .map(|audio| audiofile::audio_to_sample(&audio, &worker_stem));
+            let _ = tx.send(res);
+        });
+        self.pending_sample_slot_import = Some(PendingSampleSlotImport {
+            ins_idx,
+            stem,
+            path: path.clone(),
+            rx,
+        });
+        self.set_status(format!("Importing sample {}...", path.display()));
+    }
+
+    pub fn poll_sample_slot_import(&mut self) -> bool {
+        let Some(job) = self.pending_sample_slot_import.as_ref() else {
+            return false;
+        };
+        let res = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("sample decode worker stopped unexpectedly".into())
+            }
+        };
+        let Some(job) = self.pending_sample_slot_import.take() else {
+            return false;
+        };
+        match res {
+            Ok(sample) => {
+                self.apply_imported_sample_to_slot(job.ins_idx, job.path, job.stem, sample);
+                true
+            }
+            Err(e) => {
+                self.dialog = Some(Dialog::Message {
+                    title: "Import failed".into(),
+                    lines: wrap_text(&e, 62),
+                    error: true,
+                });
+                true
+            }
+        }
+    }
+
+    fn apply_imported_sample_to_slot(
+        &mut self,
+        ins_idx: usize,
+        path: PathBuf,
+        stem: String,
+        new_sample: crate::model::Sample,
+    ) {
         let frames = new_sample.frames();
-        let ins_idx = (self.selected_instrument - 1) as usize;
         let mut failed = false;
         let mut idx_out = 0usize;
         let mut before: Option<Module> = None;
@@ -1349,7 +1442,6 @@ impl App {
         self.instrument_multi.clear();
         self.selected_instrument = 1;
         self.selected_sample = 0;
-        self.inst_list_scroll = 0;
         self.sample.wave_sel = None;
         self.instrument.env_point_sel = None;
         self.instrument.env_edit = EnvKind::Vol;
@@ -1362,7 +1454,7 @@ impl App {
     }
 
     pub fn delete_selected_sample(&mut self) {
-        let ins_idx = (self.selected_instrument - 1) as usize;
+        let ins_idx = self.selected_instrument.saturating_sub(1) as usize;
         let smp_idx = self.selected_sample;
         let mut before = None;
         let mut changed = false;

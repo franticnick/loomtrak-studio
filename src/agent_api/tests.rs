@@ -962,3 +962,137 @@ fn instrument_hex_label_and_parse_cover_slot_255() {
     );
     assert_eq!(parse_instrument_slot(&Json::parse("256").unwrap()), None);
 }
+
+#[test]
+fn set_song_meta_and_patch_keep_mixer_state_synchronized() {
+    let mut s = AgentSession::from_new_song(4);
+    s.call_tool("set_song_meta", &Json::parse(r#"{"channels":16}"#).unwrap())
+        .expect("grow to 16 channels");
+    let state = s
+        .call_tool("get_mixer_state", &Json::obj(vec![]))
+        .expect("get_mixer_state after growing channels must not panic");
+    let chs = state.get("channels").and_then(Json::as_array).unwrap();
+    assert_eq!(chs.len(), 16);
+    assert_eq!(chs[15].get("volume").and_then(Json::as_i64), Some(100));
+
+    // Shrink back down too.
+    s.call_tool("set_song_meta", &Json::parse(r#"{"channels":4}"#).unwrap())
+        .unwrap();
+    let state = s.call_tool("get_mixer_state", &Json::obj(vec![])).unwrap();
+    assert_eq!(
+        state
+            .get("channels")
+            .and_then(Json::as_array)
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // Inside apply_song_patch sequential ops see fresh mixer state as well.
+    let patch = Json::parse(
+        r#"{"ops":[{"tool":"set_song_meta","arguments":{"channels":24}},{"tool":"get_mixer_state","arguments":{}}]}"#,
+    )
+    .unwrap();
+    let out = s.call_tool("apply_song_patch", &patch).expect("patch ok");
+    let results = out.get("results").and_then(Json::as_array).unwrap();
+    assert_eq!(results[1].get("ok").and_then(Json::as_bool), Some(true));
+    let mstate = results[1]
+        .get("result")
+        .and_then(|r| r.get("channels"))
+        .and_then(Json::as_array)
+        .unwrap();
+    assert_eq!(mstate.len(), 24);
+}
+
+#[test]
+fn agent_channel_arguments_have_safety_ceiling() {
+    let mut s = AgentSession::from_new_song(4);
+    for ch in [1, 1_000_000_000, 50_000_000] {
+        let args = Json::obj(vec![("channels", Json::int(ch))]);
+        assert!(s.call_tool("new_song", &args).is_err(), "new_song {ch}");
+        assert!(
+            s.call_tool("set_song_meta", &args).is_err(),
+            "set_song_meta {ch}"
+        );
+        assert_eq!(
+            s.module.channels, 4,
+            "failed call must not change channel count"
+        );
+    }
+    assert!(s
+        .call_tool(
+            "create_starter",
+            &Json::parse(r#"{"channels":99999999}"#).unwrap()
+        )
+        .is_err());
+
+    // Legitimately wide songs above the old 32-channel cap still work.
+    s.call_tool("new_song", &Json::parse(r#"{"channels":128}"#).unwrap())
+        .unwrap();
+    assert_eq!(s.module.channels, 128);
+    s.call_tool(
+        "set_song_meta",
+        &Json::obj(vec![(
+            "channels",
+            Json::int(crate::model::MAX_CHANNELS as i64),
+        )]),
+    )
+    .unwrap();
+    assert_eq!(s.module.channels, crate::model::MAX_CHANNELS);
+}
+
+#[test]
+fn apply_song_patch_rejects_file_writing_tools_even_dry_run() {
+    let dir = std::env::temp_dir().join(format!("loomtrak_patch_gate_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = AgentSession::from_new_song(4);
+
+    for tool in crate::agent_api::FILE_WRITE_TOOLS {
+        let target = dir.join(if *tool == "save_song" {
+            "out.ltstudio".to_string()
+        } else {
+            "out.wav".to_string()
+        });
+        for dry_run in [true, false] {
+            for stop_on_error in [true, false] {
+                let args = Json::obj(vec![
+                    ("tool", Json::str(*tool)),
+                    (
+                        "arguments",
+                        Json::obj(vec![
+                            ("path", Json::str(target.to_string_lossy().to_string())),
+                            (
+                                "dir",
+                                Json::str(dir.join("sub").to_string_lossy().to_string()),
+                            ),
+                        ]),
+                    ),
+                ]);
+                let patch = Json::obj(vec![
+                    ("ops", Json::Array(vec![args])),
+                    ("dry_run", Json::Bool(dry_run)),
+                    ("stop_on_error", Json::Bool(stop_on_error)),
+                ]);
+                let res = s.call_tool("apply_song_patch", &patch);
+                assert!(
+                    res.is_err(),
+                    "{tool} inside apply_song_patch (dry_run={dry_run}) must be rejected"
+                );
+                assert!(
+                    !target.exists(),
+                    "{tool} wrote {} unexpectedly",
+                    target.display()
+                );
+            }
+        }
+    }
+    assert!(!dir.join("sub").exists(), "no export dir may be created");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Ordinary in-memory ops still patch and commit normally.
+    let patch = Json::parse(r#"{"ops":[{"tool":"set_song_meta","arguments":{"name":"Patched"}}]}"#)
+        .unwrap();
+    assert!(s.call_tool("apply_song_patch", &patch).is_ok());
+    assert_eq!(s.module.name, "Patched");
+}

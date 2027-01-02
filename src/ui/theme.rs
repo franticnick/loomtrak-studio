@@ -1,14 +1,13 @@
 //! Built-in colour theme presets.
 //!
-//! Themes are original palette interpretations applied to the rendered frame
-//! as a 5-bit colour remap LUT. Preset names are neutral colour descriptors;
+//! Themes are original palette interpretations mapped onto the native GPU
+//! UI palette (`Palette` / `map_color`). Preset names are neutral colour descriptors;
 //! any resemblance to classic machines or trackers is stylistic only. LoomTrak Studio
 //! is independent and does not copy any logos, icons, fonts, artwork or UI
 //! layouts.
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Theme {
@@ -213,19 +212,6 @@ impl Theme {
             (role.sat * (0.35 + 0.65 * s.clamp(0.0, 1.0)) * dark).clamp(0.0, 1.0)
         };
         hsl_to_rgb(role.hue, out_s, out_l)
-    }
-
-    /// Remap every pixel of a rendered 0xRRGGBB frame into this theme.
-    pub fn apply_frame(self, px: &mut [u32]) {
-        if self == Theme::ClassicVga {
-            return;
-        }
-        let lut = lut_for(self);
-        for p in px.iter_mut() {
-            let c = *p & 0x00FF_FFFF;
-            let idx = (((c >> 19) & 0x1F) << 10) | (((c >> 11) & 0x1F) << 5) | ((c >> 3) & 0x1F);
-            *p = lut[idx as usize];
-        }
     }
 
     fn spec(self) -> Spec {
@@ -782,24 +768,6 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> u32 {
     let m = l - c * 0.5;
     let to_u8 = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
     (to_u8(r1) << 16) | (to_u8(g1) << 8) | to_u8(b1)
-}
-
-static LUTS: [OnceLock<Vec<u32>>; ALL_THEMES.len()] = [const { OnceLock::new() }; ALL_THEMES.len()];
-
-fn lut_for(theme: Theme) -> &'static [u32] {
-    LUTS[theme.index()].get_or_init(|| {
-        let mut lut = Vec::with_capacity(32768);
-        for idx in 0..32768u32 {
-            let r5 = (idx >> 10) & 31;
-            let g5 = (idx >> 5) & 31;
-            let b5 = idx & 31;
-            let r = (r5 << 3) | (r5 >> 2);
-            let g = (g5 << 3) | (g5 >> 2);
-            let b = (b5 << 3) | (b5 >> 2);
-            lut.push(theme.map_color((r << 16) | (g << 8) | b));
-        }
-        lut
-    })
 }
 
 /// Per-user config file holding the last selected theme preset.

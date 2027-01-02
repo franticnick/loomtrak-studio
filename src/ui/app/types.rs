@@ -867,21 +867,6 @@ pub enum Action {
     DialogOk,
 }
 
-#[derive(Clone, Debug)]
-pub struct Hotspot {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-    pub action: Action,
-}
-
-impl Hotspot {
-    pub fn hit(&self, x: i32, y: i32) -> bool {
-        rect_contains(self.x, self.y, self.w, self.h, x, y)
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileMode {
     OpenModule,
@@ -1025,15 +1010,6 @@ impl FileState {
             chars.remove(cur);
             self.filename = chars.into_iter().collect();
         }
-    }
-
-    /// Number of marked audio-file rows in the import browser.
-    pub fn import_selection_count(&self) -> usize {
-        self.entries
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| !e.is_dir && self.marked.get(*i).copied().unwrap_or(false))
-            .count()
     }
 }
 
@@ -1733,6 +1709,28 @@ pub struct MixAnalysisState {
     pub lines: Vec<String>,
 }
 
+/// In-flight background `.ltstudio` save (GUI interactive runs).
+pub struct PendingManualSave {
+    pub path: PathBuf,
+    pub serial: u64,
+    pub is_project: bool,
+    pub rx: std::sync::mpsc::Receiver<Result<(), String>>,
+}
+
+/// In-flight background single-slot sample decode (`import_sample_from`).
+pub struct PendingSampleSlotImport {
+    pub ins_idx: usize,
+    pub stem: String,
+    pub path: PathBuf,
+    pub rx: std::sync::mpsc::Receiver<Result<crate::model::Sample, String>>,
+}
+
+/// In-flight background Mix Analysis report computation.
+pub struct MixAnalysisJob {
+    pub tab: usize,
+    pub rx: std::sync::mpsc::Receiver<(String, Vec<String>)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SongListState {
     /// Sorted supported module/project files in the current song's folder.
@@ -1970,7 +1968,7 @@ pub(crate) fn module_memory_cost(module: &Module) -> usize {
     for g in &module.grids {
         bytes += std::mem::size_of::<GridDevice>()
             + g.name.len()
-            + g.columns.capacity()
+            + g.columns.capacity() * std::mem::size_of::<u16>()
             + g.notes.capacity();
     }
     for ins in &module.instruments {
@@ -1980,6 +1978,11 @@ pub(crate) fn module_memory_cost(module: &Module) -> usize {
         bytes += ins.samples.len() * std::mem::size_of::<Sample>();
         bytes += ins.samples.iter().map(|smp| smp.name.len()).sum::<usize>();
     }
+    bytes += module
+        .automation
+        .iter()
+        .map(|l| l.points.capacity() * std::mem::size_of::<crate::model::AutomationPoint>())
+        .sum::<usize>();
     bytes
 }
 
@@ -1988,6 +1991,8 @@ pub(crate) fn module_memory_cost(module: &Module) -> usize {
 pub struct ModuleSnapshot {
     pub module: Box<Module>,
     pub bytes: usize,
+    /// Unshared-cost upper bound of referenced sample PCM bytes (used for the fast budget check).
+    pub pcm_bytes: usize,
     /// Instrument/sample selection that was active when this state was
     /// captured, so undo/redo returns to where the edit happened (for example
     /// undoing Slice selects the source recording, not the removed slice slot).
@@ -2006,9 +2011,18 @@ impl ModuleSnapshot {
         selected_sample: usize,
     ) -> Self {
         let bytes = module_memory_cost(&module);
+        let mut pcm_bytes = 0usize;
+        for ins in &module.instruments {
+            for smp in &ins.samples {
+                if !smp.data.is_empty() {
+                    pcm_bytes += smp.data.heap_bytes();
+                }
+            }
+        }
         Self {
             module: Box::new(module),
             bytes,
+            pcm_bytes,
             selected_instrument,
             selected_sample,
         }
@@ -2126,27 +2140,7 @@ pub struct PatternSelectionFrame {
     pub transpose_up: (i32, i32, i32, i32),
 }
 
-impl PatternSelectionFrame {
-    /// If `(px, py)` is over one of the floating selection buttons, return
-    /// the action it triggers. `octave` is true when Shift is held: the
-    /// ▲/▼ transpose buttons then move by ±12 semitones instead of ±1.
-    /// Shared by click hit-testing so the buttons never fall through to a
-    /// pattern cell underneath.
-    pub fn button_at(&self, px: i32, py: i32, octave: bool) -> Option<Action> {
-        let inside =
-            |r: (i32, i32, i32, i32)| px >= r.0 && px < r.0 + r.2 && py >= r.1 && py < r.1 + r.3;
-        let step = if octave { 12 } else { 1 };
-        if inside(self.toggle) {
-            Some(Action::ToggleSelectionLoop)
-        } else if inside(self.transpose_down) {
-            Some(Action::SelectionTranspose(-step))
-        } else if inside(self.transpose_up) {
-            Some(Action::SelectionTranspose(step))
-        } else {
-            None
-        }
-    }
-}
+impl PatternSelectionFrame {}
 
 /// Copied GRID beat block: step data (on/off, note, velocity) stored
 /// row-major (`cells[step][col]`).
@@ -2267,27 +2261,4 @@ pub struct PreviewCursor {
 pub struct ArrangerSlotClip {
     pub primary: u16,
     pub lanes: Vec<LaneRef>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScrollTarget {
-    PatternRows,
-    FileList,
-    SongList,
-    OrdersMain,
-    ArrangerRows,
-    SidebarInstruments,
-    DeckOrders,
-    LanePicker,
-    SoundLabPresets,
-    RoutingChannels,
-    RecordDevices,
-    StarterLayer,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct ScrollDrag {
-    pub target: ScrollTarget,
-    /// Pointer offset from the thumb's top edge when the drag began.
-    pub grab: i32,
 }

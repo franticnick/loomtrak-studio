@@ -2,17 +2,21 @@
 //!
 //! Security model:
 //! - Binds strictly to `127.0.0.1:0` (never exposed on LAN/network).
-//! - Generates a per-session token stored in `<state_dir>/loomtrak-studio/live-mcp.json`
-//!   (mode `0600` on Unix) and rejects any request without a matching token.
-//! - Removes the discovery file cleanly on shutdown.
+//! - Generates a per-session 128-bit OS-CSPRNG token stored in
+//!   `<state_dir>/loomtrak-studio/live-mcp.json` (mode `0600` on Unix) and
+//!   rejects any request without a matching token.
+//! - Limits concurrent clients, request line length and pre-auth idle time, and
+//!   closes connections after malformed JSON or a failed token so neither local
+//!   processes nor blind cross-site POSTs can pipeline unlimited guesses.
+//! - Removes the discovery file cleanly on shutdown (only if still ours).
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 use std::thread;
@@ -26,12 +30,22 @@ use crate::json::Json;
 /// Heavy offline renders/exports can legitimately take much longer than the
 /// old 15-second cap.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+/// Maximum simultaneous client connections handled at once (local DoS guard).
+const MAX_BRIDGE_CLIENTS: usize = 32;
+/// Maximum bytes accepted on a single newline-delimited request line.
+const MAX_REQUEST_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Idle timeout before the first authenticated request arrives. Once
+/// authenticated, persistent idle MCP sessions stay open without timeout.
+const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct LiveMcpRequest {
     pub method: String,
     pub tool_name: Option<String>,
     pub arguments: Json,
     pub reply: Sender<Result<Json, String>>,
+    /// Set when the bridge gives up waiting (timeout) so the GUI skips queued
+    /// execution and discards late module commits for this request.
+    pub cancel: Arc<AtomicBool>,
 }
 
 pub struct McpBridgeHandle {
@@ -54,7 +68,7 @@ impl McpBridgeHandle {
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(p) = self.discovery_path.take() {
-            let _ = fs::remove_file(p);
+            remove_own_discovery(&p);
         }
     }
 
@@ -86,28 +100,93 @@ pub fn discovery_path() -> Option<PathBuf> {
     Some(crate::project::autosave_dir()?.join("live-mcp.json"))
 }
 
-fn generate_token() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let mut x: u64 = (nanos as u64)
-        ^ ((nanos >> 64) as u64).rotate_left(17)
-        ^ pid.wrapping_mul(0x9E37_79B9_7F4A_7C15) as u64;
-    let stack_addr = (&x as *const u64) as u64;
-    x ^= stack_addr.rotate_left(29);
-    // SplitMix64 to emit 32 hex chars of session entropy.
-    let next = |s: &mut u64| -> u64 {
-        *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *s;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+fn remove_own_discovery(p: &Path) {
+    // Only remove the shared discovery file when it still points at this
+    // process, so closing one instance never deletes another's entry.
+    let Ok(text) = fs::read_to_string(p) else {
+        return;
     };
-    let a = next(&mut x);
-    let b = next(&mut x);
-    format!("{a:016x}{b:016x}")
+    let mine = Json::parse(&text)
+        .ok()
+        .and_then(|v| v.get("pid").and_then(Json::as_u64))
+        == Some(std::process::id() as u64);
+    if mine {
+        let _ = fs::remove_file(p);
+    }
+}
+
+#[cfg(unix)]
+fn os_random_bytes(buf: &mut [u8]) -> bool {
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .is_ok()
+}
+
+#[cfg(windows)]
+fn os_random_bytes(buf: &mut [u8]) -> bool {
+    // RtlGenRandom (SystemFunction036) in advapi32, documented by Microsoft for
+    // CSPRNG bytes without any extra crate dependency.
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn SystemFunction036(buf: *mut core::ffi::c_void, len: u32) -> u8;
+    }
+    unsafe { SystemFunction036(buf.as_mut_ptr().cast(), buf.len() as u32) != 0 }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_random_bytes(_buf: &mut [u8]) -> bool {
+    false
+}
+
+fn generate_token() -> String {
+    let mut bytes = [0u8; 16];
+    if !os_random_bytes(&mut bytes) {
+        // Emergency fallback only if the OS CSPRNG is unavailable: fold more
+        // mixing rounds over time, PID and stack address into a full buffer.
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut x: u64 = (nanos as u64)
+            ^ ((nanos >> 64) as u64).rotate_left(17)
+            ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ ((&bytes as *const [u8; 16]) as u64).rotate_left(29);
+        for chunk in bytes.chunks_mut(8) {
+            x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = x;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^= z >> 31;
+            chunk.copy_from_slice(&z.to_le_bytes()[..chunk.len()]);
+        }
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(32);
+    for &b in &bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
+/// Length-checked XOR-accumulating comparison (no data-dependent early exit).
+fn token_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.as_bytes().iter().zip(b.as_bytes().iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+struct ClientSlotGuard(Arc<AtomicUsize>);
+
+impl Drop for ClientSlotGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Start the loopback live MCP bridge and write its `live-mcp.json` discovery file.
@@ -133,7 +212,12 @@ pub fn start_bridge() -> Result<McpBridgeHandle, String> {
             ("pid", Json::int(std::process::id() as i64)),
         ])
         .to_json_string();
-        let _ = crate::write_file_atomic_private(p, body.as_bytes());
+        if let Err(e) = crate::write_file_atomic_private(p, body.as_bytes()) {
+            eprintln!(
+                "loomtrak-studio: could not write live MCP discovery file {}: {e}",
+                p.display()
+            );
+        }
     }
 
     let (tx, rx) = mpsc::channel();
@@ -142,14 +226,29 @@ pub fn start_bridge() -> Result<McpBridgeHandle, String> {
     let stop_bg = Arc::clone(&stop);
     let token_bg = token.clone();
     let waker_bg = Arc::clone(&waker);
+    let clients = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         while !stop_bg.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    if clients.load(Ordering::Relaxed) >= MAX_BRIDGE_CLIENTS {
+                        // Refuse new connections beyond the concurrency cap.
+                        drop(stream);
+                        continue;
+                    }
+                    clients.fetch_add(1, Ordering::Relaxed);
+                    let guard = ClientSlotGuard(Arc::clone(&clients));
                     let tx_c = tx.clone();
                     let tok_c = token_bg.clone();
                     let w_c = Arc::clone(&waker_bg);
-                    thread::spawn(move || handle_client(stream, &tok_c, tx_c, w_c));
+                    if let Err(e) = thread::Builder::new().spawn(move || {
+                        let _guard = guard;
+                        handle_client(stream, &tok_c, tx_c, w_c);
+                    }) {
+                        // Builder::spawn drops the closure (and thus `guard`,
+                        // whose Drop decrements the counter) on failure.
+                        eprintln!("loomtrak-studio: live MCP worker spawn failed: {e}");
+                    }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(40));
@@ -175,82 +274,116 @@ fn handle_client(
     tx: Sender<LiveMcpRequest>,
     waker: Waker,
 ) {
-    // Keep the connection open while the agent is idle: `loomtrak-studio mcp --live`
-    // holds one persistent socket for the whole client session.
-    let _ = stream.set_read_timeout(None);
+    // Require an authenticated request within AUTH_READ_TIMEOUT before keeping
+    // a socket open. After authentication, idle sessions may stay open forever
+    // (`loomtrak-studio mcp --live` holds one persistent socket per session).
+    let _ = stream.set_read_timeout(Some(AUTH_READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let Ok(writer_stream) = stream.try_clone() else {
         return;
     };
     let mut writer = writer_stream;
-    let reader = BufReader::new(stream);
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            break;
+    let mut reader = BufReader::new(stream);
+    let mut authenticated = false;
+
+    loop {
+        let mut raw = Vec::new();
+        let n = match Read::take(&mut reader, (MAX_REQUEST_LINE_BYTES as u64) + 1)
+            .read_until(b'\n', &mut raw)
+        {
+            Ok(n) => n,
+            Err(_) => break, // read timeout or socket error
         };
-        let trimmed = line.trim();
+        if n == 0 {
+            break; // EOF
+        }
+        if raw.len() > MAX_REQUEST_LINE_BYTES {
+            let resp = Json::obj(vec![
+                ("ok", Json::Bool(false)),
+                ("error", Json::str("request line exceeds maximum length")),
+            ]);
+            let _ = writeln!(writer, "{}", resp.to_json_string());
+            let _ = writer.flush();
+            break;
+        }
+        let trimmed = String::from_utf8_lossy(&raw);
+        let trimmed = trimmed.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let resp = match Json::parse(trimmed) {
-            Err(e) => Json::obj(vec![
+        let req = match Json::parse(trimmed) {
+            Ok(req) => req,
+            Err(e) => {
+                let resp = Json::obj(vec![
+                    ("ok", Json::Bool(false)),
+                    ("error", Json::str(format!("invalid JSON: {e}"))),
+                ]);
+                let _ = writeln!(writer, "{}", resp.to_json_string());
+                let _ = writer.flush();
+                break; // close on malformed framing (also stops blind POST bodies)
+            }
+        };
+        let tok = req.get("token").and_then(Json::as_str).unwrap_or("");
+        if !token_eq(tok, expected_token) {
+            let resp = Json::obj(vec![
                 ("ok", Json::Bool(false)),
-                ("error", Json::str(format!("invalid JSON: {e}"))),
-            ]),
-            Ok(req) => {
-                let tok = req.get("token").and_then(Json::as_str).unwrap_or("");
-                if tok != expected_token {
-                    Json::obj(vec![
-                        ("ok", Json::Bool(false)),
-                        ("error", Json::str("unauthorized")),
-                    ])
-                } else {
-                    let method = req
-                        .get("method")
-                        .and_then(Json::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let tool_name = req.get("name").and_then(Json::as_str).map(str::to_string);
-                    let arguments = req
-                        .get("arguments")
-                        .cloned()
-                        .unwrap_or_else(|| Json::obj(vec![]));
-                    let (reply_tx, reply_rx) = mpsc::channel();
-                    if tx
-                        .send(LiveMcpRequest {
-                            method,
-                            tool_name,
-                            arguments,
-                            reply: reply_tx,
-                        })
-                        .is_err()
-                    {
+                ("error", Json::str("unauthorized")),
+            ]);
+            let _ = writeln!(writer, "{}", resp.to_json_string());
+            let _ = writer.flush();
+            break; // close on failed token so guesses cannot be pipelined
+        }
+        if !authenticated {
+            authenticated = true;
+            let _ = reader.get_ref().set_read_timeout(None);
+        }
+        let resp = {
+            let method = req
+                .get("method")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
+            let tool_name = req.get("name").and_then(Json::as_str).map(str::to_string);
+            let arguments = req
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| Json::obj(vec![]));
+            let (reply_tx, reply_rx) = mpsc::channel();
+            let cancel_flag = Arc::new(AtomicBool::new(false));
+            if tx
+                .send(LiveMcpRequest {
+                    method,
+                    tool_name,
+                    arguments,
+                    reply: reply_tx,
+                    cancel: Arc::clone(&cancel_flag),
+                })
+                .is_err()
+            {
+                Json::obj(vec![
+                    ("ok", Json::Bool(false)),
+                    ("error", Json::str("GUI closed")),
+                ])
+            } else {
+                if let Some(wake) = waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                    wake();
+                }
+                match reply_rx.recv_timeout(REQUEST_TIMEOUT) {
+                    Ok(Ok(val)) => Json::obj(vec![("ok", Json::Bool(true)), ("result", val)]),
+                    Ok(Err(e)) => {
+                        Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::str(e))])
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        cancel_flag.store(true, Ordering::Relaxed);
                         Json::obj(vec![
                             ("ok", Json::Bool(false)),
-                            ("error", Json::str("GUI closed")),
+                            ("error", Json::str("GUI timed out waiting for tool reply")),
                         ])
-                    } else {
-                        if let Some(wake) = waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-                        {
-                            wake();
-                        }
-                        match reply_rx.recv_timeout(REQUEST_TIMEOUT) {
-                            Ok(Ok(val)) => {
-                                Json::obj(vec![("ok", Json::Bool(true)), ("result", val)])
-                            }
-                            Ok(Err(e)) => {
-                                Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::str(e))])
-                            }
-                            Err(mpsc::RecvTimeoutError::Timeout) => Json::obj(vec![
-                                ("ok", Json::Bool(false)),
-                                ("error", Json::str("GUI timed out waiting for tool reply")),
-                            ]),
-                            Err(mpsc::RecvTimeoutError::Disconnected) => Json::obj(vec![
-                                ("ok", Json::Bool(false)),
-                                ("error", Json::str("GUI closed")),
-                            ]),
-                        }
                     }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => Json::obj(vec![
+                        ("ok", Json::Bool(false)),
+                        ("error", Json::str("GUI closed")),
+                    ]),
                 }
             }
         };
@@ -339,6 +472,84 @@ impl LiveMcpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_tokens_are_128_bit_hex_and_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..32 {
+            let tok = generate_token();
+            assert_eq!(tok.len(), 32);
+            assert!(tok
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+            assert!(seen.insert(tok));
+        }
+        assert!(token_eq("0123456789abcdef", "0123456789abcdef"));
+        assert!(!token_eq("0123456789abcdef", "0123456789abcdee"));
+        assert!(!token_eq("abc", "abcd"));
+    }
+
+    #[test]
+    fn bridge_closes_on_bad_token_malformed_json_and_oversized_lines() {
+        let waker: Waker = Arc::new(Mutex::new(None));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = generate_token();
+        let (tx, rx) = mpsc::channel();
+        let tok_bg = token.clone();
+        thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok((s, _)) = listener.accept() else { break };
+                let tx_c = tx.clone();
+                let tok_c = tok_bg.clone();
+                let w_c = Arc::clone(&waker);
+                thread::spawn(move || handle_client(s, &tok_c, tx_c, w_c));
+            }
+        });
+
+        // 1) Wrong token gets one `unauthorized` reply, then socket closes so a
+        //    second guess on the same socket never reaches the tool queue.
+        let mut bad = LiveMcpClient::connect(port, "wrong-token".into()).unwrap();
+        let err1 = bad.call("ping", None, Json::obj(vec![])).unwrap_err();
+        assert!(err1.contains("unauthorized"), "{err1}");
+        assert!(bad.call("ping", None, Json::obj(vec![])).is_err());
+        assert!(
+            rx.try_recv().is_err(),
+            "unauthorized call reached GUI queue"
+        );
+
+        // 2) Malformed JSON gets one error reply and closes the connection.
+        let mut raw_sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        raw_sock
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        raw_sock.write_all(b"this is not json\n").unwrap();
+        raw_sock.flush().unwrap();
+        let mut rdr = BufReader::new(raw_sock.try_clone().unwrap());
+        let mut first = String::new();
+        assert!(rdr.read_line(&mut first).unwrap() > 0);
+        assert!(first.contains("invalid JSON"), "{first}");
+        let mut second = String::new();
+        let n = rdr.read_line(&mut second).unwrap();
+        assert_eq!(n, 0, "server should close after malformed JSON");
+        assert!(rx.try_recv().is_err());
+
+        // 3) A line beyond MAX_REQUEST_LINE_BYTES is refused and connection
+        //    closed without forwarding anything to the GUI queue.
+        let mut big = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        big.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let payload = vec![b'a'; MAX_REQUEST_LINE_BYTES + 32];
+        let _ = big.write_all(&payload);
+        let _ = big.flush();
+        let mut buf = [0u8; 256];
+        let _ = big.read(&mut buf);
+        // Server must close (EOF or TCP reset, both end reading).
+        big.set_nonblocking(true).unwrap();
+        assert!(
+            rx.try_recv().is_err(),
+            "oversized request reached GUI queue"
+        );
+    }
 
     #[test]
     fn bridge_roundtrips_authorized_request_and_rejects_bad_token() {

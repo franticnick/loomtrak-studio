@@ -284,16 +284,20 @@ fn meter_drag_cell(
         let in_session = resp.dragged() || resp.has_focus() || end_edit;
         if start_edit {
             ui.ctx().data_mut(|d| {
-                if d.get_temp::<(crate::model::Module, i32)>(undo_id).is_none() {
-                    d.insert_temp(undo_id, (eng.module.clone(), cur));
+                if d.get_temp::<(std::sync::Arc<crate::model::Module>, i32)>(undo_id)
+                    .is_none()
+                {
+                    d.insert_temp(undo_id, (std::sync::Arc::new(eng.module.clone()), cur));
                 }
             });
         }
         if resp.changed() && val != cur {
             if in_session {
                 ui.ctx().data_mut(|d| {
-                    if d.get_temp::<(crate::model::Module, i32)>(undo_id).is_none() {
-                        d.insert_temp(undo_id, (eng.module.clone(), cur));
+                    if d.get_temp::<(std::sync::Arc<crate::model::Module>, i32)>(undo_id)
+                        .is_none()
+                    {
+                        d.insert_temp(undo_id, (std::sync::Arc::new(eng.module.clone()), cur));
                     }
                 });
             } else {
@@ -305,10 +309,10 @@ fn meter_drag_cell(
             let final_val = if resp.changed() { val } else { cur };
             if let Some((before, start_val)) = ui
                 .ctx()
-                .data_mut(|d| d.remove_temp::<(crate::model::Module, i32)>(undo_id))
+                .data_mut(|d| d.remove_temp::<(std::sync::Arc<crate::model::Module>, i32)>(undo_id))
             {
                 if final_val != start_val {
-                    ev.undo_commit = Some((before, field.label()));
+                    ev.undo_commit = Some(((*before).clone(), field.label()));
                 }
             }
         }
@@ -1318,7 +1322,11 @@ pub fn draw_instrument_screen(
                                 );
                                 d.insert_temp(
                                     env_undo_id,
-                                    (eng.module.clone(), false, "move envelope point"),
+                                    (
+                                        std::sync::Arc::new(eng.module.clone()),
+                                        false,
+                                        "move envelope point",
+                                    ),
                                 );
                             });
                         }
@@ -1345,7 +1353,11 @@ pub fn draw_instrument_screen(
                                 );
                                 d.insert_temp(
                                     env_undo_id,
-                                    (eng.module.clone(), false, "edit envelope curve"),
+                                    (
+                                        std::sync::Arc::new(eng.module.clone()),
+                                        false,
+                                        "edit envelope curve",
+                                    ),
                                 );
                             });
                         }
@@ -1421,10 +1433,12 @@ pub fn draw_instrument_screen(
                 ui.ctx()
                     .data_mut(|d| d.remove_temp::<EnvDragState>(env_drag_id));
                 if let Some((before, moved, label)) = ui.ctx().data_mut(|d| {
-                    d.remove_temp::<(crate::model::Module, bool, &'static str)>(env_undo_id)
+                    d.remove_temp::<(std::sync::Arc<crate::model::Module>, bool, &'static str)>(
+                        env_undo_id,
+                    )
                 }) {
                     if moved {
-                        undo_commits.push((before, label));
+                        undo_commits.push(((*before).clone(), label));
                     }
                 }
             }
@@ -1798,7 +1812,10 @@ pub fn draw_instrument_screen(
                 }
             } else if map_resp.drag_started() {
                 ui.ctx().data_mut(|d| {
-                    d.insert_temp(map_undo_id, (eng.module.clone(), false));
+                    d.insert_temp(
+                        map_undo_id,
+                        (std::sync::Arc::new(eng.module.clone()), false),
+                    );
                 });
                 let origin = ui
                     .input(|i| i.pointer.press_origin())
@@ -1823,10 +1840,13 @@ pub fn draw_instrument_screen(
                 let last: Option<usize> = ui.ctx().data(|d| d.get_temp(last_drag_id));
                 if last.is_none() {
                     ui.ctx().data_mut(|d| {
-                        if d.get_temp::<(crate::model::Module, bool)>(map_undo_id)
+                        if d.get_temp::<(std::sync::Arc<crate::model::Module>, bool)>(map_undo_id)
                             .is_none()
                         {
-                            d.insert_temp(map_undo_id, (eng.module.clone(), false));
+                            d.insert_temp(
+                                map_undo_id,
+                                (std::sync::Arc::new(eng.module.clone()), false),
+                            );
                         }
                     });
                     if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
@@ -1848,12 +1868,11 @@ pub fn draw_instrument_screen(
             }
             if map_resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
                 ui.ctx().data_mut(|d| d.remove_temp::<usize>(last_drag_id));
-                if let Some((before, changed_any)) = ui
-                    .ctx()
-                    .data_mut(|d| d.remove_temp::<(crate::model::Module, bool)>(map_undo_id))
-                {
+                if let Some((before, changed_any)) = ui.ctx().data_mut(|d| {
+                    d.remove_temp::<(std::sync::Arc<crate::model::Module>, bool)>(map_undo_id)
+                }) {
                     if changed_any {
-                        undo_commits.push((before, "paint sample map"));
+                        undo_commits.push(((*before).clone(), "paint sample map"));
                     }
                 }
             }
@@ -3007,8 +3026,12 @@ pub fn draw_instrument_screen(
 
     // ── Apply deferred mutations cleanly ────────────────────────────────
     if let Some(op) = env_mut {
-        let before = { eng.module.clone() };
         let is_drag_op = matches!(&op, EnvOp::Move(..) | EnvOp::SetCurve(..));
+        let before = if is_drag_op {
+            None
+        } else {
+            Some(eng.module.clone())
+        };
         let undo_label = match &op {
             EnvOp::Add(..) => Some("add envelope point"),
             EnvOp::Remove(..) => Some("delete envelope point"),
@@ -3150,13 +3173,15 @@ pub fn draw_instrument_screen(
             app.set_status("Envelope needs at least 2 points");
         }
         if mutated {
-            if let Some(lbl) = undo_label {
-                app.record_module_undo_labeled(before, lbl);
+            if let (Some(lbl), Some(b)) = (undo_label, before) {
+                app.record_module_undo_labeled(b, lbl);
             } else if is_drag_op {
                 let env_undo_id = ui.id().with("lt_ins_env_undo");
                 ui.ctx().data_mut(|d| {
                     if let Some((b, _, lbl)) =
-                        d.get_temp::<(crate::model::Module, bool, &'static str)>(env_undo_id)
+                        d.get_temp::<(std::sync::Arc<crate::model::Module>, bool, &'static str)>(
+                            env_undo_id,
+                        )
                     {
                         d.insert_temp(env_undo_id, (b, true, lbl));
                     }
@@ -3202,7 +3227,9 @@ pub fn draw_instrument_screen(
             } else {
                 let map_undo_id = ui.id().with("lt_ins_map_undo");
                 ui.ctx().data_mut(|d| {
-                    if let Some((b, _)) = d.get_temp::<(crate::model::Module, bool)>(map_undo_id) {
+                    if let Some((b, _)) =
+                        d.get_temp::<(std::sync::Arc<crate::model::Module>, bool)>(map_undo_id)
+                    {
                         d.insert_temp(map_undo_id, (b, true));
                     }
                 });

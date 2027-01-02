@@ -323,6 +323,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             "analysis" | "analyze" | "mixanalysis" | "mix-analysis" => {
                 app.screen = Screen::Orders;
                 app.open_mix_analysis();
+                app.wait_for_mix_analysis();
             }
             "masterfx" | "master-fx" | "mfx" => app.execute_action(app::Action::OpenMasterFx),
             "notes" | "importnotes" => app.open_import_notes(),

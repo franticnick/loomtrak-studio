@@ -379,7 +379,7 @@ pub(super) fn draw_master_fx(
     if let Some((idx, val, drag_started, drag_stopped, wheel_changed)) = knob_edit {
         let key = egui::Id::new(MFX_DRAG_BEFORE_ID);
         if drag_started {
-            ctx.data_mut(|d| d.insert_temp(key, (eng.module.clone(), false)));
+            ctx.data_mut(|d| d.insert_temp(key, (std::sync::Arc::new(eng.module.clone()), false)));
         }
         let prev_val = if idx == 4 && eng.module.master_fx.delay_sync {
             eng.module.master_fx.delay_div as i32
@@ -403,7 +403,7 @@ pub(super) fn draw_master_fx(
                 app.record_module_undo_labeled(before, "master FX knob");
             } else {
                 ctx.data_mut(|d| {
-                    if let Some((before, _)) = d.get_temp::<(Module, bool)>(key) {
+                    if let Some((before, _)) = d.get_temp::<(std::sync::Arc<Module>, bool)>(key) {
                         d.insert_temp(key, (before, true));
                     }
                 });
@@ -411,10 +411,11 @@ pub(super) fn draw_master_fx(
             dirty = true;
         }
         if drag_stopped {
-            if let Some((before, changed)) = ctx.data_mut(|d| d.remove_temp::<(Module, bool)>(key))
+            if let Some((before, changed)) =
+                ctx.data_mut(|d| d.remove_temp::<(std::sync::Arc<Module>, bool)>(key))
             {
                 if changed {
-                    app.record_module_undo_labeled(before, "master FX knob");
+                    app.record_module_undo_labeled((*before).clone(), "master FX knob");
                     dirty = true;
                 }
             }

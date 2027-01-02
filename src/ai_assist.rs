@@ -224,18 +224,10 @@ pub struct AiFileWrite {
     pub path: String,
 }
 
-/// Tools that create or overwrite files on disk.
-pub fn is_file_write_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "save_song"
-            | "export_wav"
-            | "export_stems"
-            | "export_midi"
-            | "export_loop"
-            | "generate_sfx_pack"
-    )
-}
+/// Tools that create or overwrite files on disk (canonical list lives in
+/// `crate::agent_api::FILE_WRITE_TOOLS` so `apply_song_patch` and AI Assist
+/// agree on which tools touch disk).
+pub use crate::agent_api::is_file_write_tool;
 
 /// Describe the destination of a file-writing tool call. Returns `None` for
 /// non-writing tools and for calls that are missing the required path (the
@@ -271,6 +263,17 @@ pub fn describe_file_write(
             arg_path("dir")?,
         ),
         "export_midi" => ("Export Standard MIDI File".to_string(), arg_path("path")?),
+        "export_preview" => {
+            let path = arg_path("path")
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or_else(|| {
+                    std::env::temp_dir()
+                        .join(format!("loomtrak_preview_{}.wav", std::process::id()))
+                        .to_string_lossy()
+                        .into_owned()
+                });
+            ("Export preview WAV".to_string(), path)
+        }
         _ => return None,
     };
     Some(AiFileWrite {
@@ -413,6 +416,10 @@ struct StreamToolCall {
     arguments: String,
 }
 
+const MAX_SSE_LINE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SSE_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Debug)]
 struct RoundStats {
     message: Json,
     tokens: usize,
@@ -438,8 +445,27 @@ where
     let mut first_tok_at: Option<Instant> = None;
     let mut last_emit = Instant::now();
 
-    for line_res in BufReader::new(reader).lines() {
-        let line = line_res.map_err(|e| format!("stream read failed: {e}"))?;
+    // Bound per-line and cumulative streamed bytes so a rogue endpoint cannot
+    // force multi-gigabyte string allocations within the curl timeout.
+    const MAX_SSE_TOOL_CALLS: usize = 64;
+    let mut sse_reader = BufReader::new(reader);
+    let mut total_stream_bytes = 0usize;
+    loop {
+        let mut raw_line = Vec::new();
+        let n = std::io::Read::take(&mut sse_reader, (MAX_SSE_LINE_BYTES as u64) + 1)
+            .read_until(b'\n', &mut raw_line)
+            .map_err(|e| format!("stream read failed: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if raw_line.len() > MAX_SSE_LINE_BYTES {
+            return Err("AI API stream line exceeds the maximum allowed size".into());
+        }
+        total_stream_bytes += raw_line.len();
+        if total_stream_bytes > MAX_SSE_TOTAL_BYTES {
+            return Err("AI API stream response exceeds the maximum allowed size".into());
+        }
+        let line = String::from_utf8_lossy(&raw_line);
         let trimmed = line.trim();
         if let Some(data) = trimmed.strip_prefix("data:") {
             saw_sse = true;
@@ -493,6 +519,11 @@ where
                         first_tok_at.get_or_insert_with(Instant::now);
                         chunk_tokens += 1;
                         let idx = tc.get("index").and_then(Json::as_usize).unwrap_or(0);
+                        if idx >= MAX_SSE_TOOL_CALLS {
+                            // Ignore absurd indices instead of resizing a Vec
+                            // to an attacker-controlled length.
+                            continue;
+                        }
                         if tool_calls.len() <= idx {
                             tool_calls.resize_with(idx + 1, StreamToolCall::default);
                         }
@@ -832,7 +863,25 @@ where
             tool_entry: None,
         })
     };
-    let Some(req) = write_req else {
+    // Any known file-writing tool ALWAYS requires confirmation, even if a
+    // caller omitted `write_req` or path extraction returned None.
+    let effective_req: Option<AiFileWrite> = if is_file_write_tool(name) {
+        Some(write_req.cloned().unwrap_or_else(|| {
+            AiFileWrite {
+                tool: name.to_string(),
+                action: format!("Run file-writing tool {name}"),
+                path: args
+                    .get("path")
+                    .or_else(|| args.get("dir"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("(default path)")
+                    .to_string(),
+            }
+        }))
+    } else {
+        write_req.cloned()
+    };
+    let Some(req) = effective_req.as_ref() else {
         status(format!("Tool: {name}..."));
         let started = Instant::now();
         let res = session.call_tool(name, args);
@@ -888,9 +937,9 @@ pub fn run_prompt(
 /// live token count, tok/s, partial reply, and completed tool lines).
 /// `mix`/`limiter_enabled`/`limiter_ceiling_db` describe the live mixer so
 /// offline analysis and renders match what the user hears. `confirm_write` is
-/// called before any file-writing tool (`save_song`, `export_wav`,
-/// `export_stems`, `export_midi`) and must return `true` to
-/// allow it; it may block while the UI asks the user.
+/// called before any file-writing tool (every tool in `FILE_WRITE_TOOLS`,
+/// including `export_preview`) and must return `true` to allow it; it may block
+/// while the UI asks the user.
 #[allow(clippy::too_many_arguments)]
 pub fn run_prompt_with_progress<F, C>(
     cfg: &AiConfig,
@@ -1220,7 +1269,7 @@ mod tests {
             );
             assert!(!is_file_write_tool(read), "{read}");
         }
-        for write in ["save_song", "export_wav", "export_stems", "export_midi"] {
+        for write in crate::agent_api::FILE_WRITE_TOOLS {
             assert!(is_file_write_tool(write), "{write}");
         }
         let midi = describe_file_write(
@@ -1432,5 +1481,201 @@ mod tests {
         );
         assert!(local_err.contains("SCAN LOCAL AI"));
         assert!(local_err.contains("SETTINGS"));
+    }
+
+    #[test]
+    fn every_file_write_tool_is_gated_and_read_only_tools_never_are() {
+        let defs = crate::agent_api::tool_definitions();
+        let arr = defs.as_array().expect("tool definitions array");
+        let module = crate::model::Module::new(4);
+        let mut write_names = std::collections::BTreeSet::new();
+        for def in arr {
+            let name = def.get("name").and_then(Json::as_str).unwrap();
+            if is_file_write_tool(name) {
+                write_names.insert(name.to_string());
+                assert!(
+                    !crate::agent_api::is_read_only_tool(name),
+                    "{name} is read-only"
+                );
+                assert_ne!(
+                    def.get("annotations")
+                        .and_then(|a| a.get("readOnlyHint"))
+                        .and_then(Json::as_bool),
+                    Some(true),
+                    "{name} advertised readOnlyHint=true"
+                );
+                // With standard path/dir supplied, description must resolve.
+                let args = Json::obj(vec![
+                    ("path", Json::str("/tmp/gate-check.out")),
+                    ("dir", Json::str("/tmp/gate-check-dir")),
+                ]);
+                assert!(
+                    describe_file_write(name, &args, &module).is_some(),
+                    "{name} has path/dir but no write description"
+                );
+            }
+        }
+        let expected: std::collections::BTreeSet<String> = crate::agent_api::FILE_WRITE_TOOLS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            write_names, expected,
+            "catalog and FILE_WRITE_TOOLS must match"
+        );
+
+        // export_preview always resolves a description even without a path.
+        let prev = describe_file_write("export_preview", &Json::obj(vec![]), &module).unwrap();
+        assert!(prev.path.ends_with(".wav"));
+    }
+
+    #[test]
+    fn export_preview_and_apply_song_patch_cannot_bypass_write_confirmation() {
+        let dir =
+            std::env::temp_dir().join(format!("loomtrak_ai_preview_gate_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("preview.wav");
+        let mut session = AgentSession::new(crate::model::Module::new(4));
+        let args = Json::obj(vec![
+            ("path", Json::str(target.to_string_lossy().to_string())),
+            ("seconds", Json::Number(0.25)),
+            ("rate", Json::int(8000)),
+        ]);
+
+        // Even if a caller forgets to pass `write_req`, is_file_write_tool gates it.
+        let denied = execute_ai_tool_call(
+            &mut session,
+            "export_preview",
+            &args,
+            1,
+            0,
+            0.0,
+            None,
+            &mut |_| false,
+            &mut |_| {},
+        );
+        assert!(denied.denied, "export_preview must prompt and honor denial");
+        assert!(!target.exists());
+
+        // Approved export_preview writes a real WAV file.
+        let ok = execute_ai_tool_call(
+            &mut session,
+            "export_preview",
+            &args,
+            1,
+            0,
+            0.0,
+            None,
+            &mut |_| true,
+            &mut |_| {},
+        );
+        assert!(!ok.denied && ok.res.is_ok(), "{:?}", ok.res.err());
+        assert!(target.exists());
+
+        // apply_song_patch must NOT require or invoke confirmation for nested
+        // file writes — it rejects them outright, so dry_run never touches disk.
+        let patch_target = dir.join("patch_bypass.wav");
+        let patch_args = Json::obj(vec![(
+            "ops",
+            Json::Array(vec![Json::obj(vec![
+                ("tool", Json::str("export_preview")),
+                (
+                    "arguments",
+                    Json::obj(vec![(
+                        "path",
+                        Json::str(patch_target.to_string_lossy().to_string()),
+                    )]),
+                ),
+            ])]),
+        )]);
+        let mut confirmer_called = false;
+        let outcome = execute_ai_tool_call(
+            &mut session,
+            "apply_song_patch",
+            &patch_args,
+            1,
+            0,
+            0.0,
+            None,
+            &mut |_| {
+                confirmer_called = true;
+                true
+            },
+            &mut |_| {},
+        );
+        assert!(outcome.res.is_err(), "nested write must be rejected");
+        assert!(!confirmer_called, "nested write must never reach confirmer");
+        assert!(!patch_target.exists(), "dry_run/patch wrote file anyway");
+
+        // Direct tool calls also refuse non-.wav extensions and never clobber
+        // an existing non-WAV file.
+        let script = dir.join("script.sh");
+        fs::write(&script, b"#!/bin/sh\nkeep\n").unwrap();
+        let bad_wav = Json::obj(vec![
+            ("path", Json::str(script.to_string_lossy().to_string())),
+            ("duration", Json::Number(0.5)),
+            ("rate", Json::int(8000)),
+        ]);
+        assert!(session.call_tool("export_wav", &bad_wav).is_err());
+        assert_eq!(fs::read(&script).unwrap(), b"#!/bin/sh\nkeep\n");
+
+        let bad_prev = Json::obj(vec![
+            ("path", Json::str(script.to_string_lossy().to_string())),
+            ("seconds", Json::Number(0.25)),
+            ("rate", Json::int(8000)),
+        ]);
+        assert!(session.call_tool("export_preview", &bad_prev).is_err());
+        assert_eq!(fs::read(&script).unwrap(), b"#!/bin/sh\nkeep\n");
+
+        // Valid .wav export writes atomically and cleanly overwrites an old WAV.
+        let valid_wav = Json::obj(vec![
+            ("path", Json::str(target.to_string_lossy().to_string())),
+            ("duration", Json::Number(0.5)),
+            ("rate", Json::int(8000)),
+        ]);
+        assert!(session.call_tool("export_wav", &valid_wav).is_ok());
+        let wav_bytes = fs::read(&target).unwrap();
+        assert_eq!(&wav_bytes[..4], b"RIFF");
+        // No leftover temp files in the directory.
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.ends_with(".part")),
+            "leftover temp files: {names:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sse_parser_ignores_huge_tool_call_indices_and_oversized_lines() {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"write_track\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1e30,\"function\":{\"name\":\"bad_a\",\"arguments\":\"x\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":2000000000,\"function\":{\"name\":\"bad_b\",\"arguments\":\"y\"}}]}}]}\n\n",
+            "data: [DONE]\n"
+        );
+        let (stats, _raw) =
+            parse_sse_round(std::io::Cursor::new(sse.as_bytes()), 1, 0, &mut |_| {})
+                .expect("SSE round with hostile indices must not error");
+        let msg = &stats.expect("completed round stats").message;
+        let tcs = msg.get("tool_calls").and_then(Json::as_array).unwrap();
+        assert_eq!(tcs.len(), 1, "only index 0 should be kept");
+        assert_eq!(
+            tcs[0]
+                .get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(Json::as_str),
+            Some("write_track")
+        );
+
+        // Oversized SSE line is rejected without unbounded allocation.
+        let mut big = b"data: ".to_vec();
+        big.extend(std::iter::repeat_n(b'a', MAX_SSE_LINE_BYTES + 64));
+        let err = parse_sse_round(std::io::Cursor::new(big), 1, 0, &mut |_| {}).unwrap_err();
+        assert!(err.contains("maximum allowed size"), "{err}");
     }
 }

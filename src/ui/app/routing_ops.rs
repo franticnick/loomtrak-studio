@@ -57,7 +57,6 @@ impl App {
         };
         self.arranger.slot_menu = None;
         self.arranger.slot_menu_hover = None;
-        self.routing_knob_drag = None;
         self.cursor_channel = channel;
         if self.screen == Screen::Arranger {
             self.ensure_cursor_visible();
@@ -136,7 +135,6 @@ impl App {
         let _ = seed_val;
         self.arranger.slot_menu = None;
         self.arranger.slot_menu_hover = None;
-        self.routing_knob_drag = None;
         self.cursor_channel = ch;
         let mut state = RoutingState {
             channel: ch,
@@ -221,13 +219,11 @@ impl App {
     }
 
     pub fn close_routing(&mut self) {
-        self.routing_knob_drag = None;
         self.dialog = None;
         self.set_status("Routing closed");
     }
 
     pub fn routing_tab(&mut self, tab: usize) {
-        self.routing_knob_drag = None;
         if let Some(Dialog::Routing(st)) = self.dialog.as_mut() {
             st.tab = tab % ROUTING_TABS.len();
             st.routing_clamp_fields();

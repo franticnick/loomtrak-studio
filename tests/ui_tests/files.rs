@@ -373,3 +373,178 @@ fn file_browser_parent_navigation_from_relative_dir() {
     }
     app.execute_action(Action::FileCancel);
 }
+
+fn wait_for_manual_save(app: &mut loomtrak_studio::ui::app::App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.pending_manual_save.is_some() && std::time::Instant::now() < deadline {
+        app.poll_background_io();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        app.pending_manual_save.is_none(),
+        "background save timed out"
+    );
+}
+
+#[test]
+fn background_manual_save_writes_and_keeps_concurrent_edits_dirty() {
+    let dir = std::env::temp_dir().join(format!("loomtrak_async_save_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1) Clean async save marks module clean once complete.
+    let p1 = dir.join("clean.ltstudio");
+    let mut app = make_app(loomtrak_studio::demo::build_demo_song());
+    app.async_io = true;
+    {
+        let mut eng = app.lock();
+        eng.module.name = "Async Clean Song".to_string();
+        eng.module.modified = true;
+    }
+    app.perform_save(p1.clone(), loomtrak_studio::ui::app::FileMode::SaveProject);
+    assert!(
+        app.pending_manual_save.is_some(),
+        "async path must spawn worker job"
+    );
+    wait_for_manual_save(&mut app);
+    assert!(p1.exists());
+    assert_eq!(app.lock().module.path.as_deref(), Some(p1.as_path()));
+    assert!(!app.lock().module.modified);
+    let loaded = loomtrak_studio::load_module(&p1).unwrap();
+    assert_eq!(loaded.name, "Async Clean Song");
+
+    // 2) Edit DURING save: file holds snapshot at spawn serial, live song stays dirty.
+    let p2 = dir.join("concurrent.ltstudio");
+    app.lock().module.name = "Before Concurrent Edit".to_string();
+    app.lock().module.modified = true;
+    app.perform_save(p2.clone(), loomtrak_studio::ui::app::FileMode::SaveProject);
+    {
+        let mut eng = app.lock();
+        eng.module.name = "Edited During Save".to_string();
+        eng.module.modified = true;
+    }
+    wait_for_manual_save(&mut app);
+    assert!(p2.exists(), "background save still wrote file");
+    assert_eq!(app.lock().module.path.as_deref(), Some(p2.as_path()));
+    assert!(
+        app.lock().module.modified,
+        "edits made during async save must NOT be marked clean"
+    );
+    let saved2 = loomtrak_studio::load_module(&p2).unwrap();
+    assert_eq!(saved2.name, "Before Concurrent Edit");
+
+    // 3) close_save_and_quit with async save must not quit before file is on disk.
+    let mut app2 = make_app(loomtrak_studio::demo::build_demo_song());
+    app2.async_io = true;
+    let p3 = dir.join("closequit.ltstudio");
+    {
+        let mut eng = app2.lock();
+        eng.module.path = Some(p3.clone());
+        eng.module.name = "Close After Save Song".to_string();
+        eng.module.modified = true;
+    }
+    app2.close_save_and_quit();
+    assert!(
+        !app2.quit,
+        "close_save_and_quit must wait for background save to finish"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !app2.quit && std::time::Instant::now() < deadline {
+        app2.poll_background_io();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(app2.quit, "app quits once background save completed");
+    assert_eq!(
+        loomtrak_studio::load_module(&p3).unwrap().name,
+        "Close After Save Song"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn background_mix_analysis_computes_and_matches_selected_tab() {
+    let mut app = make_app(loomtrak_studio::demo::build_demo_song());
+    app.async_io = true;
+    app.open_mix_analysis();
+    assert!(
+        app.mix_analysis_job.is_some(),
+        "async mix analysis job started"
+    );
+    app.wait_for_mix_analysis();
+    {
+        let Some(loomtrak_studio::ui::app::Dialog::MixAnalysis(st)) = app.dialog.as_ref() else {
+            panic!("expected MixAnalysis dialog still open");
+        };
+        assert!(st.title.starts_with("MIX"), "tab 0 title: {}", st.title);
+        assert!(
+            st.lines.len() > 3,
+            "analysis produced report lines: {}",
+            st.lines.len()
+        );
+        assert!(
+            !st.lines[0].contains("background thread"),
+            "report replaced placeholder"
+        );
+    }
+
+    // Switch tab immediately: only current tab's job is polled and applied.
+    app.mix_analysis_select_tab(1);
+    assert!(app.mix_analysis_job.is_some());
+    app.wait_for_mix_analysis();
+    let Some(loomtrak_studio::ui::app::Dialog::MixAnalysis(st)) = app.dialog.as_ref() else {
+        panic!("expected MixAnalysis dialog after tab switch");
+    };
+    assert_eq!(st.tab, 1);
+    assert!(
+        st.title.starts_with("SPECTRUM"),
+        "tab 1 title: {}",
+        st.title
+    );
+    assert!(st.lines.len() > 3);
+}
+
+#[test]
+fn background_sample_slot_import_decodes_off_thread() {
+    let dir =
+        std::env::temp_dir().join(format!("loomtrak_async_slot_import_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav_path = dir.join("kickish.wav");
+    let pcm: Vec<f32> = (0..4000).map(|i| ((i as f32 * 0.05).sin()) * 0.5).collect();
+    loomtrak_studio::wav::write_wav(&wav_path, 22_050, &{
+        let mut s = Vec::with_capacity(pcm.len() * 2);
+        for v in &pcm {
+            s.push(*v);
+            s.push(*v);
+        }
+        s
+    })
+    .unwrap();
+
+    let mut app = make_app(loomtrak_studio::demo::build_demo_song());
+    app.async_io = true;
+    app.select_instrument(1);
+    app.import_sample_from(wav_path.clone());
+    assert!(
+        app.pending_sample_slot_import.is_some(),
+        "async decode job started"
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.pending_sample_slot_import.is_some() && std::time::Instant::now() < deadline {
+        app.poll_background_io();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        app.pending_sample_slot_import.is_none(),
+        "sample decode finished"
+    );
+    assert!(app.dialog.is_none(), "no error dialog: {:?}", app.dialog);
+    let eng = app.lock();
+    let ins = &eng.module.instruments[0];
+    assert!(
+        ins.samples.iter().any(|s| s.frames() > 0),
+        "sample added into instrument slot"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

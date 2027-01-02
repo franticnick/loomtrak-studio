@@ -10,7 +10,10 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker_path = path.clone();
         std::thread::spawn(move || {
-            let result = crate::load_module_with_notes(&worker_path).map_err(|e| e.to_string());
+            let result = crate::catch_worker("Background song loader", || {
+                crate::load_module_with_notes(&worker_path)
+            })
+            .and_then(|r| r.map_err(|e| e.to_string()));
             let _ = tx.send(result);
         });
         self.pending_load = Some(PendingModuleLoad {
@@ -34,7 +37,10 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let worker_paths = paths.clone();
         std::thread::spawn(move || {
-            let decoded = App::decode_audio_import_paths(&worker_paths);
+            let decoded = crate::catch_worker("Background audio importer", || {
+                App::decode_audio_import_paths(&worker_paths)
+            })
+            .unwrap_or_else(|e| (Vec::new(), vec![e]));
             let _ = tx.send(decoded);
         });
         let count = paths.len();
@@ -50,7 +56,10 @@ impl App {
     /// Take results that finished since the last frame and apply them.
     /// Returns whether anything changed on screen.
     pub fn poll_background_io(&mut self) -> bool {
-        let mut changed = false;
+        let s1 = self.poll_manual_save();
+        let s2 = self.poll_mix_analysis_job();
+        let s3 = self.poll_sample_slot_import();
+        let mut changed = s1 || s2 || s3;
         if let Some(pending) = &self.pending_load {
             match pending.rx.try_recv() {
                 Ok(result) => {

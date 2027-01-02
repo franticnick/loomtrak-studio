@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak--studio-blue.svg)](https://franticnick.github.io/loomtrak-studio/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 1.0.4](https://img.shields.io/badge/version-1.0.4-informational.svg)](Cargo.toml)
-[![Tests: 554 passing](https://img.shields.io/badge/tests-554%20passing-brightgreen.svg)](#testing)
+[![Version 1.0.5](https://img.shields.io/badge/version-1.0.5-informational.svg)](Cargo.toml)
+[![Tests: 588 passing](https://img.shields.io/badge/tests-588%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak-studio)](https://github.com/franticnick/loomtrak-studio/releases)
 [![CI](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/ci.yml)
 [![Security](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/franticnick/loomtrak-studio/actions/workflows/security.yml)
@@ -46,6 +46,11 @@ Download the latest release from
 - **Arch Linux x64:** `.pkg.tar.zst` package (`sudo pacman -U ...`)
 - **macOS:** universal `.dmg` / `app` zip (Intel + Apple Silicon)
 - **Windows x64:** Inno Setup installer `.exe` or portable `.zip`
+
+Release packages from **v1.0.5+** also carry GitHub build-provenance attestations:
+after downloading `SHA256SUMS.txt` you can verify integrity with
+`sha256sum -c SHA256SUMS.txt` and origin with
+`gh attestation verify --owner franticnick <package-file>`.
 
 Or build from source below.
 
@@ -127,7 +132,7 @@ mode.
 | Area | Details |
 |---|---|
 | **Frequency engines** | Dual toggle: **`XM-LIN`** (FT2 linear periods) and **`PT-AMI`** (ProTracker/Amiga periods) |
-| **Capacity** | Dynamic channel count (no fixed cap; XM/MOD/S3M/IT import retains their format limits) · 255 instruments · 512 patterns · up to 512 rows/pattern · up to 16 mixed layers/instrument · 12-point vol/pan envelopes |
+| **Capacity** | Dynamic channel count up to 1,024 (no 32-channel limit; XM/MOD/S3M/IT import retains their format limits) · 255 instruments · 512 patterns · up to 512 rows/pattern · up to 16 mixed layers/instrument · 12-point vol/pan envelopes |
 | **Sound Lab** | 6 engines · **104 built-in presets** + custom user presets (`SAVE PRESET [P]`) |
 | **Effects** | 40 FX Assist entries (38 XM commands + SID/Loom3 `Yxx`/`Zxx`) + volume-column commands |
 | **Native format** | Self-contained **`.ltstudio` v1** (`HEAD`/`PATT`/`INST` + optional metadata chunks, exact `f32` mono/stereo PCM) |
@@ -231,7 +236,7 @@ mode.
     **Custom SID Kit…** (`C`, 2–16 presets), **5 drum kits**, **LOOM3 ACID**
     sequencer (`A`), or **EXISTING GRIDS**. **TARGET CHANNELS** attaches
     non-destructively (adds a matching channel group when ungrouped, extends
-    with `+ COL` / detaches with `- LAST`; channels grow dynamically with no fixed cap).
+    with `+ COL` / detaches with `- LAST`; channels grow dynamically up to 1,024).
   - **Dynamic headers & controls** — column headers reflect the actual lit note
     steps on the current page (`CHxx-II` default when empty, actual
     slot/name/color when single, `CHxx-MIX` + `<Dominant> +N` when mixed).
@@ -501,11 +506,11 @@ LoomTrak Studio with credit (see [Community credits](#license-terms-and-third-pa
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak-studio
 cargo run --release            # build and launch immediately
-cargo test                     # 554 tests: 428 unit + 126 UI integration
+cargo test                     # 588 tests: 459 unit + 129 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
-`panic = "abort"` (see `Cargo.toml`).
+unwind panic handling so isolated worker panics never abort the app (`Cargo.toml`).
 
 ### Application icon and desktop launcher
 
@@ -719,7 +724,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 554 tests: 428 library unit tests + 126 UI integration tests
+cargo test          # 588 tests: 459 library unit tests + 129 UI integration tests
 cargo test --release
 cargo build --release
 ```

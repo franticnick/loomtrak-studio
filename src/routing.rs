@@ -12,7 +12,7 @@ use crate::model::{
     sanitize_channel_fx_order, AutomationLane, AutomationParam, AutomationPoint, ChannelDucking,
     DelayBus, Macro, MacroTarget, MacroTargetKind, MidiMapping, MidiTarget, Module, ReverbBus,
     SendBuses, DEFAULT_CHANNEL_FILTER, DEFAULT_CHANNEL_FX_ORDER, DUCK_OFF, FX_STAGE_COUNT,
-    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_MACROS, MAX_MIDI_MAPPINGS,
+    MAX_AUTOMATION_LANES, MAX_AUTOMATION_POINTS, MAX_CHANNELS, MAX_MACROS, MAX_MIDI_MAPPINGS,
 };
 
 const MIXR_VERSION: u8 = 1;
@@ -241,10 +241,13 @@ pub fn decode_routing(data: &[u8], module: &mut Module) -> Result<()> {
         ));
     }
     let channels = r.u32()? as usize;
-    if channels == 0 {
+    if channels == 0 || channels > MAX_CHANNELS {
         return format_err("invalid LoomTrak Studio routing channel count");
     }
     let n = channels.max(module.channels.max(1));
+    if n > MAX_CHANNELS || channels > data.len() {
+        return format_err("invalid LoomTrak Studio routing channel data length");
+    }
     module.channel_send_a = vec![0; n];
     module.channel_send_b = vec![0; n];
     module.channel_filter = vec![DEFAULT_CHANNEL_FILTER; n];

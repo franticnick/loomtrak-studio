@@ -209,7 +209,7 @@ impl App {
         let channels = eng.module.channels.max(1);
         if eng.module.patterns.len() >= MAX_PATTERNS {
             drop(eng);
-            self.set_status("Pattern limit reached (256)");
+            self.set_status(format!("Pattern limit reached ({MAX_PATTERNS})"));
             return;
         }
         let before = eng.module.clone();
@@ -709,7 +709,9 @@ impl App {
                 }
             }
             "channels" => {
-                let new_ch = (eng.module.channels as i32 + delta).max(1) as usize;
+                let new_ch = (eng.module.channels as i32 + delta)
+                    .clamp(1, crate::model::MAX_CHANNELS as i32)
+                    as usize;
                 if new_ch != eng.module.channels {
                     eng.module.set_channels(new_ch);
                     eng.ensure_channel_state();

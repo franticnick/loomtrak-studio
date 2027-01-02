@@ -24,6 +24,10 @@ pub use scale::*;
 
 pub const MAX_PATTERNS: usize = 512;
 pub const MAX_ORDERS: usize = 256;
+/// Memory-safety ceiling for native dynamic channel counts (legacy format
+/// caps still apply on import). Prevents tiny inputs or tool arguments from
+/// requesting billions of channels and aborting on OOM.
+pub const MAX_CHANNELS: usize = 1024;
 pub const MAX_INSTRUMENTS: usize = 255;
 pub const MAX_CHANNEL_GROUPS: usize = 32;
 pub const MAX_INSTRUMENT_GROUPS: usize = 32;

@@ -301,7 +301,7 @@ fn write_grids(out: &mut Vec<u8>, grids: &[GridDevice]) {
 
 fn read_grids(c: &mut Cursor<'_>) -> Result<Vec<GridDevice>> {
     let count = c.u32("GRID")? as usize;
-    if count == 0 {
+    if count == 0 || count > c.remaining() / 8 {
         return format_err("invalid LoomTrak Studio project GRID count");
     }
     let mut grids = Vec::with_capacity(count);
@@ -309,7 +309,14 @@ fn read_grids(c: &mut Cursor<'_>) -> Result<Vec<GridDevice>> {
         let name = c.string("GRID")?;
         let base_channel = c.u32("GRID")? as usize;
         let column_count = c.u32("GRID")? as usize;
-        if column_count == 0 || base_channel.checked_add(column_count).is_none() {
+        if column_count == 0
+            || column_count > MAX_CHANNELS
+            || base_channel >= MAX_CHANNELS
+            || base_channel
+                .checked_add(column_count)
+                .is_none_or(|end| end > MAX_CHANNELS)
+            || column_count > c.remaining() / 3
+        {
             return format_err("invalid LoomTrak Studio project GRID channels");
         }
         let mut columns = Vec::with_capacity(column_count);
@@ -616,9 +623,9 @@ fn parse_head(payload: &[u8]) -> Result<Module> {
     let tracker = c.string("tracker")?;
     let version = c.u16("module version")?;
     let channels = c.u32("channel count")? as usize;
-    if channels == 0 {
+    if channels == 0 || channels > MAX_CHANNELS {
         return format_err(format!(
-            "unsupported LoomTrak Studio project channel count {channels}"
+            "unsupported LoomTrak Studio project channel count {channels} (maximum {MAX_CHANNELS})"
         ));
     }
     let order_count = c.u32("order count")? as usize;
@@ -642,8 +649,15 @@ fn parse_head(payload: &[u8]) -> Result<Module> {
         1 => {
             let slots = c.u32("arranger slots")? as usize;
             let arr_channels = c.u32("arranger channels")? as usize;
-            if slots > MAX_ORDERS || arr_channels == 0 {
+            if slots > MAX_ORDERS || arr_channels == 0 || arr_channels > MAX_CHANNELS {
                 return format_err("LoomTrak Studio project arranger exceeds tracker limits");
+            }
+            // Each lane occupies at least one tag byte; verify before allocating.
+            if slots
+                .checked_mul(arr_channels)
+                .is_none_or(|bytes| bytes > c.remaining())
+            {
+                return format_err("truncated LoomTrak Studio project arranger lanes");
             }
             let mut lanes = Vec::with_capacity(slots);
             for _ in 0..slots {
@@ -909,6 +923,44 @@ fn parse_scale(payload: &[u8]) -> Result<(u8, u8, bool)> {
     Ok((root, scale, flags & 1 != 0))
 }
 
+/// Read only the song name from a project's `HEAD` chunk without decoding
+/// patterns, instruments or sample PCM (used for fast crash-recovery prompts).
+pub fn peek_project_name(data: &[u8]) -> Result<String> {
+    if !is_project_data(data) || data.len() < MAGIC.len() + 4 {
+        return format_err("not a LoomTrak Studio project file");
+    }
+    let version = u32::from_le_bytes(
+        data[MAGIC.len()..MAGIC.len() + 4]
+            .try_into()
+            .map_err(|_| Ft2Error::Format("truncated LoomTrak Studio project".into()))?,
+    );
+    if version != VERSION {
+        return format_err(format!(
+            "unsupported LoomTrak Studio project version {version}"
+        ));
+    }
+    let mut pos = MAGIC.len() + 4;
+    while pos + 8 <= data.len() {
+        let tag = &data[pos..pos + 4];
+        let len = u32::from_le_bytes(
+            data[pos + 4..pos + 8]
+                .try_into()
+                .map_err(|_| Ft2Error::Format("truncated LoomTrak Studio project chunk".into()))?,
+        ) as usize;
+        let start = pos + 8;
+        let end = start
+            .checked_add(len)
+            .filter(|&e| e <= data.len())
+            .ok_or_else(|| Ft2Error::Format("truncated LoomTrak Studio project chunk".into()))?;
+        if tag == b"HEAD" {
+            let mut c = Cursor::new(&data[start..end]);
+            return c.string("song");
+        }
+        pos = end;
+    }
+    format_err("LoomTrak Studio project has no HEAD chunk")
+}
+
 /// Parse a native `.ltstudio` project from bytes.
 pub fn parse_project(data: &[u8]) -> Result<Module> {
     if !is_project_data(data) {
@@ -1081,24 +1133,80 @@ pub fn autosave_path_for_pid(pid: u32) -> Option<PathBuf> {
     Some(autosave_dir()?.join(format!("autosave-{pid}.ltstudio")))
 }
 
-/// Replace `path` with `bytes` without ever leaving a truncated or partial
-/// file behind (a crash, full disk or power loss during a plain write would
-/// destroy the previously saved song). The data goes to a temporary file next
-/// to `path`, is flushed to disk, and then replaces `path` with a rename. If
-/// the rename fails (some platforms refuse to overwrite), the old file is
-/// moved aside and restored when the second attempt fails too.
-pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
-        // No file name to derive a sibling from: fall back to a direct write.
-        return fs::write(path, bytes);
-    };
+/// Unique sibling temporary path next to `path` for atomic writes.
+pub fn unique_sibling_temp_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "output".to_string());
     let n = TMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let temp = path.with_file_name(format!(".{name}.{}.{n}.{nanos}.part", std::process::id()));
+    path.with_file_name(format!(".{name}.{}.{n}.{nanos}.part", std::process::id()))
+}
+
+fn sync_parent_dir(path: &Path) {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Ok(dir) = fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+}
+
+/// Atomically move a completed temporary file at `temp` over `path` on the
+/// same filesystem. On Unix `rename(2)` already replaces regular files
+/// atomically, so any failure is returned directly without moving `path`
+/// aside. Windows fallback moves an existing destination aside only when
+/// rename cannot replace it, and reports the backup path if rollback fails.
+pub fn commit_atomic_rename(temp: &Path, path: &Path) -> std::io::Result<()> {
+    match fs::rename(temp, path) {
+        Ok(()) => {
+            sync_parent_dir(path);
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        Err(first) => Err(first),
+        #[cfg(windows)]
+        Err(first) => {
+            if !path.is_file() {
+                return Err(first);
+            }
+            let bak = temp.with_extension("bak");
+            if fs::rename(path, &bak).is_err() {
+                return Err(first);
+            }
+            if let Err(e) = fs::rename(temp, path) {
+                let rollback = fs::rename(&bak, path);
+                return match rollback {
+                    Ok(()) => Err(e),
+                    Err(rb) => Err(std::io::Error::new(
+                        e.kind(),
+                        format!(
+                            "replace failed ({e}), rollback failed ({rb}); original left at {}",
+                            bak.display()
+                        ),
+                    )),
+                };
+            }
+            let _ = fs::remove_file(&bak);
+            sync_parent_dir(path);
+            Ok(())
+        }
+    }
+}
+
+/// Replace `path` with `bytes` without ever leaving a truncated or partial
+/// file behind (a crash, full disk or power loss during a plain write would
+/// destroy the previously saved song). The data goes to a temporary file next
+/// to `path`, is flushed to disk, and then replaces `path` with a rename.
+pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if path.file_name().is_none() {
+        return fs::write(path, bytes);
+    }
+    let temp = unique_sibling_temp_path(path);
     // `create_new` (O_EXCL) refuses symlinks and pre-existing files, so a
     // predictable temp name cannot redirect the write into another file.
     let mut file = fs::OpenOptions::new()
@@ -1111,29 +1219,11 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return Err(e);
     }
     drop(file);
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(first) => {
-            // Some platforms refuse to rename over an existing file: move the
-            // old file aside and retry, restoring it when the retry fails too.
-            if !path.exists() {
-                let _ = fs::remove_file(&temp);
-                return Err(first);
-            }
-            let bak = temp.with_extension("bak");
-            if fs::rename(path, &bak).is_err() {
-                let _ = fs::remove_file(&temp);
-                return Err(first);
-            }
-            if let Err(e) = fs::rename(&temp, path) {
-                let _ = fs::rename(&bak, path);
-                let _ = fs::remove_file(&temp);
-                return Err(e);
-            }
-            let _ = fs::remove_file(&bak);
-            Ok(())
-        }
+    if let Err(e) = commit_atomic_rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
     }
+    Ok(())
 }
 
 /// Like [`write_file_atomic`], but for secrets such as API keys and bridge
@@ -1143,7 +1233,7 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// (`O_EXCL`) so a pre-created symlink cannot redirect the write.
 pub fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+    if path.file_name().is_none() {
         // No file name to derive a sibling from: fall back to a direct private write.
         let mut opts = fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
@@ -1161,13 +1251,8 @@ pub fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<(
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
         return Ok(());
-    };
-    let n = TMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let temp = path.with_file_name(format!(".{name}.{}.{n}.{nanos}.part", std::process::id()));
+    }
+    let temp = unique_sibling_temp_path(path);
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -1182,29 +1267,11 @@ pub fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<(
         return Err(e);
     }
     drop(file);
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(first) => {
-            // Some platforms refuse to rename over an existing file: move the
-            // old file aside and retry, restoring it when the retry fails too.
-            if !path.exists() {
-                let _ = fs::remove_file(&temp);
-                return Err(first);
-            }
-            let bak = temp.with_extension("bak");
-            if fs::rename(path, &bak).is_err() {
-                let _ = fs::remove_file(&temp);
-                return Err(first);
-            }
-            if let Err(e) = fs::rename(&temp, path) {
-                let _ = fs::rename(&bak, path);
-                let _ = fs::remove_file(&temp);
-                return Err(e);
-            }
-            let _ = fs::remove_file(&bak);
-            Ok(())
-        }
+    if let Err(e) = commit_atomic_rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2020,5 +2087,91 @@ mod tests {
         assert_eq!(loaded.instruments[1].vol_env, m.instruments[1].vol_env);
         assert_eq!(loaded.instruments[1].pan_env, m.instruments[1].pan_env);
         assert_eq!(loaded.instruments[1].vibrato, m.instruments[1].vibrato);
+    }
+
+    #[test]
+    fn project_rejects_absurd_channel_counts_and_oversized_mixr() {
+        let m = Module::new(4);
+        let bytes = encode_project(&m).unwrap();
+        let head_tag = bytes.windows(4).position(|w| w == b"HEAD").unwrap();
+        let payload_start = head_tag + 8;
+        let mut c = Cursor::new(&bytes[payload_start..]);
+        let name_len = c.u32("song").unwrap() as usize;
+        let tracker_start = payload_start + 4 + name_len;
+        let mut tc = Cursor::new(&bytes[tracker_start..]);
+        let tracker_len = tc.u32("tracker").unwrap() as usize;
+        let ch_offset = tracker_start + 4 + tracker_len + 2;
+        assert_eq!(
+            u32::from_le_bytes(bytes[ch_offset..ch_offset + 4].try_into().unwrap()),
+            4
+        );
+
+        for bad_ch in [0u32, MAX_CHANNELS as u32 + 1, 50_000_000, u32::MAX] {
+            let mut tampered = bytes.clone();
+            tampered[ch_offset..ch_offset + 4].copy_from_slice(&bad_ch.to_le_bytes());
+            let res = parse_project(&tampered);
+            assert!(res.is_err(), "channels={bad_ch} must be rejected cleanly");
+        }
+
+        // GRID column_count = u32::MAX in a tiny chunk must fail before allocating.
+        let mut grds_payload = Vec::new();
+        grds_payload.extend_from_slice(&1u32.to_le_bytes()); // count = 1
+        grds_payload.extend_from_slice(&0u32.to_le_bytes()); // empty name
+        grds_payload.extend_from_slice(&0u32.to_le_bytes()); // base_channel = 0
+        grds_payload.extend_from_slice(&u32::MAX.to_le_bytes()); // absurd column_count
+        assert!(read_grids(&mut Cursor::new(&grds_payload)).is_err());
+
+        let mut mixr = Vec::new();
+        mixr.push(1); // MIXR version
+        mixr.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(crate::routing::decode_routing(&mixr, &mut Module::new(4)).is_err());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_atomic_rename_failure_never_moves_existing_target_aside() {
+        let dir = std::env::temp_dir().join(format!("loomtrak_unix_rename_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dest_dir = dir.join("existing_dir");
+        fs::create_dir_all(&dest_dir).unwrap();
+        fs::write(dest_dir.join("keep.txt"), b"keep").unwrap();
+        let temp = dir.join("incoming.part");
+        fs::write(&temp, b"new data").unwrap();
+
+        let res = commit_atomic_rename(&temp, &dest_dir);
+        assert!(res.is_err(), "rename over a non-empty dir must fail");
+        assert!(
+            dest_dir.is_dir(),
+            "existing directory must not be moved aside"
+        );
+        assert_eq!(fs::read(dest_dir.join("keep.txt")).unwrap(), b"keep");
+        // No stray .bak files created next to target.
+        assert!(!dir.join("incoming.bak").exists());
+        assert!(fs::read_dir(&dir).unwrap().count() <= 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn peek_project_name_reads_only_head_chunk() {
+        let mut m = Module::new(4);
+        m.name = "Crash Peek Song".to_string();
+        m.instruments[0] = Instrument {
+            name: "Smp".into(),
+            samples: vec![Sample {
+                data: Pcm::from_vec(vec![0.25f32; 65536]),
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        let full = encode_project(&m).unwrap();
+        assert_eq!(peek_project_name(&full).unwrap(), "Crash Peek Song");
+
+        // Header-only prefix containing just MAGIC+VERSION+HEAD is enough.
+        let head_tag = full.windows(4).position(|w| w == b"HEAD").unwrap();
+        let len = u32::from_le_bytes(full[head_tag + 4..head_tag + 8].try_into().unwrap()) as usize;
+        let head_only = &full[..head_tag + 8 + len];
+        assert_eq!(peek_project_name(head_only).unwrap(), "Crash Peek Song");
+        assert!(peek_project_name(b"not a project").is_err());
     }
 }

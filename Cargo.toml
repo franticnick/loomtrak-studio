@@ -1,6 +1,6 @@
 [package]
 name = "loomtrak-studio"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2021"
 rust-version = "1.85"
 authors = ["LoomTrak Studio contributors"]
@@ -74,7 +74,10 @@ opt-level = 2
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# Keep unwinding enabled so worker panics (caught via `catch_unwind` in worker
+# entry points) cannot abort the whole GUI and destroy unsaved songs. Audio
+# FFI callbacks also wrap `Engine::render` so panics never cross C frames.
+panic = "unwind"
 strip = true
 
 # Fast local builds with smooth real-time audio & GPU UI performance.

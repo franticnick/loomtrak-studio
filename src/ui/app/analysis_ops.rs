@@ -276,34 +276,80 @@ impl App {
             limiter_enabled,
             limiter_ceiling_db,
         };
-        let result = match tab {
-            0 => mix_analysis::analyze_mix(&module, &mix, opts),
-            1 => mix_analysis::analyze_spectrum(&module, &mix, opts),
-            2 => mix_analysis::analyze_masking(&module, &mix, opts),
-            3 => mix_analysis::analyze_clipping(&module, &mix, opts),
-            4 => mix_analysis::compare_stems(&module, &mix, opts),
-            _ => mix_analysis::analyze_arrangement(&module, &mix, opts),
-        };
-        let (title, lines) = match result {
-            Ok(report) => {
-                let mut lines = format_analysis_report(tab, &report);
-                if lines.is_empty() {
-                    lines.push("No data".into());
-                }
-                (
-                    format!("{} - {}", MIX_ANALYSIS_TABS[tab], MIX_ANALYSIS_TITLES[tab]),
-                    lines,
-                )
+        if self.async_io {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let out = crate::catch_worker("Mix analysis worker", || {
+                    compute_analysis_report(tab, &module, &mix, opts)
+                });
+                let (title, lines) = out.unwrap_or_else(|e| {
+                    (
+                        format!("{} - analysis failed", MIX_ANALYSIS_TABS[tab]),
+                        vec![format!("Error: {e}")],
+                    )
+                });
+                let _ = tx.send((title, lines));
+            });
+            self.mix_analysis_job = Some(MixAnalysisJob { tab, rx });
+            if let Some(Dialog::MixAnalysis(st)) = self.dialog.as_mut() {
+                st.title = format!("{} - computing...", MIX_ANALYSIS_TABS[tab]);
+                st.lines = vec![
+                    "Rendering audio and computing analysis on a background thread...".into(),
+                    "UI stays responsive; the report will appear here when ready.".into(),
+                    "Esc closes this dialog (running analysis is discarded).".into(),
+                ];
+                st.scroll = 0;
             }
-            Err(e) => (
-                format!("{} - analysis failed", MIX_ANALYSIS_TABS[tab]),
-                vec![format!("Error: {e}")],
-            ),
-        };
+            return;
+        }
+        let (title, lines) = compute_analysis_report(tab, &module, &mix, opts);
         if let Some(Dialog::MixAnalysis(st)) = self.dialog.as_mut() {
             st.title = title;
             st.lines = lines;
             st.scroll = 0;
+        }
+    }
+
+    pub fn poll_mix_analysis_job(&mut self) -> bool {
+        let Some(job) = self.mix_analysis_job.as_ref() else {
+            return false;
+        };
+        let msg = match job.rx.try_recv() {
+            Ok(m) => Ok(m),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(()),
+        };
+        let Some(job) = self.mix_analysis_job.take() else {
+            return false;
+        };
+        let (title, lines) = match msg {
+            Ok((t, l)) => (t, l),
+            Err(()) => (
+                format!("{} - analysis failed", MIX_ANALYSIS_TABS[job.tab]),
+                vec!["Error: analysis worker stopped unexpectedly".into()],
+            ),
+        };
+        // Apply only if dialog is still open on the same tab that was computed.
+        if let Some(Dialog::MixAnalysis(st)) = self.dialog.as_mut() {
+            if st.tab == job.tab {
+                st.title = title;
+                st.lines = lines;
+                st.scroll = 0;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Block until background analysis finishes (screenshot CLI / tests only;
+    /// interactive GUI frames poll `poll_mix_analysis_job` non-blockingly).
+    pub fn wait_for_mix_analysis(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while self.mix_analysis_job.is_some() && std::time::Instant::now() < deadline {
+            self.poll_mix_analysis_job();
+            if self.mix_analysis_job.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
     }
 
@@ -869,5 +915,37 @@ impl App {
             other => return Err(other),
         }
         Ok(())
+    }
+}
+
+fn compute_analysis_report(
+    tab: usize,
+    module: &crate::model::Module,
+    mix: &crate::engine::MixSnapshot,
+    opts: AnalysisOpts,
+) -> (String, Vec<String>) {
+    let result = match tab {
+        0 => mix_analysis::analyze_mix(module, mix, opts),
+        1 => mix_analysis::analyze_spectrum(module, mix, opts),
+        2 => mix_analysis::analyze_masking(module, mix, opts),
+        3 => mix_analysis::analyze_clipping(module, mix, opts),
+        4 => mix_analysis::compare_stems(module, mix, opts),
+        _ => mix_analysis::analyze_arrangement(module, mix, opts),
+    };
+    match result {
+        Ok(report) => {
+            let mut lines = format_analysis_report(tab, &report);
+            if lines.is_empty() {
+                lines.push("No data".into());
+            }
+            (
+                format!("{} - {}", MIX_ANALYSIS_TABS[tab], MIX_ANALYSIS_TITLES[tab]),
+                lines,
+            )
+        }
+        Err(e) => (
+            format!("{} - analysis failed", MIX_ANALYSIS_TABS[tab]),
+            vec![format!("Error: {e}")],
+        ),
     }
 }

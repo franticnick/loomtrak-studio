@@ -69,7 +69,7 @@ On Windows the binary is `target\release\loomtrak-studio.exe`. Open a module dir
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
-`panic = "abort"` (see `Cargo.toml`).
+unwind panic handling so isolated worker panics never abort the app (`Cargo.toml`).
 
 The app opens with the built-in procedurally synthesized demo **“Neon
 Circuit”**, stopped and ready to play. If no audio output device is available,
@@ -251,7 +251,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak-studio`.
 ## Testing
 
 ```bash
-cargo test --locked      # 554 tests: 428 library unit + 126 UI integration
+cargo test --locked      # 588 tests: 459 library unit + 129 UI integration
 cargo test --release
 cargo build --release
 ```

@@ -14,19 +14,21 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Verify checkout
         shell: bash
         run: test -f Cargo.toml
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Install Linux build dependencies
         run: |
@@ -82,8 +84,11 @@ jobs:
           exec "$HERE/usr/bin/loomtrak-studio" "$@"
           APPRUN
           chmod +x "$APPDIR/AppRun"
-          curl -fsSL -o /tmp/appimagetool.AppImage \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          # Pinned release with SHA-256 verification (never run a mutable binary in CI).
+          APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+          curl --retry 5 --retry-all-errors --retry-delay 3 -fsSL -o /tmp/appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "$APPIMAGETOOL_SHA256  /tmp/appimagetool.AppImage" | sha256sum -c -
           chmod +x /tmp/appimagetool.AppImage
           (cd /tmp && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
           ARCH=x86_64 /tmp/squashfs-root/AppRun --no-appstream "$APPDIR" \
@@ -92,7 +97,7 @@ jobs:
           rm -rf "$APPDIR"
 
       - name: Upload Linux packages
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: linux-packages
           path: |
@@ -106,19 +111,21 @@ jobs:
     runs-on: ubuntu-22.04-arm
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Verify checkout
         shell: bash
         run: test -f Cargo.toml
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Install Linux build dependencies
         run: |
@@ -152,7 +159,7 @@ jobs:
           tar -C dist -czf "dist/LoomTrakStudio-${VERSION}-linux-aarch64.tar.gz" "loomtrak-studio-${VERSION}-linux-aarch64"
 
       - name: Upload ARM64 packages
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: linux-arm64-packages
           path: |
@@ -164,7 +171,7 @@ jobs:
     name: Arch Linux (.pkg.tar.zst)
     runs-on: ubuntu-22.04
     container:
-      image: archlinux:base-devel
+      image: archlinux:base-devel@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8
       options: --user root
     steps:
       - name: Install build dependencies
@@ -190,7 +197,7 @@ jobs:
           cp /build/loomtrak-studio-[0-9]*.pkg.tar.zst dist/
 
       - name: Upload Arch package
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: arch-packages
           path: dist/*.pkg.tar.zst
@@ -201,19 +208,21 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Verify checkout
         shell: bash
         run: test -f Cargo.toml
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Add macOS targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -293,7 +302,7 @@ jobs:
           ls -lh dist
 
       - name: Upload macOS packages
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: macos-packages
           path: |
@@ -306,19 +315,21 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Verify checkout
         shell: bash
         run: test -f Cargo.toml
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Build release binary
         # ThinLTO makes rustc-LLVM run out of memory on the Windows runner;
@@ -359,7 +370,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows packages
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: windows-packages
           path: |
@@ -368,139 +379,101 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish GitHub Release
-    needs: [build-linux, build-linux-arm64, build-arch, build-windows]
-    if: needs.build-linux.result == 'success' && needs.build-linux-arm64.result == 'success' && needs.build-arch.result == 'success' && needs.build-windows.result == 'success'
+    name: Publish GitHub Release (all platforms + provenance)
+    needs: [build-linux, build-linux-arm64, build-arch, build-macos, build-windows]
+    if: >-
+      needs.build-linux.result == 'success' &&
+      needs.build-linux-arm64.result == 'success' &&
+      needs.build-arch.result == 'success' &&
+      needs.build-macos.result == 'success' &&
+      needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
-        continue-on-error: true
-
-      - name: Retry checkout if needed
-        if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v6
-
-      - name: Verify checkout
-        shell: bash
-        run: test -f Cargo.toml
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Download release artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Create checksums and publish release
+      - name: Stage packages, SHA256SUMS and latest.json
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          GITHUB_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          echo "Downloaded artifact tree:"
           find release-assets -type f -printf '%p\n' | sort
           mkdir -p release
           find release-assets -type f \( -name '*.deb' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' \
             -o -name '*.tar.gz' -o -name '*.zip' -o -name '*.exe' -o -name '*.dmg' \) \
             -exec cp -v {} release/ \;
-          test "$(ls -A release)" != ""
+          test "$(ls -A release | wc -l)" -eq 10
           (cd release && sha256sum -- * > SHA256SUMS.txt)
-          python3 - "$TAG" "$GITHUB_REPOSITORY" <<'PY' > release/latest.json
-          import json, pathlib, sys
-          tag, repo = sys.argv[1], sys.argv[2]
+          python3 - <<'PYEOF'
+          import json, pathlib, os
+          tag = os.environ["TAG"]
+          repo = os.environ["GITHUB_REPO"]
           base = f"https://github.com/{repo}/releases/download/{tag}"
-          assets = [
-              {"name": p.name, "browser_download_url": f"{base}/{p.name}"}
-              for p in sorted(pathlib.Path("release").iterdir())
-              if p.is_file() and p.name != "latest.json"
-          ]
-          print(json.dumps({
+          names = sorted(p.name for p in pathlib.Path("release").iterdir() if p.is_file() and p.name != "latest.json")
+          assert len(names) == 11 and "SHA256SUMS.txt" in names, names
+          assets = [{"name": n, "browser_download_url": f"{base}/{n}"} for n in names]
+          pathlib.Path("release/latest.json").write_text(json.dumps({
               "tag_name": tag,
               "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
               "assets": assets,
-          }, indent=2))
-          PY
+          }, indent=2) + "\n", encoding="utf-8")
+          PYEOF
           ls -lh release
-          python3 - "$TAG" <<'PY' > notes.md
-          import pathlib
-          import re
-          import sys
-          
-          tag = sys.argv[1]
-          root = pathlib.Path('.')
-          changelog = (root / 'CHANGELOG.md').read_text(encoding='utf-8')
-          m = re.search(
-              rf'^##\s+{re.escape(tag)}\b[^\n]*\n(.*?)(?=^##\s+|\Z)',
-              changelog,
-              re.MULTILINE | re.DOTALL,
-          )
+
+      - name: Generate release notes
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYEOF'
+          import pathlib, re, os
+          tag = os.environ["TAG"]
+          changelog = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8')
+          m = re.search(rf'^##\s+{re.escape(tag)}\b[^\n]*\n(.*?)(?=^##\s+|\Z)', changelog, re.MULTILINE | re.DOTALL)
           if not m:
-              sys.exit(f'CHANGELOG.md has no section for {tag}')
-          template = (root / '.github/release-notes-template.md').read_text(encoding='utf-8')
+              raise SystemExit(f'CHANGELOG.md has no section for {tag}')
+          template = pathlib.Path('.github/release-notes-template.md').read_text(encoding='utf-8')
           notes = template.replace('{{TAG}}', tag).replace('{{CHANGELOG}}', m.group(1).strip())
-          sys.stdout.write(notes)
-          PY
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "LoomTrak Studio $TAG" --notes-file notes.md
-          else
-            gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --title "LoomTrak Studio $TAG" --notes-file notes.md
-          fi
+          pathlib.Path('notes.md').write_text(notes, encoding='utf-8')
+          PYEOF
 
-  publish-macos:
-    name: Publish macOS artifacts
-    needs: [build-macos, publish]
-    if: needs.build-macos.result == 'success' && needs.publish.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download macOS artifacts
-        uses: actions/download-artifact@v7
+      - name: Attest build provenance for release packages
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          name: macos-packages
-          path: mac-assets
+          subject-path: |
+            release/*.deb
+            release/*.AppImage
+            release/*.pkg.tar.zst
+            release/*.tar.gz
+            release/*.zip
+            release/*.exe
+            release/*.dmg
 
-      - name: Upload macOS artifacts and update checksums
+      - name: Publish release (upload all assets before un-drafting)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          ls -lh mac-assets
-          gh release upload "$TAG" mac-assets/* --clobber --repo "$GITHUB_REPOSITORY"
-          mkdir -p sums
-          cd sums
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir . || true
-          if [ -f SHA256SUMS.txt ]; then
-            grep -v 'macos-universal' SHA256SUMS.txt > new.txt || true
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --title "LoomTrak Studio $TAG" --notes-file notes.md --draft=false --repo "$GITHUB_REPOSITORY"
           else
-            : > new.txt
+            gh release create "$TAG" --draft --title "LoomTrak Studio $TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
           fi
-          (cd ../mac-assets && sha256sum -- *.dmg *.zip) >> new.txt
-          sort -k2 new.txt -o SHA256SUMS.txt
-          python3 - "$TAG" "$GITHUB_REPOSITORY" <<'PY' > latest.json
-          import json, sys
-          tag, repo = sys.argv[1], sys.argv[2]
-          base = f"https://github.com/{repo}/releases/download/{tag}"
-          names = []
-          with open("SHA256SUMS.txt", encoding="utf-8") as f:
-              for line in f:
-                  parts = line.split()
-                  if len(parts) >= 2:
-                      n = parts[1].lstrip("*")
-                      if n != "latest.json" and n not in names:
-                          names.append(n)
-          names.append("SHA256SUMS.txt")
-          assets = [{"name": n, "browser_download_url": f"{base}/{n}"} for n in sorted(set(names))]
-          print(json.dumps({
-              "tag_name": tag,
-              "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
-              "assets": assets,
-          }, indent=2))
-          PY
-          gh release upload "$TAG" SHA256SUMS.txt latest.json --clobber --repo "$GITHUB_REPOSITORY"

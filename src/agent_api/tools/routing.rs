@@ -12,16 +12,31 @@ use crate::model::{
 
 impl AgentSession {
     pub(crate) fn get_mixer_state(&self, _args: &Json) -> Result<Json, String> {
-        let ch_count = self.module.channels;
+        let ch_count = self.module.channels.min(crate::model::MAX_CHANNELS);
         let channels: Vec<Json> = (0..ch_count)
             .map(|ch| {
                 Json::obj(vec![
                     ("ch", Json::int(ch as i64)),
-                    ("volume", Json::int(self.mix.channel_volume[ch] as i64)),
-                    ("pan", Json::int(self.mix.channel_pan[ch] as i64)),
-                    ("width", Json::int(self.mix.channel_width[ch] as i64)),
-                    ("mute", Json::Bool(self.mix.mute[ch])),
-                    ("solo", Json::Bool(self.mix.solo[ch])),
+                    (
+                        "volume",
+                        Json::int(self.mix.channel_volume.get(ch).copied().unwrap_or(100) as i64),
+                    ),
+                    (
+                        "pan",
+                        Json::int(self.mix.channel_pan.get(ch).copied().unwrap_or(128) as i64),
+                    ),
+                    (
+                        "width",
+                        Json::int(self.mix.channel_width.get(ch).copied().unwrap_or(100) as i64),
+                    ),
+                    (
+                        "mute",
+                        Json::Bool(self.mix.mute.get(ch).copied().unwrap_or(false)),
+                    ),
+                    (
+                        "solo",
+                        Json::Bool(self.mix.solo.get(ch).copied().unwrap_or(false)),
+                    ),
                 ])
             })
             .collect();

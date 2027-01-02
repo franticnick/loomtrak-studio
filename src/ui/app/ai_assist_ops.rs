@@ -40,6 +40,7 @@ pub(super) struct McpInFlight {
     stateless: bool,
     reply: Sender<Result<Json, String>>,
     result_rx: Receiver<Result<(Json, Module), String>>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -142,36 +143,6 @@ impl AiAssistState {
         (x + 10, y + 46, AI_MODAL_W - 20, AI_CHAT_LOG_H)
     }
 
-    /// Chat log vertical scrollbar rectangle `(x, y, w, h)`.
-    pub fn chat_scrollbar_rect(&self) -> (i32, i32, i32, i32) {
-        let (lx, ly, lw, lh) = self.chat_log_rect();
-        (lx + lw - 9, ly + 2, 7, lh - 4)
-    }
-
-    /// Chat prompt input bar rectangle `(x, y, w, h)`.
-    pub fn prompt_input_rect(&self) -> (i32, i32, i32, i32) {
-        let (x, y, _, _) = self.modal_rect();
-        let bx = x + 10;
-        let bw = AI_MODAL_W - 20;
-        let iy = y + 46 + AI_CHAT_LOG_H + 4 + 22 + 22;
-        (bx, iy, bw - 196, 22)
-    }
-
-    /// Settings text field rectangle `(x, y, w, h)` for one field.
-    pub fn settings_field_rect(&self, field: AiField) -> Option<(i32, i32, i32, i32)> {
-        let (x, y, _, _) = self.modal_rect();
-        let bx = x + 10;
-        let bw = AI_MODAL_W - 20;
-        let y0 = y + 46;
-        let fy = match field {
-            AiField::BaseUrl => y0 + 36,
-            AiField::Model => y0 + 62,
-            AiField::ApiKey => y0 + 88,
-            AiField::Prompt => return None,
-        };
-        Some((bx + 94, fy, bw - 106, 18))
-    }
-
     /// Displayed character count for a text field (API key shows up to 32
     /// mask stars while focused).
     pub fn text_shown_len(&self, field: AiField) -> usize {
@@ -181,42 +152,6 @@ impl AiAssistState {
             AiField::Model => self.config.model.chars().count(),
             AiField::ApiKey => self.config.api_key.chars().count().min(32),
         }
-    }
-
-    /// Visible character window for a text field plus the caret column inside
-    /// it (0 when the field is not focused).
-    pub fn text_window(&self, field: AiField) -> (String, usize) {
-        let max_vis = match field {
-            AiField::Prompt => AI_PROMPT_MAX_VIS,
-            _ => AI_FIELD_MAX_VIS,
-        };
-        let focused = self.focus == field;
-        let chars: Vec<char> = match field {
-            AiField::Prompt => self.prompt.chars().collect(),
-            AiField::BaseUrl => self.config.base_url.chars().collect(),
-            AiField::Model => self.config.model.chars().collect(),
-            AiField::ApiKey => {
-                let len = self.config.api_key.chars().count();
-                if focused {
-                    vec!['*'; len.min(32)]
-                } else {
-                    self.config.api_key.chars().collect()
-                }
-            }
-        };
-        let start = if focused {
-            self.text_scroll.min(chars.len())
-        } else {
-            0
-        };
-        let end = (start + max_vis).min(chars.len());
-        let vis: String = chars[start..end].iter().collect();
-        let caret_col = if focused {
-            self.cursor.min(chars.len()).saturating_sub(start)
-        } else {
-            0
-        };
-        (vis, caret_col)
     }
 }
 
@@ -338,6 +273,16 @@ impl App {
         let mut changed = self.poll_mcp_tool_result();
         if let Some(bridge) = self.mcp_bridge.as_ref() {
             while let Ok(req) = bridge.rx.try_recv() {
+                if req.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = req
+                        .reply
+                        .send(Err("MCP request expired before queuing".into()));
+                    continue;
+                }
+                if self.mcp_pending.len() >= 64 {
+                    let _ = req.reply.send(Err("MCP queue is full; retry later".into()));
+                    continue;
+                }
                 self.mcp_pending.push_back(req);
             }
         }
@@ -378,8 +323,16 @@ impl App {
             module_serial,
             stateless,
             reply,
+            cancel,
             ..
         } = job;
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            // Timed out while running: never mutate the live song after the
+            // caller already got a timeout (and may already have retried).
+            let _ = reply.send(Err("MCP request timed out; result discarded".into()));
+            self.set_status(format!("MCP live: {tool} (timed out, discarded)"));
+            return true;
+        }
         match finished {
             Ok((val, updated)) => {
                 let is_dry_run = val.get("dry_run").and_then(Json::as_bool) == Some(true);
@@ -427,7 +380,14 @@ impl App {
             tool_name,
             arguments: args,
             reply,
+            cancel,
         } = req;
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = reply.send(Err(
+                "MCP request expired or was cancelled before execution".into()
+            ));
+            return false;
+        }
         let mut changed = false;
         let response = match method.as_str() {
             "ping" => Ok(Json::obj(vec![("pong", Json::Bool(true))])),
@@ -494,15 +454,18 @@ impl App {
                         let worker_name = name.clone();
                         let (tx, rx) = mpsc::channel();
                         thread::spawn(move || {
-                            let mut session = AgentSession::with_mix(
-                                worker_module,
-                                mix,
-                                limiter_enabled,
-                                limiter_ceiling_db,
-                            );
-                            let res = session
-                                .call_tool(&worker_name, &args)
-                                .map(|v| (v, session.module));
+                            let res = crate::catch_worker("MCP worker tool", || {
+                                let mut session = AgentSession::with_mix(
+                                    worker_module,
+                                    mix,
+                                    limiter_enabled,
+                                    limiter_ceiling_db,
+                                );
+                                session
+                                    .call_tool(&worker_name, &args)
+                                    .map(|v| (v, session.module))
+                            })
+                            .and_then(|inner| inner);
                             let _ = tx.send(res);
                         });
                         self.mcp_inflight = Some(McpInFlight {
@@ -512,6 +475,7 @@ impl App {
                             stateless,
                             reply,
                             result_rx: rx,
+                            cancel,
                         });
                         self.set_status(format!("MCP live: {name}..."));
                         return true;
@@ -719,31 +683,6 @@ impl App {
         self.ai_cursor_end();
     }
 
-    /// Focus a text field and place the caret under horizontal click column
-    /// `col` (0-based cell inside the visible text window).
-    pub fn ai_click_text_field(&mut self, field: AiField, col: usize) {
-        if self.ai_state.focus != field {
-            self.ai_state.focus = field;
-            self.ai_state.cursor = self.ai_active_len();
-            self.ai_state.text_scroll = 0;
-            self.ai_sync_text_scroll();
-        }
-        let max_vis = match field {
-            AiField::Prompt => AI_PROMPT_MAX_VIS,
-            _ => AI_FIELD_MAX_VIS,
-        };
-        let len = self.ai_active_len();
-        let shown_len = self.ai_state.text_shown_len(field);
-        let start = self.ai_state.text_scroll.min(shown_len);
-        let col = col.min(max_vis.saturating_sub(1));
-        let mut pos = (start + col).min(shown_len);
-        if matches!(field, AiField::ApiKey) && shown_len < len && pos >= shown_len {
-            pos = len;
-        }
-        self.ai_state.cursor = pos.min(len);
-        self.ai_sync_text_scroll();
-    }
-
     /// Keep the focused text field's visible character window anchored while
     /// following the caret (pins to the right edge when the caret is at end).
     fn ai_sync_text_scroll(&mut self) {
@@ -946,7 +885,9 @@ impl App {
         self.ai_state.scanning = true;
         self.set_status("Scanning local AI servers (Ollama, llama.cpp, LM Studio)...");
         thread::spawn(move || {
-            let found = ai_assist::discover_local_models();
+            let found =
+                crate::catch_worker("AI local model scan", ai_assist::discover_local_models)
+                    .unwrap_or_default();
             let _ = tx.send(AiWorkerEvent::Discovered(found));
         });
     }
@@ -1012,27 +953,30 @@ impl App {
         thread::spawn(move || {
             let tx_prog = tx.clone();
             let tx_confirm = tx.clone();
-            let res = ai_assist::run_prompt_with_progress(
-                &cfg,
-                module_snapshot,
-                mix_snapshot,
-                limiter_enabled,
-                limiter_ceiling_db,
-                &prompt,
-                |p| {
-                    let _ = tx_prog.send(AiWorkerEvent::Progress(Box::new(p)));
-                },
-                |req| {
-                    let (reply_tx, reply_rx) = mpsc::channel();
-                    if tx_confirm
-                        .send(AiWorkerEvent::ConfirmWrite(req.clone(), reply_tx))
-                        .is_err()
-                    {
-                        return false;
-                    }
-                    reply_rx.recv().unwrap_or(false)
-                },
-            );
+            let res = crate::catch_worker("AI Assist turn", || {
+                ai_assist::run_prompt_with_progress(
+                    &cfg,
+                    module_snapshot,
+                    mix_snapshot,
+                    limiter_enabled,
+                    limiter_ceiling_db,
+                    &prompt,
+                    |p| {
+                        let _ = tx_prog.send(AiWorkerEvent::Progress(Box::new(p)));
+                    },
+                    |req| {
+                        let (reply_tx, reply_rx) = mpsc::channel();
+                        if tx_confirm
+                            .send(AiWorkerEvent::ConfirmWrite(req.clone(), reply_tx))
+                            .is_err()
+                        {
+                            return false;
+                        }
+                        reply_rx.recv().unwrap_or(false)
+                    },
+                )
+            })
+            .and_then(|inner| inner);
             let _ = tx.send(AiWorkerEvent::Turn(Box::new(res)));
         });
         self.set_status("AI Assist working...");
@@ -1313,6 +1257,7 @@ mod tests {
             tool_name: Some(name.into()),
             arguments: args,
             reply: reply_tx,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
         .unwrap();
         reply_rx
@@ -1412,6 +1357,7 @@ mod tests {
             tool_name: None,
             arguments: Json::obj(vec![]),
             reply: reply_tx,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
         .unwrap();
         let res = wait_mcp_reply(&mut app, &reply_rx).unwrap();
@@ -1419,5 +1365,72 @@ mod tests {
         assert!(tools
             .iter()
             .any(|t| { t.get("name").and_then(Json::as_str) == Some("apply_song_patch") }));
+    }
+
+    #[test]
+    fn mcp_cancelled_requests_are_skipped_and_never_commit_late() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // 1) Pre-cancelled request in queue is rejected before executing worker.
+        let mut app = test_app();
+        let (bridge, tx) = crate::mcp_bridge::McpBridgeHandle::test_pair();
+        app.mcp_bridge = Some(bridge);
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let cancel = std::sync::Arc::new(AtomicBool::new(true));
+        tx.send(LiveMcpRequest {
+            method: "tools/call".into(),
+            tool_name: Some("set_song_meta".into()),
+            arguments: Json::parse(r#"{"name":"SHOULD_NOT_APPLY"}"#).unwrap(),
+            reply: reply_tx,
+            cancel,
+        })
+        .unwrap();
+        app.poll_mcp_bridge();
+        let err = reply_rx.try_recv().expect("immediate reply").unwrap_err();
+        assert!(err.contains("expired"), "{err}");
+        assert!(
+            app.mcp_inflight.is_none(),
+            "cancelled job must not spawn worker"
+        );
+        assert_ne!(app.lock().module.name, "SHOULD_NOT_APPLY");
+
+        // 2) Job that starts on worker but gets cancelled (timeout) before GUI
+        //    collects result never commits to live engine.
+        let orig_name = app.lock().module.name.clone();
+        let (reply_tx2, reply_rx2) = mpsc::channel();
+        let cancel2 = std::sync::Arc::new(AtomicBool::new(false));
+        app.mcp_pending.push_back(LiveMcpRequest {
+            method: "tools/call".into(),
+            tool_name: Some("set_song_meta".into()),
+            arguments: Json::parse(r#"{"name":"LATE_TIMED_OUT_EDIT"}"#).unwrap(),
+            reply: reply_tx2,
+            cancel: std::sync::Arc::clone(&cancel2),
+        });
+        app.poll_mcp_bridge();
+        assert!(app.mcp_inflight.is_some(), "mutating tool runs on worker");
+        cancel2.store(true, Ordering::Relaxed); // simulate 180s bridge timeout firing
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let final_res = loop {
+            app.poll_mcp_tool_result();
+            if let Ok(res) = reply_rx2.try_recv() {
+                break res;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed-out MCP job never finished"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert!(
+            final_res.is_err(),
+            "cancelled result must return error to caller"
+        );
+        assert_eq!(
+            app.lock().module.name,
+            orig_name,
+            "late result must NOT overwrite live song"
+        );
+        assert!(app.mcp_inflight.is_none());
     }
 }

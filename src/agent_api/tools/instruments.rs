@@ -18,7 +18,6 @@ use crate::model::{Instrument, Module, MAX_SAMPLES_PER_INSTRUMENT};
 use crate::synth::{
     generate_sound, preset_count, preset_info, preset_params, SoundModel, SoundParams,
 };
-use crate::wav::WavStreamWriter;
 
 impl AgentSession {
     pub(crate) fn set_instrument_synth(&mut self, args: &Json) -> Result<Json, String> {
@@ -739,6 +738,9 @@ impl AgentSession {
             .and_then(Json::as_str)
             .ok_or("missing 'path'")?;
         let path = PathBuf::from(path_str);
+        if !crate::wav::is_wav_path(&path) {
+            return Err("export_wav 'path' must have a .wav extension".into());
+        }
         let rate = args
             .get("rate")
             .and_then(Json::as_u64)
@@ -757,9 +759,8 @@ impl AgentSession {
             rate,
             duration,
         );
-        let mut writer = WavStreamWriter::create(&path, rate).map_err(|e| e.to_string())?;
-        writer.write_interleaved(&buf).map_err(|e| e.to_string())?;
-        writer.finish().map_err(|e| e.to_string())?;
+        crate::wav::write_wav_stream_atomic(&path, rate, |w| w.write_interleaved(&buf))
+            .map_err(|e| e.to_string())?;
         Ok(Json::obj(vec![
             ("exported", Json::str(path.to_string_lossy().to_string())),
             ("frames", Json::int((buf.len() / 2) as i64)),

@@ -887,21 +887,36 @@ impl Engine {
         if frames == 0 {
             return 0;
         }
+        if self.handoff_mute {
+            out.fill(0.0);
+            return frames;
+        }
         let vis_on = self.vis_active();
         if !self.playing
             && self.active_preview.is_none()
             && !self.master_fx.has_tail()
             && !self.bus_has_tail()
         {
-            if self.stop_tail.is_none() {
-                self.limiter.reset();
-            }
-            let master = self.master_gain();
+            // `last_bus` is already post-master pre-limiter level; feed the
+            // fade ONLY through the limiter (never `process_output`, which
+            // would pump Master FX/bus reverb into new ringing tails after
+            // the fade ends). Running through `limiter.process` keeps the
+            // lookahead delay line in sequence (no 2 ms waveform skip) and
+            // never multiplies master gain a second time.
             for f in 0..frames {
-                let (l, r) = self.stop_tail_sample();
-                self.last_bus = (l * master, r * master);
-                out[f * 2] = self.last_bus.0.clamp(-1.0, 1.0);
-                out[f * 2 + 1] = self.last_bus.1.clamp(-1.0, 1.0);
+                let (tl, tr) = self.stop_tail_sample();
+                if self.stop_tail.is_none() {
+                    // Paused transport keeps `playing == true`, so clear the
+                    // limiter delay line explicitly once the fade finishes.
+                    self.limiter.reset();
+                }
+                self.last_bus = (tl, tr);
+                let (l, r) = self.limiter.process(tl, tr);
+                out[f * 2] = l;
+                out[f * 2 + 1] = r;
+                if vis_on {
+                    self.vis.push_output(l, r);
+                }
             }
             self.decay_meters(frames);
             self.publish_telemetry();
@@ -911,15 +926,18 @@ impl Engine {
             // Frozen transport: output silence (preview notes may still sound),
             // preserve every timing/sample/envelope state, and let meters decay.
             if self.active_preview.is_none() && !self.master_fx.has_tail() && !self.bus_has_tail() {
-                if self.stop_tail.is_none() {
-                    self.limiter.reset();
-                }
-                let master = self.master_gain();
                 for f in 0..frames {
-                    let (l, r) = self.stop_tail_sample();
-                    self.last_bus = (l * master, r * master);
-                    out[f * 2] = self.last_bus.0.clamp(-1.0, 1.0);
-                    out[f * 2 + 1] = self.last_bus.1.clamp(-1.0, 1.0);
+                    let (tl, tr) = self.stop_tail_sample();
+                    if self.stop_tail.is_none() {
+                        self.limiter.reset();
+                    }
+                    self.last_bus = (tl, tr);
+                    let (l, r) = self.limiter.process(tl, tr);
+                    out[f * 2] = l;
+                    out[f * 2 + 1] = r;
+                    if vis_on {
+                        self.vis.push_output(l, r);
+                    }
                 }
                 self.decay_meters(frames);
                 self.publish_telemetry();

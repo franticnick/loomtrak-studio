@@ -22,7 +22,6 @@ use crate::music_theory::{
     invert_note_diatonic, parse_degree_json, parse_root_arg, resolve_scale_from_args,
     transpose_note_diatonic,
 };
-use crate::wav::WavStreamWriter;
 
 impl AgentSession {
     pub(crate) fn set_instrument_envelope(&mut self, args: &Json) -> Result<Json, String> {
@@ -1400,9 +1399,8 @@ impl AgentSession {
                 continue;
             }
             let out_path = dir.join(format!("{prefix}_ch{:02}.wav", ch + 1));
-            let mut writer = WavStreamWriter::create(&out_path, rate).map_err(|e| e.to_string())?;
-            writer.write_interleaved(&pcm).map_err(|e| e.to_string())?;
-            writer.finish().map_err(|e| e.to_string())?;
+            crate::wav::write_wav_stream_atomic(&out_path, rate, |w| w.write_interleaved(&pcm))
+                .map_err(|e| e.to_string())?;
             written.push(Json::obj(vec![
                 ("ch", Json::int(ch as i64)),
                 ("path", Json::str(out_path.to_string_lossy().to_string())),

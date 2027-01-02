@@ -5057,6 +5057,13 @@ fn draw_open_popups(
                         dirty = true;
                     }
                 }
+                // One-pass non-empty cell counts for visible rows.
+                let mut event_counts = vec![0usize; total];
+                for idx in scroll..(scroll + vis).min(total) {
+                    if let Some(pt) = module.pattern_at(idx) {
+                        event_counts[idx] = pt.cells.iter().filter(|c| !c.is_empty()).count();
+                    }
+                }
                 for row_i in 0..vis {
                     let idx = scroll + row_i;
                     if idx >= total {
@@ -5103,7 +5110,7 @@ fn draw_open_popups(
                     );
                     let (rows, events) = module
                         .pattern_at(idx)
-                        .map(|pt| (pt.rows, pt.cells.iter().filter(|c| !c.is_empty()).count()))
+                        .map(|pt| (pt.rows, event_counts.get(idx).copied().unwrap_or(0)))
                         .unwrap_or((0, 0));
                     let used: Vec<usize> = module
                         .orders
@@ -5112,11 +5119,14 @@ fn draw_open_popups(
                         .filter_map(|(oi, &pt)| (pt as usize == idx).then_some(oi))
                         .collect();
                     let mut lane_uses: Vec<(usize, usize)> = Vec::new();
-                    for slot in 0..module.orders.len() {
+                    'find_lanes: for slot in 0..module.orders.len() {
                         for ch in 0..module.channels {
                             if let LaneRef::Pattern(pt) = module.lane_ref(slot, ch) {
-                                if pt as usize == idx && lane_uses.len() < 3 {
+                                if pt as usize == idx {
                                     lane_uses.push((slot, ch));
+                                    if lane_uses.len() >= 3 {
+                                        break 'find_lanes;
+                                    }
                                 }
                             }
                         }

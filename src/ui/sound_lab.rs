@@ -170,19 +170,6 @@ pub fn sound_lab_knob_layout(model: SoundModel, looped: bool) -> Vec<KnobSlot> {
     }
 }
 
-/// Find which rotary knob (if any) contains logical coordinate `(mx, my)`.
-pub fn sound_lab_knob_at(model: SoundModel, looped: bool, mx: i32, my: i32) -> Option<usize> {
-    for slot in sound_lab_knob_layout(model, looped) {
-        let hit = slot.radius + 8;
-        let dx = mx - slot.cx;
-        let dy = my - slot.cy;
-        if dx * dx + dy * dy <= hit * hit {
-            return Some(slot.ctrl_idx);
-        }
-    }
-    None
-}
-
 impl SoundLabState {
     fn base(
         target: SoundLabTarget,

@@ -828,10 +828,6 @@ fn midi_note_to_xm(note: u8) -> Option<u8> {
     }
 }
 
-pub fn click_in(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
-    rect_contains(rx, ry, rw, rh, x, y)
-}
-
 fn step_visible_channel(visible: &[usize], cur: usize, dir: i32) -> usize {
     if visible.is_empty() {
         return cur;

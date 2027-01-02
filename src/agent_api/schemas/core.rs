@@ -12,7 +12,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
             "new_song",
             "Create a fresh empty module.",
             vec![
-                ("channels", prop("integer", "Channel count (2 or more; the project grows dynamically with no fixed cap).")),
+                ("channels", prop("integer", "Channel count (2–1024; dynamic above 32 with a 1024 safety ceiling).")),
                 ("name", prop("string", "Song title (max 20 chars).")),
                 ("bpm", prop_int_range("Tempo BPM.", 32, 255)),
                 ("speed", prop_int_range("Ticks per row.", 1, 31)),
@@ -29,7 +29,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
                 ("scale", prop("string", "Built-in scale name from list_scales (default style-specific, usually MINOR; chiptune MAJOR).")),
                 ("bpm", prop_int_range("Optional BPM override.", 32, 255)),
                 ("bars", prop_int_range("Bars per pattern (default 4; rows = bars*16).", 2, 16)),
-                ("channels", prop("integer", "Total channels (15 or more; default 16: 10 kit + bass + 3 chord + lead).")),
+                ("channels", prop("integer", "Total channels (15–1024; default 16: 10 kit + bass + 3 chord + lead).")),
                 ("name", prop("string", "Song title (max 20 chars; default 'Starter <Style>').")),
                 ("seed", prop("integer", "Variation seed for pattern 1 lead (default 1).")),
             ],
@@ -60,7 +60,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
                 ("name", prop("string", "Song title.")),
                 ("bpm", prop_int_range("BPM.", 32, 255)),
                 ("speed", prop_int_range("Ticks per row.", 1, 31)),
-                ("channels", prop("integer", "Channel count (2 or more; the project grows dynamically with no fixed cap).")),
+                ("channels", prop("integer", "Channel count (2–1024; dynamic above 32 with a 1024 safety ceiling).")),
                 ("linear", prop("boolean", "XM linear frequency table.")),
                 (
                     "scale_root",

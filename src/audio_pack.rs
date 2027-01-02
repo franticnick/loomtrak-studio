@@ -201,11 +201,15 @@ impl TempFileGuard {
     fn for_target(target: &Path) -> PathBuf {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
         let name = target
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "export.wav".to_string());
-        target.with_file_name(format!(".{name}.lt_tmp_{pid}_{seq}"))
+        target.with_file_name(format!(".{name}.lt_tmp_{pid}_{seq}_{nanos}"))
     }
 
     fn new(path: PathBuf) -> Self {
@@ -800,7 +804,9 @@ fn render_loop_to_wav_with_control(
 
     let tmp_path = TempFileGuard::for_target(out_path);
     let mut guard = TempFileGuard::new(tmp_path.clone());
+    guard.active = false; // declared before `writer` so `writer` closes first on Drop
     let mut writer = WavStreamWriter::create_new(&tmp_path, rate)?;
+    guard.active = true;
     let mut qa_acc = LoopQaAccumulator::new(rate);
 
     let mut left = loop_frames;
@@ -826,19 +832,10 @@ fn render_loop_to_wav_with_control(
     if cancel.load(Ordering::Relaxed) {
         return Err(ExportPackError::Cancelled);
     }
-    // Atomic replacement (on Windows remove existing first if rename won't overwrite).
-    if let Err(err) = std::fs::rename(&tmp_path, out_path) {
-        #[cfg(target_os = "windows")]
-        {
-            let _ = err;
-            let _ = std::fs::remove_file(out_path);
-            std::fs::rename(&tmp_path, out_path)?;
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            return Err(ExportPackError::Error(Ft2Error::Io(err)));
-        }
-    }
+    // Atomic replacement via shared helper (Unix rename replaces atomically;
+    // Windows fallback handles replacement with rollback reporting).
+    crate::project::commit_atomic_rename(&tmp_path, out_path)
+        .map_err(|err| ExportPackError::Error(Ft2Error::Io(err)))?;
     guard.disarm();
     Ok(Some(qa))
 }

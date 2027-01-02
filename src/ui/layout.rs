@@ -131,52 +131,6 @@ pub fn pattern_menu_footer_y() -> i32 {
     PATTERN_MENU_Y + PATTERN_MENU_HEADER_H + PATTERN_MENU_VISIBLE as i32 * PATTERN_MENU_ROW_H + 2
 }
 
-pub fn pattern_menu_new_btn_rect() -> (i32, i32, i32, i32) {
-    (
-        PATTERN_MENU_X + 6,
-        pattern_menu_footer_y(),
-        56,
-        PATTERN_MENU_FOOTER_H,
-    )
-}
-
-pub fn pattern_menu_delete_btn_rect() -> (i32, i32, i32, i32) {
-    (
-        PATTERN_MENU_X + PATTERN_MENU_W - 6 - 78,
-        pattern_menu_footer_y(),
-        78,
-        PATTERN_MENU_FOOTER_H,
-    )
-}
-
-pub fn pattern_menu_item_rect(row_in_view: usize) -> (i32, i32, i32, i32) {
-    let (x, y, w, _h) = pattern_menu_rect();
-    (
-        x + 1,
-        y + PATTERN_MENU_HEADER_H + row_in_view as i32 * PATTERN_MENU_ROW_H,
-        w - 2,
-        PATTERN_MENU_ROW_H,
-    )
-}
-
-/// Pattern index under screen point `(mx, my)` for the open pattern menu.
-pub fn pattern_menu_hit(mx: i32, my: i32, total: usize, scroll: usize) -> Option<usize> {
-    let (x, y, w, h) = pattern_menu_rect();
-    if mx < x || mx >= x + w || my < y || my >= y + h {
-        return None;
-    }
-    let rows_y = y + PATTERN_MENU_HEADER_H;
-    if my < rows_y {
-        return None;
-    }
-    let row = ((my - rows_y) / PATTERN_MENU_ROW_H) as usize;
-    if row >= PATTERN_MENU_VISIBLE {
-        return None;
-    }
-    let idx = scroll + row;
-    (idx < total).then_some(idx)
-}
-
 // Pattern chord-type drop-up menu, anchored above the chord-type button.
 pub const PAT_CHORD_MENU_W: i32 = 120;
 pub const PAT_CHORD_MENU_HEADER_H: i32 = 14;
@@ -190,28 +144,6 @@ pub fn pat_chord_menu_rect() -> (i32, i32, i32, i32) {
     (x, y, PAT_CHORD_MENU_W, h)
 }
 
-pub fn pat_chord_menu_item_rect(index: usize) -> (i32, i32, i32, i32) {
-    let (mx, my, mw, _mh) = pat_chord_menu_rect();
-    (
-        mx + 1,
-        my + PAT_CHORD_MENU_HEADER_H + 1 + index as i32 * PAT_CHORD_MENU_ROW_H,
-        mw - 2,
-        PAT_CHORD_MENU_ROW_H,
-    )
-}
-
-pub fn pat_chord_menu_hit(mx: i32, my: i32) -> Option<usize> {
-    let (x, y, w, h) = pat_chord_menu_rect();
-    if mx < x || mx >= x + w || my < y || my >= y + h {
-        return None;
-    }
-    let rows_y = y + PAT_CHORD_MENU_HEADER_H + 1;
-    if my < rows_y {
-        return None;
-    }
-    let idx = ((my - rows_y) / PAT_CHORD_MENU_ROW_H) as usize;
-    (idx < crate::ui::app::CHORD_TYPES.len()).then_some(idx)
-}
 /// Horizontal channel scrollbar strip directly under the pattern toolbar.
 pub const PAT_SCROLL_Y: i32 = PAT_TOOLBAR_Y + PAT_TOOLBAR_H;
 pub const PAT_SCROLL_H: i32 = 10;
@@ -236,80 +168,6 @@ pub fn pat_channel_thumb(scroll_channel: usize, total_channels: usize) -> (i32, 
         * (PAT_CH_TRACK_W - thumb_w) as f32)
         .round() as i32;
     (PAT_CH_TRACK_X + pos, thumb_w)
-}
-
-/// Top-deck ORDER vertical scroll offset (shared by renderer and hit-testing).
-pub fn deck_order_scroll_offset(
-    offset: usize,
-    selected: usize,
-    playing: Option<usize>,
-    follow: bool,
-    total: usize,
-) -> usize {
-    if total == 0 {
-        return 0;
-    }
-    let visible = DECK_ORDER_VISIBLE;
-    let max_scroll = total.saturating_sub(visible);
-    let mut s = offset.min(max_scroll);
-    if selected < s {
-        s = selected;
-    } else if selected >= s + visible {
-        s = selected + 1 - visible;
-    }
-    if follow {
-        if let Some(po) = playing {
-            if po < s {
-                s = po;
-            } else if po >= s + visible {
-                s = po + 1 - visible;
-            }
-        }
-    }
-    s.min(max_scroll)
-}
-
-/// Horizontal scrollbar thumb `(x, width)` matching `Frame::scrollbar_h`.
-pub fn hscroll_thumb(x: i32, w: i32, total: usize, visible: usize, offset: usize) -> (i32, i32) {
-    let track = (w - 2).max(1) as f32;
-    let max_off = total.saturating_sub(visible);
-    if total == 0 || max_off == 0 {
-        return (x + 1, (w - 2).max(1));
-    }
-    let thumb_w = (((visible as f32 / total as f32) * track).max(8.0) as i32).min(w - 2);
-    let pos = (offset.min(max_off) as f32 / max_off as f32) * (track - thumb_w as f32);
-    (x + 1 + pos as i32, thumb_w)
-}
-
-/// Resolve a horizontal thumb left edge back into a scroll offset.
-pub fn hscroll_offset_for_thumb(
-    x: i32,
-    w: i32,
-    total: usize,
-    visible: usize,
-    thumb_x: i32,
-) -> usize {
-    let track = (w - 2).max(1) as f32;
-    let max_off = total.saturating_sub(visible);
-    if total == 0 || max_off == 0 {
-        return 0;
-    }
-    let thumb_w = (((visible as f32 / total as f32) * track).max(8.0) as i32).min(w - 2);
-    let span = (track - thumb_w as f32).max(1.0);
-    let rel = (thumb_x - (x + 1)) as f32;
-    ((rel.clamp(0.0, span) / span) * max_off as f32).round() as usize
-}
-
-/// Resolve a thumb left-edge x coordinate into a channel scroll offset.
-pub fn pat_channel_from_thumb_x(thumb_x: i32, total_channels: usize) -> usize {
-    let max_scroll = total_channels.saturating_sub(PAT_VISIBLE_CHANNELS);
-    if max_scroll == 0 {
-        return 0;
-    }
-    let (_, thumb_w) = pat_channel_thumb(0, total_channels);
-    let span = (PAT_CH_TRACK_W - thumb_w).max(1);
-    let rel = (thumb_x - PAT_CH_TRACK_X).clamp(0, span);
-    ((rel as f32 / span as f32) * max_scroll as f32).round() as usize
 }
 
 // GRID screen geometry (shared by rendering and mouse hit-testing).
@@ -376,31 +234,6 @@ pub const ACID_LOCK_H: i32 = 56;
 /// Center X coordinate of inline LOOM3 ACID knob `idx` (0..6).
 pub const fn acid_knob_cx(idx: usize) -> i32 {
     ACID_KNOB_X0 + idx as i32 * ACID_KNOB_PITCH
-}
-
-/// Hit-test inline LOOM3 ACID rotary knobs.
-pub fn acid_grid_knob_at(mx: i32, my: i32) -> Option<usize> {
-    let hit_r = ACID_KNOB_R + 10;
-    for idx in 0..ACID_KNOB_COUNT {
-        let cx = acid_knob_cx(idx);
-        let dx = mx - cx;
-        let dy = my - ACID_KNOB_Y;
-        if dx * dx + dy * dy <= hit_r * hit_r {
-            return Some(idx);
-        }
-    }
-    None
-}
-
-/// Hit-test which of the 16 horizontal step columns contains `mx`.
-pub fn acid_step_at_x(mx: i32) -> Option<usize> {
-    if !(ACID_STEP_X..ACID_STEP_X + 16 * ACID_STEP_PITCH).contains(&mx) {
-        return None;
-    }
-    let rel = mx - ACID_STEP_X;
-    let step = (rel / ACID_STEP_PITCH) as usize;
-    let within = rel % ACID_STEP_PITCH;
-    (step < 16 && within < ACID_STEP_W).then_some(step)
 }
 
 // GRID note & scale picker popup geometry.
@@ -543,36 +376,6 @@ pub fn scale_menu_rect(
         }
     };
     (x, y, w, h)
-}
-
-pub fn scale_menu_item_rect(
-    anchor: ScaleMenuAnchor,
-    total: usize,
-    vis_index: usize,
-    grid_popup: Option<(i32, i32)>,
-) -> (i32, i32, i32, i32) {
-    let (mx, my, mw, _mh) = scale_menu_rect(anchor, total, grid_popup);
-    let scrollbar_pad = if total > SCALE_MENU_VISIBLE { 8 } else { 0 };
-    (
-        mx + 1,
-        my + SCALE_MENU_HEADER_H + 1 + vis_index as i32 * SCALE_MENU_ROW_H,
-        mw - 2 - scrollbar_pad,
-        SCALE_MENU_ROW_H,
-    )
-}
-
-pub fn scale_menu_edit_rect(
-    anchor: ScaleMenuAnchor,
-    total: usize,
-    grid_popup: Option<(i32, i32)>,
-) -> (i32, i32, i32, i32) {
-    let (mx, my, mw, mh) = scale_menu_rect(anchor, total, grid_popup);
-    (
-        mx + 2,
-        my + mh - SCALE_MENU_FOOTER_H + 1,
-        mw - 4,
-        SCALE_MENU_FOOTER_H - 3,
-    )
 }
 
 pub fn scale_menu_hit_row(
@@ -723,17 +526,6 @@ pub fn sample_zoom_span(len: usize, zoom: usize) -> usize {
     len.div_ceil(zoom.max(1)).max(1).min(len)
 }
 
-/// Map an absolute frame in a zoomed waveform view to a pixel column.
-pub fn view_frame_to_px(frame: usize, view_start: usize, view_span: usize, x: i32, w: i32) -> i32 {
-    let rel = frame.saturating_sub(view_start).min(view_span);
-    sample_to_px(rel, view_span.max(1), x, w)
-}
-
-/// Map a pixel column in a zoomed waveform view to an absolute frame.
-pub fn px_to_view_frame(px: i32, view_start: usize, view_span: usize, x: i32, w: i32) -> usize {
-    view_start + px_to_sample(px, x, w, view_span.max(1))
-}
-
 // Top-deck order list (expanded across the old channels-panel space; its
 // rows show a compact Song Arranger lane matrix over all channels).
 pub const DECK_ORDER_X: i32 = 432;
@@ -839,29 +631,6 @@ pub fn theme_menu_rect() -> (i32, i32, i32, i32) {
     )
 }
 
-pub fn theme_menu_item_rect(index: usize) -> (i32, i32, i32, i32) {
-    let (mx, my, mw, _mh) = theme_menu_rect();
-    (
-        mx + 1,
-        my + THEME_MENU_HEADER_H + 1 + index as i32 * THEME_MENU_ROW_H,
-        mw - 2,
-        THEME_MENU_ROW_H,
-    )
-}
-
-pub fn theme_menu_hit(mx: i32, my: i32) -> Option<usize> {
-    let (x, y, w, h) = theme_menu_rect();
-    if mx < x || mx >= x + w || my < y || my >= y + h {
-        return None;
-    }
-    let rows_y = y + THEME_MENU_HEADER_H + 1;
-    if my < rows_y {
-        return None;
-    }
-    let idx = ((my - rows_y) / THEME_MENU_ROW_H) as usize;
-    (idx < crate::ui::theme::ALL_THEMES.len()).then_some(idx)
-}
-
 // Live Jam clip launcher.
 pub const JAM_GRID_X: i32 = 6;
 pub const JAM_GRID_Y: i32 = 166;
@@ -912,14 +681,6 @@ pub fn arr_slot_menu_rect(x: i32, y: i32) -> (i32, i32, i32, i32) {
     (cx, cy, ARR_SLOT_MENU_W, h)
 }
 
-pub fn arr_slot_menu_hit(px: i32, py: i32, mx: i32, my: i32) -> Option<usize> {
-    let (x, y, w, h) = arr_slot_menu_rect(px, py);
-    if mx < x || mx >= x + w || my < y + ARR_SLOT_MENU_HEADER_H || my >= y + h - 1 {
-        return None;
-    }
-    let idx = ((my - (y + ARR_SLOT_MENU_HEADER_H)) / ARR_SLOT_MENU_ROW_H) as usize;
-    (idx < ARR_SLOT_MENU_COUNT).then_some(idx)
-}
 pub const LANE_PICKER_VISIBLE: usize = 12;
 pub const LANE_PICKER_ROW_H: i32 = 16;
 /// Folder song picker (opened from the top-bar song title).
@@ -956,17 +717,6 @@ pub fn record_device_list_rect(device_count: usize) -> (i32, i32, i32, i32) {
     )
 }
 
-/// Vertical scrollbar track for the Record Audio device list, when it
-/// overflows.
-pub fn record_device_scrollbar_rect(device_count: usize) -> Option<(i32, i32, i32, i32)> {
-    let rows = device_count + 1;
-    if rows <= RECORD_DEVICES_VISIBLE {
-        return None;
-    }
-    let (lx, ly, lw, lh) = record_device_list_rect(device_count);
-    Some((lx + lw - 8, ly + 1, 7, lh - 2))
-}
-
 /// Sample Slice modal geometry.
 pub const SLICE_MODAL_W: i32 = 760;
 pub const SLICE_MODAL_H: i32 = 440;
@@ -977,13 +727,6 @@ pub fn slice_modal_rect() -> (i32, i32, i32, i32) {
     let x = (crate::ui::fb::SCREEN_W as i32 - w) / 2;
     let y = (crate::ui::fb::SCREEN_H as i32 - h) / 2;
     (x, y, w, h)
-}
-
-/// Waveform preview rectangle inside the Slice modal (shared by rendering
-/// and manual marker hit-testing).
-pub fn slice_wave_rect() -> (i32, i32, i32, i32) {
-    let (x, y, w, _) = slice_modal_rect();
-    (x + 14, y + 37, w - 28, 122)
 }
 
 /// Height of the clickable slice bar strip at the top of the Slice waveform.
@@ -999,10 +742,6 @@ pub fn slice_sensitivity_knob_center() -> (i32, i32) {
 pub fn slice_sensitivity_knob_rect() -> (i32, i32, i32, i32) {
     let (cx, cy) = slice_sensitivity_knob_center();
     (cx - 30, cy - 26, 60, 64)
-}
-pub fn slice_sensitivity_knob_at(mx: i32, my: i32) -> bool {
-    let (x, y, w, h) = slice_sensitivity_knob_rect();
-    mx >= x && mx < x + w && my >= y && my < y + h
 }
 
 // Custom SID kit picker modal (560x316 centered): two columns of 12 SID presets.
@@ -1020,29 +759,11 @@ pub fn grid_sid_modal_rect() -> (i32, i32, i32, i32) {
     (x, y, w, h)
 }
 
-pub fn grid_sid_list_rect() -> (i32, i32, i32, i32) {
-    let (x, y, w, _) = grid_sid_modal_rect();
-    (
-        x + 14,
-        y + 40,
-        w - 28,
-        GRID_SID_ROWS as i32 * GRID_SID_ROW_H,
-    )
-}
-
 // GRID LOOM3 preset picker modal (340x256 centered): built-in + custom presets.
 pub const GRID_ACID_PRESET_MODAL_W: i32 = 340;
 pub const GRID_ACID_PRESET_MODAL_H: i32 = 256;
 pub const GRID_ACID_PRESET_VISIBLE: usize = 12;
 pub const GRID_ACID_PRESET_ROW_H: i32 = 15;
-
-pub fn grid_acid_preset_modal_rect() -> (i32, i32, i32, i32) {
-    let w = GRID_ACID_PRESET_MODAL_W;
-    let h = GRID_ACID_PRESET_MODAL_H;
-    let x = (crate::ui::fb::SCREEN_W as i32 - w) / 2;
-    let y = (crate::ui::fb::SCREEN_H as i32 - h) / 2;
-    (x, y, w, h)
-}
 
 // GRID instrument picker modal (380x256 centered): click a GRID name in the
 // header to open, click a row to switch.
@@ -1050,14 +771,6 @@ pub const GRID_SELECT_MODAL_W: i32 = 380;
 pub const GRID_SELECT_MODAL_H: i32 = 256;
 pub const GRID_SELECT_VISIBLE: usize = 12;
 pub const GRID_SELECT_ROW_H: i32 = 15;
-
-pub fn grid_select_modal_rect() -> (i32, i32, i32, i32) {
-    let w = GRID_SELECT_MODAL_W;
-    let h = GRID_SELECT_MODAL_H;
-    let x = (crate::ui::fb::SCREEN_W as i32 - w) / 2;
-    let y = (crate::ui::fb::SCREEN_H as i32 - h) / 2;
-    (x, y, w, h)
-}
 
 // Starter Kit layer picker modal (560x378 centered): scrollable 20-row list.
 pub const STARTER_LAYER_MODAL_W: i32 = 560;
@@ -1071,26 +784,6 @@ pub fn starter_layer_modal_rect() -> (i32, i32, i32, i32) {
     let x = (crate::ui::fb::SCREEN_W as i32 - w) / 2;
     let y = (crate::ui::fb::SCREEN_H as i32 - h) / 2;
     (x, y, w, h)
-}
-
-pub fn starter_layer_list_rect() -> (i32, i32, i32, i32) {
-    let (x, y, w, _) = starter_layer_modal_rect();
-    (
-        x + 14,
-        y + 38,
-        w - 28 - 10,
-        STARTER_LAYER_VISIBLE as i32 * STARTER_LAYER_ROW_H,
-    )
-}
-
-pub fn starter_layer_scrollbar_rect() -> (i32, i32, i32, i32) {
-    let (x, y, w, _) = starter_layer_modal_rect();
-    (
-        x + w - 14 - 7,
-        y + 39,
-        7,
-        STARTER_LAYER_VISIBLE as i32 * STARTER_LAYER_ROW_H - 2,
-    )
 }
 
 pub const SONG_LIST_ROW_H: i32 = 18;
@@ -1107,16 +800,6 @@ pub fn song_list_modal_rect() -> (i32, i32, i32, i32) {
     )
 }
 
-/// Vertical scrollbar track for the folder song picker when the list
-/// overflows (shared by rendering and mouse hit-testing).
-pub fn song_list_scrollbar_rect() -> (i32, i32, i32, i32) {
-    let (x, y, w, _) = song_list_modal_rect();
-    let lx = x + 10;
-    let ly = y + 84;
-    let lw = w - 20;
-    let lh = SONG_LIST_VISIBLE as i32 * SONG_LIST_ROW_H;
-    (lx + lw - 8, ly + 1, 7, lh - 2)
-}
 /// Import notes dialog (S3M/IT/SID conversion notes).
 pub const IMPORT_NOTES_WRAP: usize = 74;
 pub const IMPORT_NOTES_VISIBLE: usize = 22;
@@ -1226,47 +909,8 @@ pub fn routing_knob_rect(idx: usize) -> (i32, i32, i32, i32) {
     )
 }
 
-/// Hit-test the six CHANNELS tab routing knobs.
-pub fn routing_knob_at(mx: i32, my: i32) -> Option<usize> {
-    (0..6).find(|&idx| {
-        let (x, y, w, h) = routing_knob_rect(idx);
-        mx >= x && mx < x + w && my >= y && my < y + h
-    })
-}
-
 // Lane picker modal (480x300 centered) inner list scrollbar.
 pub const LANE_PICKER_SCROLL_X: i32 = 699;
 pub const LANE_PICKER_SCROLL_Y: i32 = 157;
 pub const LANE_PICKER_SCROLL_W: i32 = 7;
 pub const LANE_PICKER_SCROLL_H: i32 = 190;
-
-/// Thumb `(absolute top, length)` matching `Frame::scrollbar_v` drawing math.
-pub fn vscroll_thumb(y: i32, h: i32, total: usize, visible: usize, offset: usize) -> (i32, i32) {
-    let track = (h - 2).max(1) as f32;
-    let max_off = total.saturating_sub(visible);
-    if total == 0 || max_off == 0 {
-        return (y + 1, (h - 2).max(1));
-    }
-    let thumb_len = (((visible as f32 / total as f32) * track).max(8.0) as i32).min(h - 2);
-    let pos = (offset.min(max_off) as f32 / max_off as f32) * (track - thumb_len as f32);
-    (y + 1 + pos as i32, thumb_len)
-}
-
-/// Resolve a desired thumb top back into a scroll offset.
-pub fn vscroll_offset_for_thumb(
-    y: i32,
-    h: i32,
-    total: usize,
-    visible: usize,
-    thumb_top: i32,
-) -> usize {
-    let track = (h - 2).max(1) as f32;
-    let max_off = total.saturating_sub(visible);
-    if total == 0 || max_off == 0 {
-        return 0;
-    }
-    let thumb_len = (((visible as f32 / total as f32) * track).max(8.0) as i32).min(h - 2);
-    let span = (track - thumb_len as f32).max(1.0);
-    let rel = (thumb_top - (y + 1)) as f32;
-    ((rel.clamp(0.0, span) / span) * max_off as f32).round() as usize
-}

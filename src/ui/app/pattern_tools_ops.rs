@@ -292,13 +292,24 @@ impl App {
                         ("ghost_vel", Json::int(st.groove_ghost_vel as i64)),
                     ])
                 };
-                let mut session = crate::agent_api::AgentSession::new(eng.module.clone());
-                let res = session
-                    .call_tool("transform_pattern", &args)
-                    .map_err(|e| format!("Pattern tool failed: {e}"))?;
+                // Run AgentSession work WITHOUT holding the audio engine lock:
+                // drop guard, clone module in a short lock, run tool, then re-lock
+                // to commit the edited pattern.
+                drop(eng);
+                let module_snap = {
+                    let e = self.lock();
+                    e.module.clone()
+                };
+                let mut session = crate::agent_api::AgentSession::new(module_snap);
+                let res = crate::catch_worker("Pattern tool transform", || {
+                    session.call_tool("transform_pattern", &args)
+                })
+                .and_then(|inner| inner)
+                .map_err(|e| format!("Pattern tool failed: {e}"))?;
                 let Some(new_pat) = session.module.patterns.get(pat_idx).cloned() else {
                     return Err("Pattern tool failed: pattern missing".into());
                 };
+                let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                 self.push_undo_labeled(pat_idx, &pat, "pattern tool");
                 if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                     *p = new_pat;

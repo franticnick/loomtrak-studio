@@ -229,7 +229,7 @@ impl Default for Module {
 
 impl Module {
     pub fn new(channels: usize) -> Self {
-        let channels = channels.max(2);
+        let channels = channels.max(2).min(MAX_CHANNELS);
         let mut instruments = Vec::with_capacity(MAX_INSTRUMENTS);
         for _ in 0..MAX_INSTRUMENTS {
             instruments.push(Instrument::default());
@@ -279,7 +279,8 @@ impl Module {
     /// Make the per-channel routing/mixer vectors match `self.channels`,
     /// preserving existing values for channels that remain.
     pub fn sync_channel_storage(&mut self) {
-        let channels = self.channels.max(1);
+        let channels = self.channels.clamp(1, MAX_CHANNELS);
+        self.channels = channels;
         self.channel_send_a.resize(channels, 0);
         self.channel_send_b.resize(channels, 0);
         self.channel_filter.resize(channels, DEFAULT_CHANNEL_FILTER);
@@ -298,7 +299,7 @@ impl Module {
     /// Grow or shrink the song to `new_channels` channels (minimum 2), resizing
     /// patterns and per-channel state in place while preserving content.
     pub fn set_channels(&mut self, new_channels: usize) {
-        let new_channels = new_channels.max(2);
+        let new_channels = new_channels.max(2).min(MAX_CHANNELS);
         let old_channels = self.channels;
         if new_channels != old_channels {
             for pat in &mut self.patterns {
@@ -1373,7 +1374,7 @@ impl Module {
 
     /// Normalize/repair invariants after loading untrusted files.
     pub fn sanitize(&mut self) {
-        self.channels = self.channels.max(1);
+        self.channels = self.channels.clamp(1, MAX_CHANNELS);
         if self.patterns.is_empty() {
             self.patterns
                 .push(Pattern::new(DEFAULT_ROWS, self.channels));

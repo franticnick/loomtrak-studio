@@ -11,6 +11,13 @@ use crate::error::{format_err, Result};
 use crate::model::Sample;
 use crate::wav;
 
+/// Maximum frames decoded from a single MP3/FLAC import (10 minutes at 48 kHz).
+/// Prevents constant-subframe FLAC bombs or huge files from allocating
+/// unbounded PCM buffers.
+pub const MAX_AUDIO_DECODE_FRAMES: u64 = 28_800_000;
+/// Maximum interleaved f32 values decoded from a single MP3/FLAC import.
+pub const MAX_AUDIO_DECODE_FLOATS: usize = (MAX_AUDIO_DECODE_FRAMES as usize) * 2;
+
 #[derive(Clone, Debug)]
 pub struct AudioData {
     pub sample_rate: u32,
@@ -127,6 +134,11 @@ fn load_mp3_file(path: &Path) -> Result<AudioData> {
                     } else if channels != audio.channels as u16 {
                         return format_err("MP3 channel count changed mid-stream");
                     }
+                    if out.len().saturating_add(audio.pcm.len()) > MAX_AUDIO_DECODE_FLOATS {
+                        return format_err(
+                            "MP3 audio exceeds the maximum import length (10 minutes at 48 kHz)",
+                        );
+                    }
                     for frame in audio.pcm.chunks_exact(ch) {
                         for &s in frame {
                             out.push(if s.is_finite() {
@@ -183,6 +195,24 @@ fn flac_result<T>(result: std::result::Result<T, claxon::Error>) -> Result<T> {
     result.map_err(|e| crate::error::Ft2Error::Format(format!("FLAC decode error: {e}")))
 }
 
+fn decode_flac_samples<R: std::io::Read>(
+    reader: &mut claxon::FlacReader<R>,
+    scale: f32,
+    max_floats: usize,
+) -> Result<Vec<f32>> {
+    let mut out = Vec::new();
+    // `.take(max_floats + 1)` bounds work and memory even for constant
+    // subframes that expand tiny blocks into thousands of samples.
+    for sample in reader.samples().take(max_floats.saturating_add(1)) {
+        let v = (flac_result(sample)? as f32 * scale).clamp(-1.0, 1.0);
+        out.push(v);
+    }
+    if out.len() > max_floats {
+        return format_err("FLAC audio exceeds the maximum import length (10 minutes at 48 kHz)");
+    }
+    Ok(out)
+}
+
 fn load_flac_file(path: &Path) -> Result<AudioData> {
     let mut file = File::open(path)?;
     skip_flac_id3(&mut file)?;
@@ -203,13 +233,16 @@ fn load_flac_file(path: &Path) -> Result<AudioData> {
             info.bits_per_sample
         ));
     }
+    if let Some(total) = info.samples {
+        if total > MAX_AUDIO_DECODE_FRAMES {
+            return format_err(
+                "FLAC audio exceeds the maximum import length (10 minutes at 48 kHz)",
+            );
+        }
+    }
     let bits = info.bits_per_sample as u16;
     let scale = 1.0f32 / (1u64 << (bits - 1)) as f32;
-    let mut out = Vec::new();
-    for sample in reader.samples() {
-        let v = (flac_result(sample)? as f32 * scale).clamp(-1.0, 1.0);
-        out.push(v);
-    }
+    let out = decode_flac_samples(&mut reader, scale, MAX_AUDIO_DECODE_FLOATS)?;
     if out.is_empty() {
         return format_err("FLAC contains no audio frames");
     }
@@ -324,5 +357,114 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(mp3_err.contains("MP3"), "{mp3_err}");
         assert!(flac_err.contains("FLAC"), "{flac_err}");
+    }
+
+    fn test_crc8(data: &[u8]) -> u8 {
+        let mut crc = 0u8;
+        for &b in data {
+            crc ^= b;
+            for _ in 0..8 {
+                crc = if crc & 0x80 != 0 {
+                    (crc << 1) ^ 0x07
+                } else {
+                    crc << 1
+                };
+            }
+        }
+        crc
+    }
+
+    fn test_crc16(data: &[u8]) -> u16 {
+        let mut crc = 0u16;
+        for &b in data {
+            crc ^= (b as u16) << 8;
+            for _ in 0..8 {
+                crc = if crc & 0x8000 != 0 {
+                    (crc << 1) ^ 0x8005
+                } else {
+                    crc << 1
+                };
+            }
+        }
+        crc
+    }
+
+    /// Minimal valid FLAC stream of `frame_count` stereo constant-subframe
+    /// blocks (4096 frames each) with `streaminfo_samples` in STREAMINFO.
+    fn constant_flac(frame_count: usize, streaminfo_samples: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"fLaC");
+        let mut si = Vec::with_capacity(34);
+        si.extend_from_slice(&[0x10, 0x00, 0x10, 0x00]); // min/max block size 4096
+        si.extend_from_slice(&[0, 0, 0, 0, 0, 0]); // min/max frame size unknown
+        let sr: u64 = 44100;
+        let ch_m1: u64 = 1;
+        let bps_m1: u64 = 15;
+        si.push(((sr >> 12) & 0xff) as u8);
+        si.push(((sr >> 4) & 0xff) as u8);
+        si.push((((sr & 0xf) << 4) | (ch_m1 << 1) | (bps_m1 >> 4)) as u8);
+        si.push((((bps_m1 & 0xf) << 4) | ((streaminfo_samples >> 32) & 0xf)) as u8);
+        si.extend_from_slice(&(streaminfo_samples & 0xffff_ffff).to_be_bytes()[4..8]);
+        si.extend_from_slice(&[0u8; 16]); // md5
+        out.push(0x80); // last metadata block, type 0 (STREAMINFO)
+        out.extend_from_slice(&[0x00, 0x00, 0x22]); // 34 bytes big-endian length
+        out.extend_from_slice(&si);
+
+        for idx in 0..frame_count {
+            let mut frame = vec![0xFF, 0xF8, 0x79, 0x18]; // sync, blocksize-16, sr=44.1k, 2ch, bps=16
+                                                          // UTF-8 coded frame number (supports up to 0x7FFF for 2-byte form)
+            if idx < 0x80 {
+                frame.push(idx as u8);
+            } else {
+                frame.push(0xC0 | ((idx >> 6) as u8 & 0x1f));
+                frame.push(0x80 | (idx as u8 & 0x3f));
+            }
+            frame.extend_from_slice(&((4096u16 - 1).to_be_bytes()));
+            let crc8 = test_crc8(&frame);
+            frame.push(crc8);
+            // Two constant subframes (type 000000, no wasted bits, 16-bit value 32767)
+            for _ in 0..2 {
+                frame.push(0x00);
+                frame.extend_from_slice(&32767i16.to_be_bytes());
+            }
+            let crc16 = test_crc16(&frame);
+            frame.extend_from_slice(&crc16.to_be_bytes());
+            out.extend_from_slice(&frame);
+        }
+        out
+    }
+
+    #[test]
+    fn flac_constant_subframe_bomb_is_capped_before_oom() {
+        let dir = std::env::temp_dir().join(format!("loomtrak_flac_bomb_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // 1) STREAMINFO declaring an oversized total sample count is rejected
+        //    immediately from the tiny header alone.
+        let hdr_path = dir.join("oversized_streaminfo.flac");
+        std::fs::write(&hdr_path, constant_flac(0, MAX_AUDIO_DECODE_FRAMES + 1)).unwrap();
+        let err = load_audio_file(&hdr_path).unwrap_err().to_string();
+        assert!(err.contains("maximum import length"), "{err}");
+
+        // 2) Constant subframes with unknown STREAMINFO length expand ~32,768x
+        //    (20-byte block -> 4096 stereo frames = 8192 floats); decoding with
+        //    a bounded helper must stop at the budget instead of reading all
+        //    frames or allocating unbounded memory.
+        let bomb_path = dir.join("const_bomb.flac");
+        std::fs::write(&bomb_path, constant_flac(40, 0)).unwrap();
+        let mut file = File::open(&bomb_path).unwrap();
+        let mut reader = claxon::FlacReader::new(&mut file).unwrap();
+        let budget = 50_000usize; // < 7 frames' worth (7 * 8192 = 57,344 floats)
+        let err = decode_flac_samples(&mut reader, 1.0 / 32768.0, budget)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("maximum import length"), "{err}");
+
+        // A stream within budget decodes cleanly through the same helper.
+        let mut file2 = File::open(&bomb_path).unwrap();
+        let mut reader2 = claxon::FlacReader::new(&mut file2).unwrap();
+        let ok = decode_flac_samples(&mut reader2, 1.0 / 32768.0, 40 * 8192).unwrap();
+        assert_eq!(ok.len(), 40 * 8192);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

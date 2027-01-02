@@ -140,7 +140,7 @@ pub(crate) fn tool_defs() -> Vec<Json> {
             "export_preview",
             "Render a short WAV preview (full mix, solo_channels, or single instrument note audition) and return its path, peak/RMS/LUFS, spectral bands, and per-bar RMS envelope.",
             vec![
-                ("path", prop("string", "Optional output WAV path (defaults to temp dir).")),
+                ("path", prop("string", "Optional output WAV path (.wav extension required; defaults to temp dir). AI Assist asks to confirm file writes.")),
                 ("start_order", prop_int_range("Optional 0-based order slot to start from.", 0, 255)),
                 ("seconds", prop_num_range("Max seconds to render (default 8.0, or 2.0 for instrument preview).", 0.25, 30.0)),
                 ("rate", prop_int_range("Sample rate Hz (default 44100).", 8000, 96000)),

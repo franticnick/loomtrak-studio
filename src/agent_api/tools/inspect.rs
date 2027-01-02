@@ -794,6 +794,9 @@ impl AgentSession {
         } else {
             std::env::temp_dir().join(format!("loomtrak_preview_{}.wav", std::process::id()))
         };
+        if !crate::wav::is_wav_path(&out_path) {
+            return Err("export_preview 'path' must have a .wav extension".into());
+        }
         let solo_channels = args.get("solo_channels").and_then(|v| {
             v.as_array().map(|arr| {
                 arr.iter()

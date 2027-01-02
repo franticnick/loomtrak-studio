@@ -227,7 +227,12 @@ struct ItSample {
     data: Pcm,
 }
 
-fn read_it_sample(data: &[u8], off: usize, notes: &mut ImportNotes) -> Result<ItSample> {
+fn read_it_sample(
+    data: &[u8],
+    off: usize,
+    notes: &mut ImportNotes,
+    max_frames: usize,
+) -> Result<ItSample> {
     let h = rd_slice(data, off, 0x50, "sample header")?;
     if &h[0..4] != b"IMPS" {
         return format_err(format!("bad IT sample header signature at offset {off}"));
@@ -236,7 +241,7 @@ fn read_it_sample(data: &[u8], off: usize, notes: &mut ImportNotes) -> Result<It
     let flags = h[0x12];
     let cvt = h[0x2E];
     let dfp = h[0x2F];
-    let length = u32_at(0x30) as usize;
+    let claimed_length = u32_at(0x30) as usize;
     let ptr = u32_at(0x48) as usize;
     let mut s = ItSample {
         name: decode_name(&h[0x14..0x2E]),
@@ -256,12 +261,25 @@ fn read_it_sample(data: &[u8], off: usize, notes: &mut ImportNotes) -> Result<It
         vib: (h[0x4C], h[0x4D], h[0x4E], h[0x4F]),
         data: Pcm::default(),
     };
-    if flags & 1 == 0 || length == 0 {
+    if flags & 1 == 0 || claimed_length == 0 {
         return Ok(s);
     }
+    const MAX_SAMPLE_FRAMES_CAP: usize = 8 * 1024 * 1024;
     let sixteen = flags & 2 != 0;
     let stereo = flags & 4 != 0;
     let compressed = flags & 8 != 0;
+    if compressed && claimed_length > MAX_SAMPLE_FRAMES_CAP {
+        notes.add("oversized compressed samples were left empty");
+        return Ok(s);
+    }
+    let length = claimed_length.min(max_frames).min(MAX_SAMPLE_FRAMES_CAP);
+    if length < claimed_length {
+        notes.add("samples shortened to fit the sample memory budget");
+    }
+    if length == 0 {
+        notes.add("samples exceeded the sample memory budget and were left empty");
+        return Ok(s);
+    }
     let signed = cvt & 1 != 0;
     let big_endian = cvt & 2 != 0;
     let delta = cvt & 4 != 0;
@@ -270,14 +288,6 @@ fn read_it_sample(data: &[u8], off: usize, notes: &mut ImportNotes) -> Result<It
     let planes = if stereo { 2 } else { 1 };
     let mut chans: Vec<Vec<f32>> = Vec::with_capacity(planes);
     if compressed {
-        // A compressed sample can claim an arbitrary length in its header.
-        // Cap it before allocating buffers; very large or malformed claims
-        // leave the sample silent (players skip damaged samples too).
-        const MAX_COMPRESSED_FRAMES: usize = 8 * 1024 * 1024;
-        if length > MAX_COMPRESSED_FRAMES {
-            notes.add("oversized compressed samples were left empty");
-            return Ok(s);
-        }
         // Players keep a song whose compressed sample is damaged or cut
         // off; do the same and leave that sample silent.
         let mut pos = ptr;
@@ -396,15 +406,11 @@ fn read_it_sample(data: &[u8], off: usize, notes: &mut ImportNotes) -> Result<It
 
 /// Convert an IT sample into an XM-compatible sample. `gain` folds
 /// sample/instrument global volume into the PCM data.
-fn xm_sample(s: &ItSample, gain: f32, fallback_pan: Option<u8>) -> Sample {
+fn xm_sample_with_pcm(s: &ItSample, pcm: Pcm, fallback_pan: Option<u8>) -> Sample {
     let (rel_note, finetune) = rate_to_relnote(s.c5speed);
     let mut out = Sample {
         name: s.name.clone(),
-        data: if (gain - 1.0).abs() < 1e-6 {
-            s.data.clone()
-        } else {
-            s.data.scaled(gain)
-        },
+        data: pcm,
         volume: s.volume,
         finetune,
         panning: s.pan.or(fallback_pan).unwrap_or(128),
@@ -430,6 +436,44 @@ fn xm_sample(s: &ItSample, gain: f32, fallback_pan: Option<u8>) -> Sample {
         };
     }
     out
+}
+
+fn xm_sample(s: &ItSample, gain: f32, fallback_pan: Option<u8>) -> Sample {
+    let pcm = if (gain - 1.0).abs() < 1e-6 {
+        s.data.clone()
+    } else {
+        s.data.scaled(gain)
+    };
+    xm_sample_with_pcm(s, pcm, fallback_pan)
+}
+
+/// Cache of gain-scaled PCM buffers shared across instruments via `Pcm`'s
+/// reference counting, with a byte budget so many instruments mapping the
+/// same sample at many different gains cannot multiply memory without bound.
+struct ScaledSampleCache {
+    map: std::collections::HashMap<(usize, u32), Pcm>,
+    budget_bytes: usize,
+}
+
+impl ScaledSampleCache {
+    fn get(&mut self, sample_idx: usize, s: &ItSample, gain: f32, notes: &mut ImportNotes) -> Pcm {
+        if (gain - 1.0).abs() < 1e-6 {
+            return s.data.clone();
+        }
+        let key = (sample_idx, gain.to_bits());
+        if let Some(pcm) = self.map.get(&key) {
+            return pcm.clone();
+        }
+        let bytes = s.data.raw().len().saturating_mul(4);
+        if bytes == 0 || bytes > self.budget_bytes {
+            notes.add("sample gain-scaling memory budget exceeded; scaled samples left silent");
+            return Pcm::default();
+        }
+        let pcm = s.data.scaled(gain);
+        self.budget_bytes -= bytes;
+        self.map.insert(key, pcm.clone());
+        pcm
+    }
 }
 
 fn xm_vibrato(s: &ItSample) -> Vibrato {
@@ -668,6 +712,7 @@ fn xm_envelope(env: &ItEnvelope, offset: i16, notes: &mut ImportNotes) -> Envelo
 fn convert_instrument(
     ins: &ItInstrument,
     samples: &[ItSample],
+    scaled_cache: &mut ScaledSampleCache,
     notes: &mut ImportNotes,
 ) -> (Instrument, bool) {
     let mut out = Instrument {
@@ -719,7 +764,8 @@ fn convert_instrument(
         let src = &samples[smp as usize - 1];
         all_own_pan &= src.pan.is_some();
         let gain = gain_ins * src.global_vol as f32 / 64.0;
-        let mut s = xm_sample(src, gain, ins.pan);
+        let pcm = scaled_cache.get(smp as usize - 1, src, gain, notes);
+        let mut s = xm_sample_with_pcm(src, pcm, ins.pan);
         s.rel_note = (s.rel_note as i32 + transpose).clamp(-96, 95) as i8;
         out.samples.push(s);
     }
@@ -947,15 +993,24 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
     // that declare up to 4000 long/compressed samples.
     let mut instruments: Vec<(Instrument, bool)> = Vec::new();
     let mut decoded_samples: Vec<Option<ItSample>> = vec![None; smp_num];
-    let ensure_sample =
+    let mut decoded_budget_bytes: usize = 256 * 1024 * 1024;
+    let mut ensure_sample =
         |idx: usize, decoded: &mut [Option<ItSample>], notes: &mut ImportNotes| -> Result<()> {
             if idx < decoded.len() && decoded[idx].is_none() {
                 let p = smp_ptrs[idx];
-                decoded[idx] = Some(if p == 0 {
-                    ItSample::default()
+                if p == 0 || decoded_budget_bytes < 4096 {
+                    if p != 0 {
+                        notes.add("samples exceeded the sample memory budget and were left empty");
+                    }
+                    decoded[idx] = Some(ItSample::default());
                 } else {
-                    read_it_sample(data, p, notes)?
-                });
+                    // Worst-case decoded footprint is stereo f32 (8 bytes/frame).
+                    let max_frames = decoded_budget_bytes / 8;
+                    let s = read_it_sample(data, p, notes, max_frames)?;
+                    let used = s.data.raw().len().saturating_mul(4);
+                    decoded_budget_bytes = decoded_budget_bytes.saturating_sub(used);
+                    decoded[idx] = Some(s);
+                }
             }
             Ok(())
         };
@@ -1000,10 +1055,19 @@ pub fn parse_it_with_notes(data: &[u8]) -> Result<(Module, Vec<String>)> {
             .into_iter()
             .map(|s| s.unwrap_or_default())
             .collect();
+        let mut scaled_cache = ScaledSampleCache {
+            map: std::collections::HashMap::new(),
+            budget_bytes: 256 * 1024 * 1024,
+        };
         for it_ins in parsed_ins {
             match it_ins {
                 None => instruments.push((Instrument::default(), false)),
-                Some(it_ins) => instruments.push(convert_instrument(&it_ins, &samples, &mut notes)),
+                Some(it_ins) => instruments.push(convert_instrument(
+                    &it_ins,
+                    &samples,
+                    &mut scaled_cache,
+                    &mut notes,
+                )),
             }
         }
     } else {
@@ -2182,7 +2246,7 @@ mod tests {
         let mut data = test_imps_header(1, 4, 3);
         data.extend_from_slice(&[0x80, 0x00, 0x01]);
         let mut notes = ImportNotes::default();
-        let s = read_it_sample(&data, 0, &mut notes).unwrap();
+        let s = read_it_sample(&data, 0, &mut notes, usize::MAX).unwrap();
         let raw = s.data.raw();
         assert_eq!(raw.len(), 3);
         assert!((raw[0] - 0.0).abs() < 1e-6, "{raw:?}");
@@ -2192,7 +2256,7 @@ mod tests {
         // 16-bit little-endian unsigned delta: 0x8000 -> 0, then +1.
         let mut data16 = test_imps_header(1 | 2, 4, 2);
         data16.extend_from_slice(&[0x00, 0x80, 0x01, 0x00]);
-        let s16 = read_it_sample(&data16, 0, &mut notes).unwrap();
+        let s16 = read_it_sample(&data16, 0, &mut notes, usize::MAX).unwrap();
         let raw16 = s16.data.raw();
         assert_eq!(raw16.len(), 2);
         assert!((raw16[0] - 0.0).abs() < 1e-6, "{raw16:?}");
@@ -2203,8 +2267,44 @@ mod tests {
     fn it_compressed_sample_length_is_capped_before_allocation() {
         let data = test_imps_header(1 | 8, 0, u32::MAX);
         let mut notes = ImportNotes::default();
-        let s = read_it_sample(&data, 0, &mut notes).unwrap();
+        let s = read_it_sample(&data, 0, &mut notes, usize::MAX).unwrap();
         assert!(s.data.is_empty());
         assert!(notes.into_vec().iter().any(|n| n.contains("oversized")));
+    }
+
+    #[test]
+    fn it_sample_frame_budget_shortens_samples() {
+        let mut data = test_imps_header(1, 4, 100);
+        data.extend(std::iter::repeat_n(128u8, 100));
+        let mut notes = ImportNotes::default();
+        let s = read_it_sample(&data, 0, &mut notes, 10).unwrap();
+        assert_eq!(s.data.frames(), 10);
+        assert!(notes.into_vec().iter().any(|n| n.contains("shortened")));
+    }
+
+    #[test]
+    fn it_scaled_sample_cache_shares_and_enforces_budget() {
+        let s = ItSample {
+            data: Pcm::from_vec(vec![0.5; 4096]),
+            ..ItSample::default()
+        };
+        let mut cache = ScaledSampleCache {
+            map: std::collections::HashMap::new(),
+            budget_bytes: 16 * 1024,
+        };
+        let mut notes = ImportNotes::default();
+        let a = cache.get(0, &s, 0.5, &mut notes);
+        let b = cache.get(0, &s, 0.5, &mut notes);
+        assert_eq!(a.raw().len(), 4096);
+        assert_eq!(
+            a.raw().as_ptr(),
+            b.raw().as_ptr(),
+            "cache must share PCM Arc"
+        );
+
+        // Different gains for a sample that no longer fits budget are left silent.
+        let small = cache.get(0, &s, 0.25, &mut notes);
+        assert!(small.is_empty());
+        assert!(notes.into_vec().iter().any(|n| n.contains("budget")));
     }
 }

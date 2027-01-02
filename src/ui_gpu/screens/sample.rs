@@ -125,16 +125,20 @@ pub(super) fn num_drag_field(
     let in_session = resp.dragged() || resp.has_focus() || end_edit;
     if start_edit {
         ui.ctx().data_mut(|d| {
-            if d.get_temp::<(crate::model::Module, i32)>(undo_id).is_none() {
-                d.insert_temp(undo_id, (eng.module.clone(), cur));
+            if d.get_temp::<(std::sync::Arc<crate::model::Module>, i32)>(undo_id)
+                .is_none()
+            {
+                d.insert_temp(undo_id, (std::sync::Arc::new(eng.module.clone()), cur));
             }
         });
     }
     if resp.changed() && val != cur {
         if in_session {
             ui.ctx().data_mut(|d| {
-                if d.get_temp::<(crate::model::Module, i32)>(undo_id).is_none() {
-                    d.insert_temp(undo_id, (eng.module.clone(), cur));
+                if d.get_temp::<(std::sync::Arc<crate::model::Module>, i32)>(undo_id)
+                    .is_none()
+                {
+                    d.insert_temp(undo_id, (std::sync::Arc::new(eng.module.clone()), cur));
                 }
             });
         } else {
@@ -146,10 +150,10 @@ pub(super) fn num_drag_field(
         let final_val = if resp.changed() { val } else { cur };
         if let Some((before, start_val)) = ui
             .ctx()
-            .data_mut(|d| d.remove_temp::<(crate::model::Module, i32)>(undo_id))
+            .data_mut(|d| d.remove_temp::<(std::sync::Arc<crate::model::Module>, i32)>(undo_id))
         {
             if final_val != start_val {
-                ev.undo_commit = Some((before, field.label()));
+                ev.undo_commit = Some(((*before).clone(), field.label()));
             }
         }
     }
@@ -915,7 +919,12 @@ pub fn draw_sample_screen(
                         d.insert_temp(anchor_id, f);
                         d.insert_temp(
                             loop_undo_id,
-                            (eng.module.clone(), s.loop_start, s.loop_length, s.loop_type),
+                            (
+                                std::sync::Arc::new(eng.module.clone()),
+                                s.loop_start,
+                                s.loop_length,
+                                s.loop_type,
+                            ),
                         );
                     });
                 }
@@ -943,12 +952,14 @@ pub fn draw_sample_screen(
             }
             if loop_resp.drag_stopped() {
                 if let Some((before, orig_start, orig_len, orig_type)) = ui.ctx().data_mut(|d| {
-                    d.remove_temp::<(crate::model::Module, u32, u32, LoopType)>(loop_undo_id)
+                    d.remove_temp::<(std::sync::Arc<crate::model::Module>, u32, u32, LoopType)>(
+                        loop_undo_id,
+                    )
                 }) {
                     let (cur_start, cur_len, cur_type) =
                         set_loop.unwrap_or((s.loop_start, s.loop_length, s.loop_type));
                     if (cur_start, cur_len, cur_type) != (orig_start, orig_len, orig_type) {
-                        undo_commits.push((before, "drag sample loop"));
+                        undo_commits.push(((*before).clone(), "drag sample loop"));
                     }
                 }
                 ui.ctx().data_mut(|d| d.remove_temp::<usize>(anchor_id));

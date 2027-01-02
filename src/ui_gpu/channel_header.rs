@@ -20,6 +20,36 @@ use crate::ui_gpu::widgets::{
     scroll_wheel_steps,
 };
 
+const HIT_LAMP_FADE_SECS: f64 = 0.16;
+
+#[derive(Clone, Copy)]
+struct HitLampState {
+    last_serial: u32,
+    last_hit_time: f64,
+}
+
+/// Pure visual mapping for the Sample/Kit hit lamp: returns `(fill, outline)`.
+/// `decay` is 1.0 right at a note trigger fading linearly to 0.0 after ~160 ms.
+/// Normal channels draw a solid square; solo-silenced channels draw `pal.scope_bg`
+/// fill with a pulsing outline (`Some`).
+fn hit_lamp_style(
+    level: f32,
+    decay: f32,
+    solo_silenced: bool,
+    pal: &Palette,
+) -> (Color32, Option<Color32>) {
+    let level = level.clamp(0.0, 1.0);
+    let decay = decay.clamp(0.0, 1.0);
+    let strength = (decay * (0.45 + 0.55 * level)).clamp(0.0, 1.0);
+    if solo_silenced {
+        let dim_outline = mix(pal.panel_line_dim, pal.lgray, 0.35);
+        (pal.scope_bg, Some(mix(dim_outline, pal.yellow, strength)))
+    } else {
+        let base = mix(pal.panel_line_dim, pal.scope_bg, 0.45);
+        (mix(base, pal.yellow, strength), None)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VoiceKind {
     Acid(usize),
@@ -1657,14 +1687,55 @@ pub(crate) fn draw_channel_header(
                             icon_r.center(),
                             Vec2::splat((scope_h - 3.0).clamp(5.0, 8.0)),
                         );
-                        let pad_col = if level > 0.42 && !app.reduced_motion {
-                            pal.yellow
-                        } else if level > 0.12 {
-                            pal.lgreen
-                        } else {
-                            mix(pal.panel_line_dim, pal.scope_bg, 0.45)
-                        };
-                        p.rect_filled(pad_r, 0.0, pad_col);
+                        // Hit lamp: flashes on EVERY note trigger (via `note_serial`
+                        // telemetry) for ~160 ms; loudness scales brightness rather
+                        // than gating whether it lights. Channels silenced by another
+                        // channel's solo draw a hollow outline that still pulses on
+                        // each note so hidden pattern notes remain visible.
+                        let serial = eng.channel_note_serial(ch);
+                        let now_t = ui.input(|i| i.time);
+                        let lamp_id = egui::Id::new(("lt_ch_hit_lamp", ch));
+                        let mut st = ui
+                            .ctx()
+                            .data(|d| d.get_temp::<HitLampState>(lamp_id))
+                            .unwrap_or(HitLampState {
+                                last_serial: serial,
+                                last_hit_time: now_t - 10.0,
+                            });
+                        let delta = serial.wrapping_sub(st.last_serial);
+                        if delta != 0 {
+                            if delta <= 64 {
+                                st.last_hit_time = now_t;
+                            }
+                            st.last_serial = serial;
+                        }
+                        ui.ctx().data_mut(|d| d.insert_temp(lamp_id, st));
+                        let elapsed = (now_t - st.last_hit_time).max(0.0);
+                        let decay = (1.0 - elapsed / HIT_LAMP_FADE_SECS).clamp(0.0, 1.0) as f32;
+                        if decay > 0.0 {
+                            ui.ctx().request_repaint();
+                        }
+                        let any_solo = eng.solo.iter().any(|&s| s);
+                        let solo_silenced = any_solo && !soloed;
+                        let (fill, outline) =
+                            hit_lamp_style(eng.channel_vu(ch), decay, solo_silenced, pal);
+                        p.rect_filled(pad_r, 0.0, fill);
+                        if let Some(outline_col) = outline {
+                            p.rect_stroke(pad_r, 0.0, Stroke::new(1.5_f32, outline_col));
+                        }
+                        if ui.rect_contains_pointer(pad_r) {
+                            app.hover_hint = Some(if solo_silenced {
+                                format!(
+                                    "CH{:02} silenced by solo — hollow outline pulses on each note in pattern",
+                                    ch + 1
+                                )
+                            } else {
+                                format!(
+                                    "CH{:02} hit lamp — flashes on every note trigger (brightness = level)",
+                                    ch + 1
+                                )
+                            });
+                        }
                     }
                 }
                 sx = icon_r.max.x + 2.0;
@@ -2674,4 +2745,41 @@ pub(crate) fn draw_mix_row_toggle(
         );
     }
     tog_resp.clicked()
+}
+
+#[cfg(test)]
+mod hit_lamp_tests {
+    use super::*;
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn hit_lamp_flashes_on_trigger_not_on_idle_loudness() {
+        let pal = Palette::from_theme(Theme::StudioSlate);
+        let base = mix(pal.panel_line_dim, pal.scope_bg, 0.45);
+
+        // At rest (decay = 0) even a loud VU level does NOT light the square.
+        let (idle_loud, out_idle) = hit_lamp_style(1.0, 0.0, false, &pal);
+        assert_eq!(idle_loud, base);
+        assert!(out_idle.is_none());
+
+        // At trigger (decay = 1), even zero meter level lights visibly (~45% strength).
+        let (quiet_hit, _) = hit_lamp_style(0.0, 1.0, false, &pal);
+        assert_ne!(quiet_hit, base);
+        assert_ne!(quiet_hit, pal.yellow);
+        let (loud_hit, _) = hit_lamp_style(1.0, 1.0, false, &pal);
+        assert_eq!(loud_hit, pal.yellow);
+
+        // Solo-silenced channels are hollow at rest and pulse their outline on hit.
+        let (rest_fill, rest_out) = hit_lamp_style(0.0, 0.0, true, &pal);
+        let (quiet_fill, quiet_out) = hit_lamp_style(0.0, 1.0, true, &pal);
+        let (hit_fill, hit_out) = hit_lamp_style(1.0, 1.0, true, &pal);
+        assert_eq!(rest_fill, pal.scope_bg);
+        assert_eq!(quiet_fill, pal.scope_bg);
+        assert_eq!(hit_fill, pal.scope_bg);
+        assert_ne!(
+            rest_out, quiet_out,
+            "quiet hit still pulses solo-silenced outline"
+        );
+        assert_eq!(hit_out, Some(pal.yellow));
+    }
 }

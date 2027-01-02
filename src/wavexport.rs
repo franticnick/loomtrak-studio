@@ -85,8 +85,28 @@ impl WavExportHandle {
             if let Some(join) = self.join.take() {
                 let _ = join.join();
             }
+            return outcome;
         }
-        outcome
+        // If the worker thread finished (or panicked before storing a result)
+        // without recording an outcome, surface a failure instead of leaving
+        // the export dialog spinning forever.
+        if self.join.as_ref().is_some_and(|j| j.is_finished()) {
+            let mut msg = "WAV export worker exited without an outcome".to_string();
+            if let Some(join) = self.join.take() {
+                if let Err(payload) = join.join() {
+                    let detail = payload
+                        .downcast_ref::<&str>()
+                        .map(|s| (*s).to_string())
+                        .or_else(|| payload.downcast_ref::<String>().cloned());
+                    if let Some(d) = detail {
+                        msg = format!("WAV export worker panicked: {d}");
+                    }
+                }
+            }
+            mark_finished(&self.progress, 0.0, false);
+            return Some(WavExportOutcome::Failed(msg));
+        }
+        None
     }
 }
 
@@ -161,29 +181,33 @@ fn spawn_wav_export_configured(
 
     let join = thread::spawn(move || {
         let temp = temp_path_for(&thread_path);
-        let outcome = match render_stream(
-            module,
-            &temp,
-            &thread_path,
-            sample_rate,
-            max_seconds,
-            mix,
-            &thread_progress,
-            &thread_cancel,
-        ) {
-            Ok(RenderEnd::Completed(done)) => {
+        let outcome = match crate::catch_worker("WAV export", || {
+            render_stream(
+                module,
+                &temp,
+                &thread_path,
+                sample_rate,
+                max_seconds,
+                mix,
+                &thread_progress,
+                &thread_cancel,
+            )
+        }) {
+            Ok(Ok(RenderEnd::Completed(done))) => {
                 mark_finished(&thread_progress, 1.0, false);
                 WavExportOutcome::Completed(done)
             }
-            Ok(RenderEnd::Cancelled) => {
-                let _ = fs::remove_file(&temp);
+            Ok(Ok(RenderEnd::Cancelled)) => {
                 mark_finished(&thread_progress, 0.0, true);
                 WavExportOutcome::Cancelled
             }
-            Err(err) => {
-                let _ = fs::remove_file(&temp);
+            Ok(Err(err)) => {
                 mark_finished(&thread_progress, 0.0, false);
                 WavExportOutcome::Failed(err)
+            }
+            Err(panic_msg) => {
+                mark_finished(&thread_progress, 0.0, false);
+                WavExportOutcome::Failed(panic_msg)
             }
         };
         *thread_result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
@@ -195,6 +219,16 @@ fn spawn_wav_export_configured(
         cancel,
         result,
         join: Some(join),
+    }
+}
+
+struct OwnedTempWav(PathBuf, bool);
+
+impl Drop for OwnedTempWav {
+    fn drop(&mut self) {
+        if self.1 {
+            let _ = fs::remove_file(&self.0);
+        }
     }
 }
 
@@ -246,7 +280,13 @@ fn render_stream(
         let p = progress.lock().unwrap_or_else(|p| p.into_inner());
         p.est_seconds.max(0.05) as f64
     };
+    // Declared before `wav` so `wav` (the file handle) drops FIRST on early
+    // return or panic, then `temp_guard` removes the closed file. Armed only
+    // after `create_new` (`O_EXCL`) succeeds so it never unlinks a file this
+    // process did not create.
+    let mut temp_guard = OwnedTempWav(temp.to_path_buf(), false);
     let mut wav = WavStreamWriter::create_new(temp, sample_rate).map_err(|e| e.to_string())?;
+    temp_guard.1 = true;
     let mut eng = Engine::new(module, sample_rate);
     eng.apply_mix_snapshot(&mix);
     eng.stop_at_end = true;
@@ -310,37 +350,9 @@ fn render_stream(
     if cancel.load(Ordering::Relaxed) {
         return Ok(RenderEnd::Cancelled);
     }
-    match fs::rename(temp, final_path) {
-        Ok(()) => {}
-        Err(first) => {
-            // Windows does not replace an existing destination on rename.
-            // Move the existing file aside first so a failed rename can roll back.
-            let backup = if final_path.exists() {
-                let bak = temp_path_for(final_path).with_extension("bak");
-                fs::rename(final_path, &bak).map_err(|e| {
-                    format!(
-                        "cannot replace {}: {e} (rename first failed: {first})",
-                        final_path.display()
-                    )
-                })?;
-                Some(bak)
-            } else {
-                None
-            };
-            if let Err(e) = fs::rename(temp, final_path) {
-                if let Some(bak) = backup {
-                    let _ = fs::rename(&bak, final_path);
-                }
-                return Err(format!(
-                    "cannot finalize {}: {e} (rename first failed: {first})",
-                    final_path.display()
-                ));
-            }
-            if let Some(bak) = backup {
-                let _ = fs::remove_file(&bak);
-            }
-        }
-    }
+    crate::project::commit_atomic_rename(temp, final_path)
+        .map_err(|e| format!("cannot finalize {}: {e}", final_path.display()))?;
+    temp_guard.1 = false;
     let seconds = rendered_frames as f64 / sample_rate as f64;
     Ok(RenderEnd::Completed(WavExportDone {
         path: final_path.to_path_buf(),
@@ -592,5 +604,55 @@ mod tests {
         assert!(leftovers.is_empty(), "temp files remained: {leftovers:?}");
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn temp_wav_guard_never_unlinks_unarmed_or_preexisting_files() {
+        let dir =
+            std::env::temp_dir().join(format!("loomtrak_wavexport_guard_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let victim = dir.join("pre_existing.part");
+        fs::write(&victim, b"DO NOT DELETE").unwrap();
+
+        // Unarmed guard must leave an existing file alone.
+        {
+            let _g = OwnedTempWav(victim.clone(), false);
+        }
+        assert_eq!(fs::read(&victim).unwrap(), b"DO NOT DELETE");
+
+        // Armed guard removes our temp file.
+        {
+            let _g = OwnedTempWav(victim.clone(), true);
+        }
+        assert!(!victim.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wav_export_worker_completes_and_reports_outcome() {
+        let dir =
+            std::env::temp_dir().join(format!("loomtrak_wavexport_ok_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let out = dir.join("short.wav");
+        let mut h = spawn_wav_export(crate::demo::build_demo_song(), out.clone(), 22_050, 0.5);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let outcome = loop {
+            if let Some(o) = h.take_outcome() {
+                break o;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "WAV export worker never reported an outcome"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        match outcome {
+            WavExportOutcome::Completed(done) => {
+                assert!(done.frames > 0);
+                assert!(out.exists());
+            }
+            other => panic!("expected completed export, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

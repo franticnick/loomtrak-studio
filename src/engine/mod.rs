@@ -579,9 +579,11 @@ struct FxPreview {
 /// `channels` is the bitmask of channels processed and held: one bit for a
 /// clicked cell, or every channel with a playable note for a clicked row
 /// number.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct RowPreview {
-    channels: u32,
+    /// Per-channel audition flags sized to the song's channel count (replaces
+    /// the old `u32` bitmask which broke above 32 channels).
+    channels: Vec<bool>,
     frames_left: f64,
 }
 
@@ -821,10 +823,15 @@ pub struct Engine {
     mix_chan_l: Vec<f32>,
     mix_chan_r: Vec<f32>,
     mix_chan_vis: Vec<f32>,
+    /// Reusable per-row tick-0 cell buffer so playback ticks never allocate on the audio thread.
+    row_cells_scratch: Vec<Cell>,
     /// Pre-limiter master frame from the most recent `process_output`.
     last_prelim: (f32, f32),
     /// Offline mix-analysis capture (silent/None during live playback).
     offline_capture: Option<capture::OfflineCapture>,
+    /// Brief output handoff mute during audio device/buffer switches so both
+    /// old and new streams output zeros rather than double-advancing ticks.
+    pub(crate) handoff_mute: bool,
     /// Absolute song row where the current order/pattern starts (automation).
     auto_base_row: u64,
     /// Last sample pair fed to the output stage, and the fade running after
@@ -1014,7 +1021,7 @@ impl Engine {
         };
         self.row_preview = if s.row_preview_active {
             Some(RowPreview {
-                channels: 1,
+                channels: vec![true],
                 frames_left: 0.0,
             })
         } else {
@@ -1031,6 +1038,9 @@ impl Engine {
             if let Some(ch) = self.channels.get_mut(i) {
                 ch.active = s.ch_active[i];
                 ch.note = s.ch_note[i];
+                if let Some(ns) = s.ch_note_serial.get(i) {
+                    ch.note_serial = *ns;
+                }
                 ch.instrument = s.ch_instrument[i];
                 ch.voice_instrument = s.ch_voice_instrument[i];
             }
@@ -1086,6 +1096,7 @@ impl Engine {
         self.mix_chan_l.resize(want, 0.0);
         self.mix_chan_r.resize(want, 0.0);
         self.mix_chan_vis.resize(want, 0.0);
+        self.row_cells_scratch.resize(want, Cell::default());
         self.vis.ensure_channels(want);
     }
 
@@ -1175,8 +1186,10 @@ impl Engine {
             mix_chan_l: vec![0.0; channels_n],
             mix_chan_r: vec![0.0; channels_n],
             mix_chan_vis: vec![0.0; channels_n],
+            row_cells_scratch: vec![Cell::default(); channels_n],
             last_prelim: (0.0, 0.0),
             offline_capture: None,
+            handoff_mute: false,
             auto_base_row: 0,
             last_bus: (0.0, 0.0),
             stop_tail: None,
@@ -1234,7 +1247,8 @@ impl Engine {
         // Exponential smoothing keeps the gauge readable across uneven
         // callback sizes without hiding sustained load.
         self.dsp_load = self.dsp_load * 0.9 + sample * 0.1;
-        self.publish_telemetry();
+        // Telemetry is already published once at the end of `render_inner` on
+        // every audio callback; publishing again here doubled work per callback.
     }
 
     /// Whether the lookahead limiter is currently active.
@@ -1679,8 +1693,10 @@ impl Engine {
         self.tick = 0;
         self.preview_channels = Some((ch, ch + 1));
         self.active_preview = None;
+        let mut ch_mask = vec![false; channels];
+        ch_mask[ch] = true;
         self.row_preview = Some(RowPreview {
-            channels: 1u32 << ch,
+            channels: ch_mask,
             frames_left: ROW_PREVIEW_SECONDS * self.mix_rate.max(8000) as f64,
         });
         if let Some(seed) = seed_note {
@@ -1721,16 +1737,14 @@ impl Engine {
                 return None;
             }
             let mut cells: Vec<Option<(Cell, Option<u8>)>> = vec![None; channels];
-            let mut mask = 0u32;
+            let mut mask = vec![false; channels];
             let mut count = 0usize;
             for c in 0..channels {
                 if let Some(found) =
                     self.preview_cell_for_channel(pat, row, c, channels, fallback_instrument)
                 {
                     cells[c] = Some(found);
-                    if c < 32 {
-                        mask |= 1u32 << c;
-                    }
+                    mask[c] = true;
                     count += 1;
                 }
             }
@@ -2473,6 +2487,12 @@ impl Engine {
 
     pub fn channel_muted(&self, ch: usize) -> bool {
         self.mute.get(ch).copied().unwrap_or(false)
+    }
+
+    /// Monotonic per-channel note-trigger serial (bumped on every key-on /
+    /// retrigger, not on portamento legato). Used by UI hit lamps via telemetry.
+    pub fn channel_note_serial(&self, ch: usize) -> u32 {
+        self.channels.get(ch).map(|c| c.note_serial).unwrap_or(0)
     }
 
     pub fn channel_vu(&self, ch: usize) -> f32 {

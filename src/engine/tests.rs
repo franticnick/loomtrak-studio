@@ -3639,3 +3639,183 @@ fn grid_preview_honors_channel_solo() {
     assert_eq!(s1_0, 0.0, "non-soloed ch0 should be silent: {s1_0}");
     assert!(s1_1 > 0.05, "soloed ch1 should play: {s1_1}");
 }
+
+#[test]
+fn row_preview_works_above_32_channels_without_shift_panic_or_aliasing() {
+    let mut m = build_demo_song();
+    m.set_channels(48);
+    let ch_count = m.channels;
+    // Distinct notes on channel 0 and channel 35 of pattern 0 row 0.
+    let mut c0 = Cell::default();
+    c0.note = 49; // C-4
+    c0.instrument = 1;
+    let mut c35 = Cell::default();
+    c35.note = 61; // C#-4
+    c35.instrument = 2;
+    if let Some(pat) = m.patterns.get_mut(0) {
+        pat.set(0, 0, ch_count, c0);
+        pat.set(0, 35, ch_count, c35);
+    }
+
+    let mut e = Engine::new(m, 44100);
+    let played = e.play_row_preview(0, 0, 35, 1);
+    assert!(played.is_some(), "cell on channel 35 must be previewable");
+    let rp = e.row_preview.as_ref().expect("row preview active");
+    assert_eq!(rp.channels.len(), 48);
+    assert!(rp.channels[35]);
+    assert!(
+        !rp.channels[0],
+        "channel 0 must not alias into channel 35 mask"
+    );
+    assert_eq!(rp.channels.iter().filter(|&&on| on).count(), 1);
+    assert_eq!(e.preview_channels, Some((35, 36)));
+
+    // Advance ticks so advance_tick preview branch also runs for c > 32.
+    let mut buf = vec![0.0f32; 2 * 4096];
+    e.render(&mut buf);
+    let peak = buf.iter().fold(0.0f32, |a, &v| a.max(v.abs()));
+    assert!(
+        peak > 1e-4,
+        "channel 35 preview must produce audible output (peak {peak})"
+    );
+
+    // Whole-row preview must include channels >= 32 in the playback mask.
+    let played_all = e.play_row_preview_all_channels(0, 0, 1);
+    assert!(played_all.is_some(), "row with playable notes previews");
+    let rp_all = e.row_preview.as_ref().unwrap();
+    assert!(rp_all.channels[0]);
+    assert!(
+        rp_all.channels[35],
+        "channel 35 must be included in whole-row preview"
+    );
+    assert_eq!(
+        rp_all.channels.iter().filter(|&&on| on).count(),
+        played_all.unwrap()
+    );
+    // And multi-tick playback must not panic on c = 32..47 shifts.
+    for _ in 0..20 {
+        e.advance_tick();
+    }
+}
+
+#[test]
+fn handoff_mute_silences_live_render_without_advancing_transport() {
+    let mut e = Engine::new(build_demo_song(), 44100);
+    e.play_song(0, 0);
+    e.handoff_mute = true;
+    let mut muted = vec![1.0f32; 2 * 4096];
+    e.render(&mut muted);
+    assert!(
+        muted.iter().all(|&v| v == 0.0),
+        "handoff output must be silent"
+    );
+    assert_eq!(e.song_pos, 0);
+    assert_eq!(e.row, 0, "muted handoff must not advance rows/ticks");
+
+    e.handoff_mute = false;
+    let mut live = vec![0.0f32; 2 * 8192];
+    e.render(&mut live);
+    assert!(
+        live.iter().any(|&v| v.abs() > 1e-4),
+        "unmuted render resumes audio"
+    );
+}
+
+#[test]
+fn stop_and_pause_fades_scale_linearly_with_master_gain() {
+    // Deterministic check with limiter disabled: Branch A fade[0] must equal
+    // `last_bus` exactly regardless of master volume.
+    for (master_pct, from_l, from_r) in [(50u8, 0.25f32, -0.2f32), (200u8, 0.6, 0.3)] {
+        let mut e = Engine::new(build_demo_song(), 48_000);
+        e.master_volume = master_pct;
+        e.limiter.enabled = false;
+        e.last_bus = (from_l, from_r);
+        e.stop();
+        let mut buf = vec![0.0f32; 2 * 4096];
+        e.render(&mut buf);
+        assert!(
+            (buf[0] - from_l).abs() < 1e-6,
+            "fade start L {} != {from_l} (double master?)",
+            buf[0]
+        );
+        assert!(
+            (buf[1] - from_r).abs() < 1e-6,
+            "fade start R {} != {from_r} (double master?)",
+            buf[1]
+        );
+        let fade = ((48_000.0f32 * STOP_FADE_SECS).round() as u32).max(64) as usize;
+        assert!(
+            buf[2 * fade..].iter().all(|&v| v == 0.0),
+            "silent after fade"
+        );
+    }
+
+    // Real-song linear scaling: identical playback history, then stop/pause.
+    // Fade peak at master M must scale by M (not M²), with limiter bypassed so
+    // linear scaling is exact. With limiter ON it must still stay in a sane
+    // bounded band (no 0.5x level drop at 50% master and no clamp overshoot).
+    let fade_peak = |master_pct: u8, pause: bool, limiter_on: bool| -> f32 {
+        let mut e = Engine::new(build_demo_song(), 48_000);
+        e.set_master_volume(master_pct);
+        if !limiter_on {
+            e.limiter.enabled = false;
+        }
+        e.play_song(0, 0);
+        let mut pre = vec![0.0f32; 2 * 16384];
+        e.render(&mut pre);
+        if pause {
+            assert_eq!(e.toggle_pause(), Some(true));
+        } else {
+            e.stop();
+        }
+        let mut fade = vec![0.0f32; 2 * 8192];
+        e.render(&mut fade);
+        fade.iter().fold(0.0f32, |a, &v| a.max(v.abs()))
+    };
+    for pause in [false, true] {
+        for limiter_on in [false, true] {
+            let p100 = fade_peak(100, pause, limiter_on);
+            assert!(
+                p100 > 0.01,
+                "fade must be non-silent (pause={pause}, limiter={limiter_on})"
+            );
+            let r50 = fade_peak(50, pause, limiter_on) / p100;
+            let r200 = fade_peak(200, pause, limiter_on) / p100;
+            assert!(
+                (0.42..=0.58).contains(&r50),
+                "50% master fade ratio {r50} too far from 0.5 (pause={pause}, limiter={limiter_on})"
+            );
+            assert!(
+                (1.6..=2.4).contains(&r200),
+                "200% master fade ratio {r200} too far from 2.0 (pause={pause}, limiter={limiter_on})"
+            );
+        }
+    }
+}
+
+#[test]
+fn note_serial_counts_retriggers_and_reaches_render_shadow() {
+    let mut e = Engine::new(build_demo_song(), 44_100);
+    let mut rx = e.take_telemetry_consumer().expect("telemetry consumer");
+    let mut shadow = e.make_render_shadow();
+
+    // Retrigger notes on an already-active channel: note_serial must keep counting.
+    let mut ch = e.channels[0];
+    e.trigger_note(&mut ch, 48, 0, 0);
+    e.channels[0] = ch;
+    let s1 = e.channel_note_serial(0);
+    assert!(s1 > 0, "first trigger bumps note_serial");
+
+    let mut ch2 = e.channels[0];
+    e.trigger_note(&mut ch2, 50, 0, 0);
+    e.channels[0] = ch2;
+    let s2 = e.channel_note_serial(0);
+    assert!(
+        s2 > s1,
+        "retrigger on active channel bumps note_serial again"
+    );
+
+    e.publish_telemetry();
+    rx.apply_to(&mut shadow);
+    assert_eq!(shadow.channel_note_serial(0), s2);
+}

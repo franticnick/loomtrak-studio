@@ -10,12 +10,19 @@ use crate::json::Json;
 use crate::load_module;
 use crate::model::{
     note_to_string, CustomScale, LaneRef, Module, Pattern, JAM_ROOT_NAMES, JAM_SCALES,
-    MAX_CUSTOM_SCALES, MAX_PATTERNS, MAX_ROWS,
+    MAX_CHANNELS, MAX_CUSTOM_SCALES, MAX_PATTERNS, MAX_ROWS,
 };
 use crate::project::write_project;
 
 impl AgentSession {
     pub(crate) fn new_song(&mut self, args: &Json) -> Result<Json, String> {
+        if let Some(ch) = args.get("channels").and_then(Json::as_usize) {
+            if !(2..=MAX_CHANNELS).contains(&ch) {
+                return Err(format!(
+                    "'channels' must be between 2 and {MAX_CHANNELS} (got {ch})"
+                ));
+            }
+        }
         let channels = args
             .get("channels")
             .and_then(Json::as_usize)
@@ -92,6 +99,13 @@ impl AgentSession {
             .map(|rp| (rp as usize).min(self.module.orders.len().saturating_sub(1)) as u16);
         let linear = args.get("linear").and_then(Json::as_bool);
         let channels = args.get("channels").and_then(Json::as_usize);
+        if let Some(ch) = channels {
+            if !(2..=MAX_CHANNELS).contains(&ch) {
+                return Err(format!(
+                    "'channels' must be between 2 and {MAX_CHANNELS} (got {ch})"
+                ));
+            }
+        }
         let mut root = self.module.scale_root_pc();
         let mut scale = self.module.scale_idx();
         let mut lock = self.module.scale_lock;
@@ -145,10 +159,11 @@ impl AgentSession {
             self.module.set_linear(linear);
         }
         if let Some(ch) = channels {
-            let new_ch = ch.max(2);
+            let new_ch = ch.max(2).min(MAX_CHANNELS);
             if new_ch != self.module.channels {
                 self.module.set_channels(new_ch);
                 self.module.sanitize();
+                self.sync_mix_from_module();
             }
         }
         if scale_touched {

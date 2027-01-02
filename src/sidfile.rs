@@ -1303,6 +1303,8 @@ pub struct SidCapture {
     pub hz: u32,
     pub frames: Vec<SidFrame>,
     pub player_requests_6581: bool,
+    /// True when capture stopped at the cumulative cycle budget instead of loop detection.
+    pub budget_stopped: bool,
 }
 
 fn fnv_bytes(mut h: u64, bytes: &[u8]) -> u64 {
@@ -1339,7 +1341,21 @@ struct LoopCandidate {
 }
 
 /// Load a PSID and run its player to capture SID register frames.
+/// Cumulative 6502 cycle budget across the whole SID capture (prevents a tiny
+/// non-repeating PSID whose play routine burns max cycles per frame from
+/// running ~10 billion cycles and hanging the CPU for minutes).
+const MAX_SID_CAPTURE_TOTAL_CYCLES: u64 = 600_000_000;
+
 pub fn capture_psid(data: &[u8], tune: Option<usize>) -> Result<SidCapture> {
+    capture_psid_budget(data, tune, MAX_SID_CAPTURE_TOTAL_CYCLES, 200_000)
+}
+
+fn capture_psid_budget(
+    data: &[u8],
+    tune: Option<usize>,
+    total_cycle_budget: u64,
+    per_call_cycle_limit: u64,
+) -> Result<SidCapture> {
     let (header, payload) = parse_psid(data)?;
     let tune = tune
         .map(|t| t.min(header.songs.saturating_sub(1) as usize))
@@ -1373,8 +1389,17 @@ pub fn capture_psid(data: &[u8], tune: Option<usize>) -> Result<SidCapture> {
     // One active verification per candidate period; duplicate alignments of
     // the same period fail or pass together.
     let mut active: HashMap<usize, LoopCandidate> = HashMap::new();
+    let mut total_cycles = 0u64;
+    let mut budget_stopped = false;
     for fr in 0..max_frames {
-        player.call(header.play_addr, 200_000)?;
+        let c_start = player.cycles;
+        player.call(header.play_addr, per_call_cycle_limit)?;
+        total_cycles = total_cycles.saturating_add(player.cycles.wrapping_sub(c_start));
+        if total_cycles > total_cycle_budget {
+            budget_stopped = true;
+            frames.push(SidFrame { regs: player.sid });
+            break;
+        }
         frames.push(SidFrame { regs: player.sid });
         let sig = sid_loop_signature(&player.sid);
         loop_sigs.push(sig);
@@ -1458,6 +1483,7 @@ pub fn capture_psid(data: &[u8], tune: Option<usize>) -> Result<SidCapture> {
         hz,
         frames,
         player_requests_6581,
+        budget_stopped,
     })
 }
 
@@ -1469,6 +1495,12 @@ pub fn import_sid(data: &[u8], tune: Option<usize>) -> Result<(Module, Vec<Strin
 
 fn convert_capture(cap: &SidCapture) -> Result<(Module, Vec<String>)> {
     let mut notes = Vec::new();
+    if cap.budget_stopped {
+        notes.push(
+            "SID player exceeded the capture cycle budget; import was stopped early to keep loading responsive."
+                .into(),
+        );
+    }
     if cap.header.songs > 1 {
         let is_start = cap.tune + 1 == cap.header.start_song as usize;
         notes.push(format!(
@@ -1917,6 +1949,7 @@ mod tests {
                 SidFrame { regs: f2 },
             ],
             player_requests_6581: true,
+            budget_stopped: false,
         };
         let (module, _) = convert_capture(&cap).unwrap();
         assert_eq!(module.channels, 3);
@@ -1975,6 +2008,7 @@ mod tests {
             hz: 50,
             frames: vec![SidFrame { regs }; 3],
             player_requests_6581: true,
+            budget_stopped: false,
         };
         let (module, _) = convert_capture(&cap).unwrap();
         let patch = instrument_sid_patch(&module.instruments[0]).expect("SID layer patch");
@@ -2080,6 +2114,7 @@ mod tests {
                 SidFrame { regs: f3 },
             ],
             player_requests_6581: true,
+            budget_stopped: false,
         };
         let (module, _) = convert_capture(&cap).unwrap();
         let p = &module.patterns[0];
@@ -2123,5 +2158,41 @@ mod tests {
         let mut bad = psid_stub();
         bad[6..8].copy_from_slice(&0xffffu16.to_be_bytes());
         assert!(parse_psid(&bad).is_err());
+    }
+
+    #[test]
+    fn sid_capture_stops_at_cumulative_cycle_budget_with_note() {
+        let mut psid = vec![0u8; 0x7c + 32];
+        psid[0..4].copy_from_slice(b"PSID");
+        // version 2 BE, dataOffset 0x7c, loadAddress 0x1000, init 0x1000, play 0x1001
+        psid[4] = 0;
+        psid[5] = 2;
+        psid[6..8].copy_from_slice(&0x007cu16.to_be_bytes());
+        psid[8..10].copy_from_slice(&0x1000u16.to_be_bytes());
+        psid[10..12].copy_from_slice(&0x1000u16.to_be_bytes());
+        psid[12..14].copy_from_slice(&0x1001u16.to_be_bytes());
+        psid[14..16].copy_from_slice(&1u16.to_be_bytes());
+        psid[16..18].copy_from_slice(&1u16.to_be_bytes());
+        psid[18..22].copy_from_slice(&0u32.to_be_bytes());
+
+        psid[0x7c] = 0x60;
+        let code = [
+            0xA9, 0x00, 0x8D, 0x00, 0xD4, 0xA9, 0x20, 0x8D, 0x01, 0xD4, 0xA9, 0x21, 0x8D, 0x04,
+            0xD4, 0x60,
+        ];
+        psid[0x7d..0x7d + code.len()].copy_from_slice(&code);
+
+        let cap0 = capture_psid_budget(&psid, None, 0, 50_000).unwrap();
+        assert!(cap0.budget_stopped);
+        assert_eq!(cap0.frames.len(), 1);
+
+        let mut cap_ok = capture_psid_budget(&psid, None, 10_000_000, 50_000).unwrap();
+        assert!(!cap_ok.budget_stopped);
+        cap_ok.budget_stopped = true;
+        let (_m, notes) = convert_capture(&cap_ok).unwrap();
+        assert!(
+            notes.iter().any(|n| n.contains("cycle budget")),
+            "{notes:?}"
+        );
     }
 }

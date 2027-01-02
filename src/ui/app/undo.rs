@@ -18,6 +18,21 @@ impl App {
         while self.redo.len() > Self::UNDO_MAX_ENTRIES {
             self.redo.remove(0);
         }
+        // Fast path: `pcm_bytes` per snapshot is an upper bound on unshared PCM
+        // (shared buffers are counted multiple times here, once in exact costs).
+        // Skip HashMap pointer accounting entirely while comfortably in budget.
+        let upper_bound: usize = self
+            .undo
+            .iter()
+            .chain(self.redo.iter())
+            .map(|e| match &e.kind {
+                UndoKind::Pattern(_) => e.memory_cost(),
+                UndoKind::Module(snap) => snap.bytes + snap.pcm_bytes,
+            })
+            .sum();
+        if upper_bound <= Self::UNDO_MAX_BYTES {
+            return;
+        }
         // Sample PCM is shared between snapshots and with the live module, so
         // the byte budget counts each buffer once and only while the history
         // stacks are its sole owners. Shared buffers are charged to the newest
@@ -25,7 +40,7 @@ impl App {
         // running total stays exact as entries are removed.
         let (mut undo_costs, mut redo_costs) = Self::history_costs(&self.undo, &self.redo);
         let mut total: usize = undo_costs.iter().sum::<usize>() + redo_costs.iter().sum::<usize>();
-        while total > Self::UNDO_MAX_BYTES && (self.undo.len() > 1 || self.redo.len() > 1) {
+        while total > Self::UNDO_MAX_BYTES && (self.undo.len() > 1 || !self.redo.is_empty()) {
             if self.undo.len() > 1 {
                 self.undo.remove(0);
                 total = total.saturating_sub(undo_costs.remove(0));

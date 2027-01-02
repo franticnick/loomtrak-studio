@@ -514,7 +514,12 @@ fn build_typed<T: InputSample>(
     device
         .build_input_stream(
             *config,
-            move |data: &[T], _| capture_input(data, channels, &data_shared),
+            move |data: &[T], _| {
+                // Never let a capture panic unwind across CPAL's C callback.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    capture_input(data, channels, &data_shared);
+                }));
+            },
             move |err| error_shared.set_error(&err.to_string()),
             None,
         )

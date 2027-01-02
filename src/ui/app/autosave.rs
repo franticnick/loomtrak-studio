@@ -201,7 +201,7 @@ impl App {
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(format_time);
-        let parsed = match crate::project::parse_project(&data) {
+        let name = match crate::project::peek_project_name(&data) {
             Ok(m) => m,
             Err(_) => {
                 remove_autosave_pair(&path);
@@ -217,7 +217,7 @@ impl App {
                     .file_name()
                     .map(|f| f.to_string_lossy().to_string())
             });
-        let song_label = match (parsed.name.trim(), orig_name.as_deref()) {
+        let song_label = match (name.trim(), orig_name.as_deref()) {
             ("", Some(file)) => format!("\"{file}\""),
             (name, Some(file)) => format!("\"{name}\" ({file})"),
             (name, None) if !name.is_empty() => format!("\"{name}\" (unsaved song)"),

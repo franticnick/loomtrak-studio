@@ -8,6 +8,7 @@
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::{ActivePreview, Engine, PlayMode, PreviewState, VisTap, SCOPE_LEN};
 
@@ -135,6 +136,7 @@ pub(super) struct AudioSnapshot {
     pub(super) raw_preview_active: bool,
     pub(super) ch_active: Vec<bool>,
     pub(super) ch_note: Vec<u8>,
+    pub(super) ch_note_serial: Vec<u32>,
     pub(super) ch_instrument: Vec<u16>,
     pub(super) ch_voice_instrument: Vec<u16>,
     pub(super) vu_l: Vec<f32>,
@@ -202,6 +204,7 @@ impl AudioSnapshot {
             raw_preview_active,
             ch_active: vec![false; eng.channels.len()],
             ch_note: vec![0; eng.channels.len()],
+            ch_note_serial: vec![0; eng.channels.len()],
             ch_instrument: vec![0; eng.channels.len()],
             ch_voice_instrument: vec![0; eng.channels.len()],
             vu_l: eng.vu_l.clone(),
@@ -287,11 +290,13 @@ impl AudioSnapshot {
         let n = eng.channels.len();
         self.ch_active.resize(n, false);
         self.ch_note.resize(n, 0);
+        self.ch_note_serial.resize(n, 0);
         self.ch_instrument.resize(n, 0);
         self.ch_voice_instrument.resize(n, 0);
         for (i, ch) in eng.channels.iter().enumerate() {
             self.ch_active[i] = ch.active;
             self.ch_note[i] = ch.note;
+            self.ch_note_serial[i] = ch.note_serial;
             self.ch_instrument[i] = ch.instrument;
             self.ch_voice_instrument[i] = ch.voice_instrument;
         }
@@ -302,6 +307,8 @@ pub(super) struct TelemetryProducer {
     snap_tx: TbProducer<AudioSnapshot>,
     vis_tx: TbProducer<VisTap>,
     vis_wanted: Arc<AtomicBool>,
+    /// Last time full VisTap rings were copied to UI (~83 Hz cap, not every callback).
+    last_vis_publish: Instant,
     consumer_slot: Mutex<Option<TelemetryConsumer>>,
 }
 
@@ -336,6 +343,7 @@ impl TelemetryProducer {
             snap_tx,
             vis_tx,
             vis_wanted,
+            last_vis_publish: Instant::now() - Duration::from_millis(100),
             consumer_slot: Mutex::new(Some(consumer)),
         }
     }
@@ -350,7 +358,13 @@ impl TelemetryProducer {
     #[inline]
     pub(super) fn publish(&mut self, eng: &Engine) {
         self.snap_tx.publish(|s| s.write_from(eng));
-        if self.vis_wanted.load(Ordering::Relaxed) {
+        // Full VisTap rings (~278 KB at 32 ch) are rate-limited to ~83 Hz so the
+        // audio thread doesn't memcpy them on every 48 kHz/256-frame callback
+        // when the UI only samples scopes at display refresh rate.
+        if self.vis_wanted.load(Ordering::Relaxed)
+            && self.last_vis_publish.elapsed() >= Duration::from_millis(12)
+        {
+            self.last_vis_publish = Instant::now();
             self.vis_tx.publish(|v| v.copy_from(&eng.vis));
         }
     }

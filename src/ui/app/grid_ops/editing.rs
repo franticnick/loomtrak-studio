@@ -618,6 +618,11 @@ impl App {
             let mut eng = self.lock();
             let before = eng.module.clone();
             let res = crate::grid::append_column(&mut eng.module, grid_idx, instrument);
+            if res.is_ok() {
+                // Pre-size engine channel vectors while still on UI thread so
+                // the next audio callback never reallocates channel state.
+                eng.ensure_channel_state();
+            }
             (before, res)
         };
         match res {

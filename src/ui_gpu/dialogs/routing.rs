@@ -46,7 +46,7 @@ struct AutoDragState {
     lane_idx: Option<usize>,
     mode: AutoDragMode,
     samples: Vec<(u32, u8)>,
-    before: Module,
+    before: std::sync::Arc<Module>,
     changed: bool,
 }
 
@@ -56,7 +56,7 @@ impl Default for AutoDragState {
             lane_idx: None,
             mode: AutoDragMode::Freehand,
             samples: Vec::new(),
-            before: Module::new(1),
+            before: std::sync::Arc::new(Module::new(1)),
             changed: false,
         }
     }
@@ -112,7 +112,7 @@ pub(crate) fn simplify_gesture_to_curve_points(raw: &[(u32, u8)]) -> Vec<Automat
 #[derive(Clone)]
 struct ModuleDragState {
     label: &'static str,
-    before: Module,
+    before: std::sync::Arc<Module>,
     changed: bool,
 }
 
@@ -120,7 +120,7 @@ impl Default for ModuleDragState {
     fn default() -> Self {
         Self {
             label: "",
-            before: Module::new(1),
+            before: std::sync::Arc::new(Module::new(1)),
             changed: false,
         }
     }
@@ -132,7 +132,7 @@ fn drag_begin(ctx: &egui::Context, id: egui::Id, label: &'static str, before: &M
             id,
             ModuleDragState {
                 label,
-                before: before.clone(),
+                before: std::sync::Arc::new(before.clone()),
                 changed: false,
             },
         );
@@ -151,7 +151,7 @@ fn drag_mark_changed(ctx: &egui::Context, id: egui::Id) {
 fn drag_end(ctx: &egui::Context, id: egui::Id, app: &mut App) -> bool {
     if let Some(st) = ctx.data_mut(|d| d.remove_temp::<ModuleDragState>(id)) {
         if st.changed {
-            app.record_module_undo_labeled(st.before, st.label);
+            app.record_module_undo_labeled((*st.before).clone(), st.label);
             return true;
         }
     }
@@ -1255,7 +1255,7 @@ fn draw_interactive_automation_canvas(
                             lane_idx,
                             mode: AutoDragMode::Point(pt.row),
                             samples: Vec::new(),
-                            before: eng.module.clone(),
+                            before: std::sync::Arc::new(eng.module.clone()),
                             changed: false,
                         },
                     );
@@ -1278,7 +1278,7 @@ fn draw_interactive_automation_canvas(
                                 rising: b.value >= a.value,
                             },
                             samples: Vec::new(),
-                            before: eng.module.clone(),
+                            before: std::sync::Arc::new(eng.module.clone()),
                             changed: false,
                         },
                     );
@@ -1292,7 +1292,7 @@ fn draw_interactive_automation_canvas(
                             lane_idx,
                             mode: AutoDragMode::Freehand,
                             samples: vec![(nr, nv)],
-                            before: eng.module.clone(),
+                            before: std::sync::Arc::new(eng.module.clone()),
                             changed: true,
                         },
                     );
@@ -1300,7 +1300,7 @@ fn draw_interactive_automation_canvas(
                 dirty = true;
             } else if plot.contains(pos) {
                 let (nr, nv) = unmap(pos);
-                let before = eng.module.clone();
+                let before = std::sync::Arc::new(eng.module.clone());
                 let mut ensured_idx = None;
                 let mut added_idx = None;
                 {
@@ -1479,7 +1479,10 @@ fn draw_interactive_automation_canvas(
                                 ROUTING_AUTO_TARGET_ID,
                             ));
                         });
-                        app.record_module_undo_labeled(ds.before, "draw automation curve");
+                        app.record_module_undo_labeled(
+                            (*ds.before).clone(),
+                            "draw automation curve",
+                        );
                         dirty = true;
                     }
                 }
@@ -1489,7 +1492,7 @@ fn draw_interactive_automation_canvas(
                     AutoDragMode::Curve { .. } => "automation curve",
                     AutoDragMode::Freehand => "draw automation curve",
                 };
-                app.record_module_undo_labeled(ds.before, lbl);
+                app.record_module_undo_labeled((*ds.before).clone(), lbl);
                 dirty = true;
             }
         }
@@ -3479,7 +3482,7 @@ pub(super) fn draw_routing(
     if let Some((ch, field, val, drag_started, drag_stopped, wheel_changed)) = ch_knob_edit {
         let key = egui::Id::new(ROUTING_DRAG_BEFORE_ID);
         if drag_started {
-            ctx.data_mut(|d| d.insert_temp(key, (eng.module.clone(), false)));
+            ctx.data_mut(|d| d.insert_temp(key, (std::sync::Arc::new(eng.module.clone()), false)));
         }
         let chs = eng.module.channels.max(1);
         let prev = routing_knob_value(&eng.module, chs, ch, field);
@@ -3499,7 +3502,8 @@ pub(super) fn draw_routing(
                     app.record_module_undo_labeled(before, "routing knob");
                 } else {
                     ctx.data_mut(|d| {
-                        if let Some((before, _)) = d.get_temp::<(Module, bool)>(key) {
+                        if let Some((before, _)) = d.get_temp::<(std::sync::Arc<Module>, bool)>(key)
+                        {
                             d.insert_temp(key, (before, true));
                         }
                     });
@@ -3508,10 +3512,11 @@ pub(super) fn draw_routing(
             }
         }
         if drag_stopped {
-            if let Some((before, changed)) = ctx.data_mut(|d| d.remove_temp::<(Module, bool)>(key))
+            if let Some((before, changed)) =
+                ctx.data_mut(|d| d.remove_temp::<(std::sync::Arc<Module>, bool)>(key))
             {
                 if changed {
-                    app.record_module_undo_labeled(before, "routing knob");
+                    app.record_module_undo_labeled((*before).clone(), "routing knob");
                     dirty = true;
                 }
             }
